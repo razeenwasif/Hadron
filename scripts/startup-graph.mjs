@@ -1,20 +1,26 @@
-import ts from "typescript";
+import { transformSync } from "esbuild";
+import { parseAst } from "rollup/parseAst";
 
 /** Read the same preload registry executed by App; reject unanalyzable imports. */
 export function desktopPreloadRoots(source) {
-  const file = ts.createSourceFile("desktopChrome.ts", source, ts.ScriptTarget.Latest, true);
+  const { code } = transformSync(source, { loader: "ts" });
+  const ast = parseAst(code);
   const roots = [];
   const visit = (node) => {
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const arg = node.arguments[0];
-      if (!arg || !ts.isStringLiteral(arg) || !/^\.\/[\w-]+$/.test(arg.text)) {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "ImportExpression") {
+      const arg = node.source;
+      if (!arg || arg.type !== "Literal" || typeof arg.value !== "string" || !/^\.\/[\w-]+$/.test(arg.value)) {
         throw new Error("Desktop preload imports must be literal sibling module paths");
       }
-      roots.push(`src/${arg.text.slice(2)}.tsx`);
+      roots.push(`src/${arg.value.slice(2)}.tsx`);
     }
-    ts.forEachChild(node, visit);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value === "object" && "type" in value) visit(value);
+    }
   };
-  visit(file);
+  visit(ast);
   if (!roots.length) throw new Error("No desktop preloads found; check the startup registry");
   return roots;
 }

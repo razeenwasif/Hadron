@@ -54,6 +54,7 @@ same commit as the code (docs-before-commit policy). Pair file: `BACKLOG.md`
 - A ↻ Reindex button in the Indexer reads new and changed notes and books. It also runs each time the panel opens, and only re-reads what changed.
 
 ### Changed
+- Shell typechecking (`npm run typecheck --workspace apps/shell`) now runs on `tsrs` (`7.1.0-beta.tsrs5`, the Rust port of TypeScript 7) instead of JS `tsc` (`typescript` 5.9.3), cutting typecheck time from ~4.7 s / 415 MB to ~0.11 s / 156 MB. `scripts/startup-graph.mjs` moved off the `typescript` compiler API to `esbuild` + `rollup/parseAst`.
 - Liquid Silk's home shortcuts are icons only: each site is a white line drawing in the style of Flux's own icons (Proton Mail, Drive and Calendar, daily.dev, Microsoft 365, Google Drive and Workspace, myGov, GitHub, Amazon, YouTube, Patreon, eBay, CodePen, arXiv, LinkedIn, Discord; any other site gets its initial), with its name on hover and no ring. Up to 24 show. Boosts has a drawn wand instead of the ✨ emoji, the sidebar footer leaves out Settings (it's in the rail and ⌘,), and the workspaces menu is opaque.
 - In Liquid Silk, Calendar, Mail and Notes open on a cascade: the tabs peel off to the left one after another and the mode's parts slide in, with a little overshoot. The launcher rail with the window controls sits at the far left, before the sidebar.
 - Lighter on the battery and quicker to respond (audit P1, P2, P4, P8, P16):

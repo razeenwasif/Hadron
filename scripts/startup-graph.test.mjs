@@ -18,7 +18,11 @@ test("registry parsing follows formatted literal imports and fails closed", () =
   assert.deepEqual(desktopPreloadRoots('const A = lazy(() => import(\n"./Sidebar"\n));'), [
     "src/Sidebar.tsx",
   ]);
+  assert.deepEqual(desktopPreloadRoots('const A: unknown = lazy(() => import("./Sidebar"));'), [
+    "src/Sidebar.tsx",
+  ]);
   assert.throws(() => desktopPreloadRoots("import(name)"), /literal/);
+  assert.throws(() => desktopPreloadRoots("import(`./${name}`)"), /literal/);
   assert.throws(() => desktopPreloadRoots("const empty = {};"), /No desktop/);
 });
 

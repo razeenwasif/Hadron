@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build && vite build --config vite.hud.config.ts",
     "preview:ui": "vite build --config vite.preview.config.ts && vite preview --config vite.preview.config.ts --port 8847",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsrs --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@types/katex": "^0.16.8",
-    "typescript": "^5.7.0",
+    "tsrs": "7.1.0-beta.tsrs5",
     "vite": "^6.4.6",
     "vite-plugin-solid": "^2.11.0",
     "vitest": "^4.1.12"
