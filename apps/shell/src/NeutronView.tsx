@@ -76,8 +76,20 @@ const VIEW_KEY = "flux.neutron.view";
 const HIDDEN_KEY = "flux.neutron.hidden";
 const INSPECTOR_KEY = "flux.neutron.inspector";
 const SIDEBAR_KEY = "flux.neutron.sidebar";
+const THEME_KEY = "flux.neutron.theme";
 const ROW_H = 30;
 const OVERSCAN = 12;
+
+type NeutronThemeMode = "obsidian" | "flux" | "fairy" | "aura" | "gruvbox" | "light";
+
+const NEUTRON_THEMES: { id: NeutronThemeMode; label: string }[] = [
+  { id: "obsidian", label: "Obsidian" },
+  { id: "flux", label: "Flux" },
+  { id: "fairy", label: "Fairy" },
+  { id: "aura", label: "Aura Dark" },
+  { id: "gruvbox", label: "Gruvbox" },
+  { id: "light", label: "Light" },
+];
 
 interface MenuState {
   x: number;
@@ -99,8 +111,8 @@ const EntryIcon: Component<{ kind: NeutronEntry["kind"]; size?: number }> = (p) 
       <svg width={s()} height={s()} viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path
           d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.1l1.2 1.3H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2V4.2Z"
-          fill="rgba(118, 169, 250, 0.22)"
-          stroke="#7aa8f8"
+          fill="rgba(var(--nv-accent-rgb, 162, 119, 255), 0.22)"
+          stroke="var(--nv-tint-folder, #a277ff)"
           stroke-width="1.2"
         />
       </svg>
@@ -109,8 +121,8 @@ const EntryIcon: Component<{ kind: NeutronEntry["kind"]; size?: number }> = (p) 
   if (p.kind === "archive") {
     return (
       <svg width={s()} height={s()} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="#d4a75a" stroke-width="1.2" />
-        <path d="M8 3v10M6.5 5.5h3M6.5 8h3M6.5 10.5h3" stroke="#d4a75a" stroke-width="1.2" />
+        <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="var(--nv-tint-archive, #ffca85)" stroke-width="1.2" />
+        <path d="M8 3v10M6.5 5.5h3M6.5 8h3M6.5 10.5h3" stroke="var(--nv-tint-archive, #ffca85)" stroke-width="1.2" />
       </svg>
     );
   }
@@ -119,7 +131,7 @@ const EntryIcon: Component<{ kind: NeutronEntry["kind"]; size?: number }> = (p) 
       <svg width={s()} height={s()} viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path
           d="M6.5 9.5 9.5 6.5M6 5.5H4.2a2.2 2.2 0 1 0 0 4.4H6M10 6h1.8a2.2 2.2 0 1 1 0 4.4H10"
-          stroke="#8bd5ca"
+          stroke="var(--nv-tint-code, #61ffca)"
           stroke-width="1.2"
           stroke-linecap="round"
         />
@@ -130,10 +142,10 @@ const EntryIcon: Component<{ kind: NeutronEntry["kind"]; size?: number }> = (p) 
     <svg width={s()} height={s()} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M3.8 2.2h5.5l2.9 2.9v8.7a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8V3a.8.8 0 0 1 .8-.8Z"
-        stroke="#858b9c"
+        stroke="var(--nv-icon, #9da2b0)"
         stroke-width="1.2"
       />
-      <path d="M9 2.4v3h3" stroke="#858b9c" stroke-width="1.2" />
+      <path d="M9 2.4v3h3" stroke="var(--nv-icon, #9da2b0)" stroke-width="1.2" />
     </svg>
   );
 };
@@ -301,6 +313,18 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     localStorage.getItem(INSPECTOR_KEY) !== "0",
   );
   const [showSidebar, setShowSidebar] = createSignal(localStorage.getItem(SIDEBAR_KEY) !== "0");
+  const savedTheme = localStorage.getItem(THEME_KEY) as NeutronThemeMode | null;
+  const [neutronTheme, setNeutronTheme] = createSignal<NeutronThemeMode>(
+    NEUTRON_THEMES.some((t) => t.id === savedTheme) ? savedTheme! : "obsidian",
+  );
+  const cycleNeutronTheme = () => {
+    const idx = NEUTRON_THEMES.findIndex((t) => t.id === neutronTheme());
+    const next = NEUTRON_THEMES[(idx + 1) % NEUTRON_THEMES.length]!.id;
+    setNeutronTheme(next);
+    localStorage.setItem(THEME_KEY, next);
+  };
+  const currentThemeLabel = () =>
+    NEUTRON_THEMES.find((t) => t.id === neutronTheme())?.label ?? "Obsidian";
 
   const [backStack, setBackStack] = createSignal<string[]>([]);
   const [fwdStack, setFwdStack] = createSignal<string[]>([]);
@@ -1092,14 +1116,19 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                     Math.round(((pl.capacity_total - pl.capacity_free) / pl.capacity_total) * 100),
                   )
                 : null;
+            const active = () => !showDashboard() && currentLocation() === pl.path;
             return (
               <button
-                classList={{ "nv-place": true, active: !showDashboard() && currentLocation() === pl.path }}
+                type="button"
+                classList={{ "nv-place": true, active: active() }}
                 title={pl.path}
                 onClick={() => navigate(pl.path, true)}
               >
                 <div class="nv-place-row">
                   <span class="nv-place-name">{pl.name}</span>
+                  <Show when={active()}>
+                    <span class="nv-place-dot" aria-hidden="true" />
+                  </Show>
                 </div>
                 <Show when={pct !== null}>
                   <div class="nv-cap-track">
@@ -1118,6 +1147,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     <div
       ref={rootEl}
       class="nv-root"
+      data-nv-theme={neutronTheme()}
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onContextMenu={(e) => {
@@ -1126,224 +1156,308 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
         setMenu({ x: e.clientX, y: e.clientY, entry: null });
       }}
     >
-      {/* Top toolbar */}
-      <header class="nv-bar">
-        <div class="nv-nav-group">
-          <button
-            class="nv-icon-btn"
-            classList={{ active: showSidebar() }}
-            title="Toggle sidebar"
-            onClick={toggleSidebar}
-          >
-            ◧
-          </button>
-          <button
-            class="nv-icon-btn"
-            classList={{ active: showDashboard() }}
-            title="Neutron Dashboard"
-            onClick={openDashboard}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-              <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-              <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-              <rect x="9" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-            </svg>
-          </button>
-          <button
-            class="nv-icon-btn"
-            disabled={!backStack().length}
-            title="Back (⌘[)"
-            onClick={goBack}
-          >
-            ←
-          </button>
-          <button
-            class="nv-icon-btn"
-            disabled={!fwdStack().length}
-            title="Forward (⌘])"
-            onClick={goForward}
-          >
-            →
-          </button>
-          <button
-            class="nv-icon-btn"
-            disabled={!listing()?.parent}
-            title="Up (⌘↑)"
-            onClick={goUp}
-          >
-            ↑
-          </button>
-        </div>
-
-        <Show
-          when={editingPath()}
-          fallback={
-            <div
-              class="nv-crumbs"
-              onDblClick={() => {
-                setPathDraft(currentLocation());
-                setEditingPath(true);
-              }}
-            >
-              <Show
-                when={!showDashboard()}
-                fallback={<span class="nv-crumb current">Dashboard</span>}
-              >
-                <For each={breadcrumbs()}>
-                  {(c, i) => (
-                    <>
-                      <Show when={i() > 0}>
-                        <span class="nv-crumb-sep">/</span>
-                      </Show>
-                      <button
-                        classList={{
-                          "nv-crumb": true,
-                          current: i() === breadcrumbs().length - 1,
-                        }}
-                        onClick={() => navigate(c.path, true)}
-                      >
-                        {c.label}
-                      </button>
-                    </>
-                  )}
-                </For>
-              </Show>
-            </div>
-          }
-        >
-          <input
-            class="nv-path-input"
-            value={pathDraft()}
-            autofocus
-            onInput={(e) => setPathDraft(e.currentTarget.value)}
-            onBlur={() => setEditingPath(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                navigate(pathDraft(), true);
-              }
-            }}
-          />
-        </Show>
-
-        <div class="nv-filter-wrap">
-          <input
-            ref={filterInputEl}
-            class="nv-filter-input"
-            placeholder="Filter…"
-            value={filter()}
-            onInput={(e) => setFilter(e.currentTarget.value)}
-          />
-        </div>
-
-        <button
-          class="nv-chip-btn"
-          title="Quick Open Fuzzy Finder (⌘P)"
-          onClick={() => {
-            setFuzzyQuery("");
-            setFuzzyOpen(true);
-          }}
-        >
-          Find <kbd>⌘P</kbd>
-        </button>
-
-        <Show when={selectedList().length >= 2 && isLocal()}>
-          <button
-            class="nv-chip-btn"
-            title="Batch rename selected items"
-            onClick={() => setBatchOpen(true)}
-          >
-            Batch Rename ({selectedList().length})
-          </button>
-        </Show>
-
-        <Show when={isLocal()}>
-          <button
-            class="nv-chip-btn"
-            title="Open current directory in Tachyon terminal"
-            onClick={() => openInTachyon(currentLocation())}
-          >
-            Tachyon
-          </button>
-        </Show>
-
-        <div class="nv-seg" role="group" aria-label="View mode">
-          <button
-            classList={{ "nv-seg-btn": true, active: viewMode() === "list" }}
-            onClick={() => switchView("list")}
-          >
-            List
-          </button>
-          <button
-            classList={{ "nv-seg-btn": true, active: viewMode() === "miller" }}
-            onClick={() => switchView("miller")}
-          >
-            Cols
-          </button>
-          <button
-            classList={{ "nv-seg-btn": true, active: viewMode() === "grid" }}
-            onClick={() => switchView("grid")}
-          >
-            Grid
-          </button>
-        </div>
-
-        <button
-          class="nv-icon-btn"
-          classList={{ active: isCurrentPinned() }}
-          title={isCurrentPinned() ? "Unpin location" : "Pin location"}
-          onClick={() => void handlePinCurrent()}
-        >
-          ★
-        </button>
-        <button
-          class="nv-icon-btn"
-          classList={{ active: showHidden() }}
-          title="Toggle hidden files (⌘.)"
-          onClick={toggleHidden}
-        >
-          ◌
-        </button>
-        <button
-          class="nv-icon-btn"
-          classList={{ active: showInspector() }}
-          title="Toggle Inspector (Space)"
-          onClick={toggleInspector}
-        >
-          ◨
-        </button>
-      </header>
-
       <div class="nv-body">
         <Show when={showSidebar()}>
           <aside class="nv-side">
-            <div class="nv-side-group">
-              <button
-                classList={{ "nv-place": true, active: showDashboard() }}
-                title="Neutron Dashboard"
-                onClick={openDashboard}
-              >
-                <div class="nv-place-row">
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-                    <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-                    <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-                    <rect x="9" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
-                  </svg>
-                  <span class="nv-place-name">Dashboard</span>
-                </div>
-              </button>
+            <div class="nv-brand">
+              <img class="nv-brand-icon" src="/app-neutron.png" alt="Neutron" />
+              <span class="nv-brand-title">Neutron</span>
             </div>
-            {renderPlaceGroup("Pinned", places().pins)}
-            {renderPlaceGroup("Locations", places().known)}
-            {renderPlaceGroup("Servers", places().servers)}
-            {renderPlaceGroup("Cloud", places().cloud)}
-            {renderPlaceGroup("Drives", places().drives)}
+
+            <button
+              type="button"
+              class="nv-find-pill"
+              title="Find anything (⌘P)"
+              onClick={() => {
+                setFuzzyQuery("");
+                setFuzzyOpen(true);
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.35" />
+                <path d="m10.7 10.7 3 3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              </svg>
+              <span>Find anything</span>
+              <kbd class="nv-keycap">⌘P</kbd>
+            </button>
+
+            <div class="nv-side-scroll">
+              <div class="nv-side-group">
+                <button
+                  type="button"
+                  classList={{ "nv-place": true, active: showDashboard() }}
+                  title="Neutron Dashboard"
+                  onClick={openDashboard}
+                >
+                  <div class="nv-place-row">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                      <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                      <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                      <rect x="9" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                    </svg>
+                    <span class="nv-place-name">Dashboard</span>
+                    <Show when={showDashboard()}>
+                      <span class="nv-place-dot" aria-hidden="true" />
+                    </Show>
+                  </div>
+                </button>
+              </div>
+              {renderPlaceGroup("Pinned", places().pins)}
+              {renderPlaceGroup("Locations", places().known)}
+              {renderPlaceGroup("Servers", places().servers)}
+              {renderPlaceGroup("Cloud", places().cloud)}
+              {renderPlaceGroup("Drives", places().drives)}
+            </div>
+
+            <footer class="nv-side-foot">
+              <Show when={primaryDrive()}>
+                {(drv) => {
+                  const total = () => drv().capacity_total ?? 0;
+                  const free = () => drv().capacity_free ?? 0;
+                  const pct = () =>
+                    total() > 0 ? Math.min(100, Math.round(((total() - free()) / total()) * 100)) : 0;
+                  return (
+                    <div class="nv-foot-disk" title={drv().path}>
+                      <div class="nv-foot-disk-row">
+                        <span>{drv().name}</span>
+                        <span>{formatBytes(free())} free</span>
+                      </div>
+                      <div class="nv-cap-track">
+                        <div class="nv-cap-fill" style={{ width: `${pct()}%` }} />
+                      </div>
+                    </div>
+                  );
+                }}
+              </Show>
+              <button
+                type="button"
+                class="nv-theme-btn"
+                title="Cycle Neutron theme"
+                onClick={cycleNeutronTheme}
+              >
+                <span>Theme</span>
+                <span>{currentThemeLabel()}</span>
+              </button>
+            </footer>
           </aside>
         </Show>
 
-        <main class="nv-main">
+        <div class="nv-pane-col">
+          {/* Pane-embedded toolbar (`header.rs`) */}
+          <header class="nv-bar">
+            <div class="nv-nav-group">
+              <button
+                type="button"
+                class="nv-icon-btn"
+                classList={{ active: showSidebar() }}
+                title="Toggle sidebar"
+                onClick={toggleSidebar}
+              >
+                ◧
+              </button>
+              <button
+                type="button"
+                class="nv-icon-btn"
+                classList={{ active: showDashboard() }}
+                title="Neutron Dashboard"
+                onClick={openDashboard}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                  <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                  <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                  <rect x="9" y="9" width="4.8" height="4.8" rx="1.1" stroke="currentColor" stroke-width="1.25" />
+                </svg>
+              </button>
+              <div class="nv-nav-well">
+                <button
+                  type="button"
+                  class="nv-icon-btn"
+                  disabled={!backStack().length}
+                  title="Back (⌘[)"
+                  onClick={goBack}
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  class="nv-icon-btn"
+                  disabled={!fwdStack().length}
+                  title="Forward (⌘])"
+                  onClick={goForward}
+                >
+                  →
+                </button>
+                <button
+                  type="button"
+                  class="nv-icon-btn"
+                  disabled={!listing()?.parent}
+                  title="Up (⌘↑)"
+                  onClick={goUp}
+                >
+                  ↑
+                </button>
+              </div>
+            </div>
+
+            <Show
+              when={editingPath()}
+              fallback={
+                <div
+                  class="nv-crumbs"
+                  onDblClick={() => {
+                    setPathDraft(currentLocation());
+                    setEditingPath(true);
+                  }}
+                >
+                  <Show
+                    when={!showDashboard()}
+                    fallback={<span class="nv-crumb current">Dashboard</span>}
+                  >
+                    <For each={breadcrumbs()}>
+                      {(c, i) => (
+                        <>
+                          <Show when={i() > 0}>
+                            <span class="nv-crumb-sep">›</span>
+                          </Show>
+                          <button
+                            type="button"
+                            classList={{
+                              "nv-crumb": true,
+                              current: i() === breadcrumbs().length - 1,
+                            }}
+                            onClick={() => navigate(c.path, true)}
+                          >
+                            {c.label}
+                          </button>
+                        </>
+                      )}
+                    </For>
+                  </Show>
+                </div>
+              }
+            >
+              <input
+                class="nv-path-input"
+                value={pathDraft()}
+                autofocus
+                onInput={(e) => setPathDraft(e.currentTarget.value)}
+                onBlur={() => setEditingPath(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    navigate(pathDraft(), true);
+                  }
+                }}
+              />
+            </Show>
+
+            <div class="nv-filter-wrap">
+              <input
+                ref={filterInputEl}
+                class="nv-filter-input"
+                placeholder="Filter…"
+                value={filter()}
+                onInput={(e) => setFilter(e.currentTarget.value)}
+              />
+            </div>
+
+            <button
+              type="button"
+              class="nv-chip-btn"
+              title="Quick Open Fuzzy Finder (⌘P)"
+              onClick={() => {
+                setFuzzyQuery("");
+                setFuzzyOpen(true);
+              }}
+            >
+              Find <kbd>⌘P</kbd>
+            </button>
+
+            <Show when={selectedList().length >= 2 && isLocal()}>
+              <button
+                type="button"
+                class="nv-chip-btn"
+                title="Batch rename selected items"
+                onClick={() => setBatchOpen(true)}
+              >
+                Batch Rename ({selectedList().length})
+              </button>
+            </Show>
+
+            <Show when={isLocal()}>
+              <button
+                type="button"
+                class="nv-chip-btn"
+                title="Open current directory in Tachyon terminal"
+                onClick={() => openInTachyon(currentLocation())}
+              >
+                Tachyon
+              </button>
+            </Show>
+
+            <div class="nv-seg" role="group" aria-label="View mode">
+              <button
+                type="button"
+                classList={{ "nv-seg-btn": true, active: viewMode() === "list" }}
+                onClick={() => switchView("list")}
+              >
+                List
+              </button>
+              <button
+                type="button"
+                classList={{ "nv-seg-btn": true, active: viewMode() === "miller" }}
+                onClick={() => switchView("miller")}
+              >
+                Cols
+              </button>
+              <button
+                type="button"
+                classList={{ "nv-seg-btn": true, active: viewMode() === "grid" }}
+                onClick={() => switchView("grid")}
+              >
+                Grid
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="nv-icon-btn"
+              classList={{ active: isCurrentPinned() }}
+              title={isCurrentPinned() ? "Unpin location" : "Pin location"}
+              onClick={() => void handlePinCurrent()}
+            >
+              ★
+            </button>
+            <button
+              type="button"
+              class="nv-icon-btn"
+              classList={{ active: showHidden() }}
+              title="Toggle hidden files (⌘.)"
+              onClick={toggleHidden}
+            >
+              ◌
+            </button>
+            <button
+              type="button"
+              class="nv-icon-btn"
+              classList={{ active: showInspector() }}
+              title="Toggle Inspector (Space)"
+              onClick={toggleInspector}
+            >
+              ◨
+            </button>
+          </header>
+
+          <div class="nv-pane-content">
+            <main class="nv-main">
+              <Show when={!showDashboard()}>
+                <div class="nv-pane-title-row">
+                  <h1 class="nv-pane-title">{breadcrumbs().at(-1)?.label ?? "/"}</h1>
+                  <span class="nv-pane-count">{entries().length} items</span>
+                </div>
+              </Show>
           <Show
             when={!showDashboard()}
             fallback={
@@ -2142,6 +2256,8 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
           {statusNote() || (loading() ? "Loading…" : listing()?.display_path ?? "")}
         </span>
       </footer>
+        </div>
+      </div>
 
       {/* Context Menu */}
       <Show when={menu()}>

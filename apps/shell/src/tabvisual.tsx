@@ -52,14 +52,18 @@ export const Favicon: Component<{ tab: TabMeta }> = (props) => {
   };
   return (
     <Show
-      when={props.tab.kind === "terminal"}
+      when={props.tab.kind === "terminal" || props.tab.kind === "files"}
       fallback={
         <Show when={typeof data() === "string"} fallback={<span class="fav-letter">{letter()}</span>}>
           <img class="fav-img" src={data() as string} alt="" />
         </Show>
       }
     >
-      <img class="fav-img" src="/app-tachyon.png" alt="Tachyon" />
+      <img
+        class="fav-img"
+        src={props.tab.kind === "terminal" ? "/app-tachyon.png" : "/app-neutron.png"}
+        alt={props.tab.kind === "terminal" ? "Tachyon" : "Neutron"}
+      />
     </Show>
   );
 };

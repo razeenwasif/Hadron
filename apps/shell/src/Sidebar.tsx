@@ -1815,7 +1815,15 @@ const Sidebar: Component<SidebarProps> = (props) => {
                 />
                 Tachyon terminal
               </button>
-              <button onClick={() => create("files")}>📁 Files tab</button>
+              <button onClick={() => create("files")} class="ctx-icon-row">
+                <img
+                  class="fav-img"
+                  src="/app-neutron.png"
+                  alt=""
+                  style={{ width: "14px", height: "14px", "border-radius": "3px", "vertical-align": "middle", "margin-right": "6px" }}
+                />
+                Neutron files
+              </button>
               <Show when={containers().length > 0}>
                 <div class="ctx-sep" />
                 <div class="ctx-label">Open in container</div>
