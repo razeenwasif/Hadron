@@ -58,6 +58,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
@@ -67,6 +69,13 @@ jobs:
       - run: npm run shell:build
       - run: cargo test -p flux-core --lib --locked
       - run: cargo check -p flux-core --bin flux --features custom-protocol --locked
+      # The modules that read what pages, models and other processes write forbid
+      # slicing and indexing that can panic (`deny` at the top of each), and that
+      # only means something where clippy runs. Warnings don't fail this; a
+      # denied lint does. On macOS, where it has been run clean; the Linux and
+      # Windows paths haven't been through clippy yet.
+      - if: runner.os == 'macOS'
+        run: cargo clippy --workspace --all-targets --locked
       # Shields on macOS: WebKit must accept the content-blocker JSON, or every
       # page goes unfiltered.
       - if: runner.os == 'macOS'

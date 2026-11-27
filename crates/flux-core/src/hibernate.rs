@@ -6,6 +6,13 @@
 //! flag, set when a tab is actually hibernated, ensures the state is re-applied
 //! only on the wake reload — not on a tab's ordinary in-page navigations.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use tauri::State;

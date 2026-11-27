@@ -405,3 +405,21 @@ mod tests {
             .any(|e| matches!(e.kind, EdgeKind::Cites | EdgeKind::Implements)));
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "https://arxiv.org/abs/2401.01234v2 and doi:10.1000/xyz123 at https://github.com/owner/repo/tree/main, https://huggingface.co/datasets/org/name",
+        "https://doi.org/10.1234/ABC.def-456_(7) https://www.kaggle.com/datasets/a/b arXiv:hep-th/9901001 github.com/a/b.git",
+    ];
+
+    #[test]
+    fn a_hostile_address_or_page_neither_panics_nor_hangs_entity_scanning() {
+        crate::hostile::survives("entity scan", SAMPLES, |text| {
+            // The address and the page text are both the page's to choose.
+            let _ = extract_entities(text, text);
+        });
+    }
+}

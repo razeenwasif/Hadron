@@ -13,5 +13,7 @@ workspace = true
 # requests + cosmetic (element-hiding) rules. Pure Rust → unit-testable here,
 # independent of the native webview wiring.
 adblock = { version = "0.12", features = ["content-blocking"] }
+# The same conversion adblock's translator unwraps, asked first (`domains_translate`).
+idna = "1"
 serde.workspace = true
 serde_json.workspace = true

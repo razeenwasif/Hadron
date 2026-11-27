@@ -41,6 +41,8 @@ pub mod formhelp;
 pub mod framing;
 pub mod fsroots;
 pub mod hibernate;
+#[cfg(test)]
+pub(crate) mod hostile;
 pub mod hud;
 pub mod history;
 pub mod import;

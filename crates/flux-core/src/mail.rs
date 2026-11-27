@@ -549,3 +549,22 @@ mod tests {
         assert_eq!(format_from(None, None, None), "(unknown sender)");
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "=?UTF-8?B?44GT44KT44Gr44Gh44Gv?= <a@example.com>",
+        "=?ISO-8859-1?Q?Andr=E9_=3D_caf=E9?= =?utf-8?q?_and_=F0=9F=A7=85?=",
+        "Plain subject with =?bogus?X?nothing?= inside and a lone =?",
+        "=?UTF-8?Q?=41=42=4=?= trailing =",
+    ];
+
+    #[test]
+    fn a_hostile_mail_header_neither_panics_nor_hangs() {
+        crate::hostile::survives("mail header", SAMPLES, |header| {
+            let _ = decode_words(header);
+        });
+    }
+}

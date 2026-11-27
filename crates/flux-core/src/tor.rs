@@ -19,6 +19,16 @@ const PORTS: [u16; 2] = [9050, 9150];
 /// count (audit S33): a tab badged as Tor that went out through an ordinary
 /// proxy would be worse than no Tor tab.
 pub fn port() -> Option<u16> {
+    // The leak test (scripts/native-smoke-leak.mjs) stands in for Tor on a port
+    // of its own, so it can run beside a real one. Test build only, and the
+    // stand-in still has to answer as Tor does.
+    #[cfg(feature = "native-smoke")]
+    if let Some(p) = std::env::var("FLUX_SMOKE_TOR_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
+        return is_tor(p).then_some(p);
+    }
     PORTS.into_iter().find(|&p| is_tor(p))
 }
 
@@ -109,6 +119,8 @@ pub fn supported() -> bool {
 /// `_setPeerConnectionEnabled:` (checked with respondsToSelector, so a WebKit
 /// without it is left alone; NO_WEBRTC_JS still runs in every frame).
 #[cfg(target_os = "macos")]
+// The one caller passes the webview's own WKWebView, and null is checked here.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn disable_webrtc(wk: *mut objc::runtime::Object) {
     use objc::runtime::{Object, BOOL, NO};
     use objc::{msg_send, sel, sel_impl};

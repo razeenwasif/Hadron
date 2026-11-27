@@ -13,6 +13,13 @@
 //! the last page's context (you usually want the page you were just looking at).
 //! Private tabs write a `{ "private": true }` stub — no URL/text on disk.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -142,17 +149,21 @@ fn extract_links(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (i, _) in html.match_indices("href=") {
-        let rest = &html[i + 5..];
+        // What follows `href=`: a quote, then the address up to its match.
+        let Some(rest) = html.get(i + "href=".len()..) else {
+            continue;
+        };
         let quote = match rest.as_bytes().first() {
             Some(b'"') => '"',
             Some(b'\'') => '\'',
             _ => continue,
         };
-        let rest = &rest[1..];
-        let Some(end) = rest.find(quote) else {
+        let Some(rest) = rest.get(1..) else {
             continue;
         };
-        let href = &rest[..end];
+        let Some(href) = rest.find(quote).and_then(|end| rest.get(..end)) else {
+            continue;
+        };
         if (href.starts_with("http://") || href.starts_with("https://")) && seen.insert(href) {
             out.push(href.to_string());
             if out.len() >= CAP {
@@ -182,5 +193,22 @@ mod tests {
     #[test]
     fn ignores_non_http_and_malformed() {
         assert!(extract_links(r#"<a href="mailto:x@y.z">m</a><a href=noquote>n</a>"#).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "<a href=\"https://example.com/a?b=1&amp;c=2\">one</a> <A HREF='/relative'>two</A> <a href=javascript:void(0)>three</a> <a title=\"x\" href = \"https://日本語.example/パス\">four</a>",
+        "<a href=\"unterminated <a href= <a href=\"\"> <a>",
+    ];
+
+    #[test]
+    fn hostile_page_markup_neither_panics_nor_hangs_the_link_scan() {
+        crate::hostile::survives("link scan", SAMPLES, |html| {
+            let _ = extract_links(html);
+        });
     }
 }

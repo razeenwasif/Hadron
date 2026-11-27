@@ -1980,3 +1980,26 @@ RRULE:FREQ=WEEKLY;BYDAY=FR,MO,TH,TU,WE;COUNT=7\r\nEND:VEVENT";
         assert_eq!(s.list().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    /// One feed of each shape the expander treats differently.
+    const SAMPLES: &[&str] = &[
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:weekly@example.com\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nSUMMARY:Standup\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=10\r\nEXDATE:20261117T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        "BEGIN:VEVENT\nUID:monthly\nDTSTART;TZID=Australia/Sydney:20260131T180000\nDURATION:PT1H30M\nSUMMARY:Rent, due\\, monthly\nRRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=31;UNTIL=20271231T000000Z\nEND:VEVENT\n",
+        "BEGIN:VEVENT\nUID:daily\nDTSTART;VALUE=DATE:20261101\nSUMMARY:Daily\nRRULE:FREQ=DAILY;INTERVAL=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:daily\nRECURRENCE-ID;VALUE=DATE:20261104\nDTSTART;VALUE=DATE:20261105\nSUMMARY:Moved\nEND:VEVENT\n",
+        "BEGIN:VEVENT\nUID:yearly\nDTSTART:20240229T000000\nSUMMARY:Leap day 日本語\nRRULE:FREQ=YEARLY;INTERVAL=4;BYMONTH=2\nLOCATION:Room 1\n line folded\n  twice\nEND:VEVENT\n",
+    ];
+
+    #[test]
+    fn a_hostile_calendar_feed_neither_panics_nor_hangs() {
+        crate::hostile::survives("calendar feed", SAMPLES, |ics| {
+            let today = days_from_civil(2026, 11, 10);
+            let events = parse_events_at(ics, "feed", today);
+            // The cap on what one feed can produce holds whatever the feed says.
+            assert!(events.len() <= 20_000, "{} events from one feed", events.len());
+        });
+    }
+}

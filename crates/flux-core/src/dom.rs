@@ -6,6 +6,13 @@
 //! knowing the browser's state. Hot-path rule (ADR 0001) still applies:
 //! multi-KB payloads travel as raw bytes, JSON is for small control messages.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -73,7 +80,8 @@ pub(crate) fn utf8_prefix(s: &str, max: usize) -> &str {
     while !s.is_char_boundary(end) {
         end -= 1;
     }
-    &s[..end]
+    // `end` is a boundary by now; `get` says so without being able to panic.
+    s.get(..end).unwrap_or(s)
 }
 
 /// Longest we'll wait for a page to answer a refresh request.

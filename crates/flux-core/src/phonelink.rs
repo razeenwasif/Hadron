@@ -892,3 +892,22 @@ mod tests {
         assert_eq!(req.body, b"hello");
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "POST /v1/ask HTTP/1.1\r\nHost: mac.tailnet.ts.net:47617\r\nAuthorization: Bearer abcdef0123456789\r\nContent-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"question\":\"what is this\"}",
+        "GET /v1/calendar?days=7 HTTP/1.1\r\nHost: 100.101.102.103:47617\r\nOrigin: null\r\n\r\n",
+        "POST /v1/pair HTTP/1.1\r\nContent-Length: 18446744073709551615\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    ];
+
+    #[test]
+    fn a_hostile_request_neither_panics_nor_hangs_the_phone_link() {
+        crate::hostile::survives("phone link request", SAMPLES, |raw| {
+            let mut stream = std::io::Cursor::new(raw.as_bytes().to_vec());
+            let _ = read_request(&mut stream);
+        });
+    }
+}

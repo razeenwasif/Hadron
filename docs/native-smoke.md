@@ -15,6 +15,23 @@ Open `target/debug/bundle/macos/Flux Smoke.app`, then navigate its address bar t
 
 The build uses `native-smoke` and the `dev.flux.smoke` identifier. Its session, preferences, and web data belong to that separate app. Legacy pre-Tauri log/clear-marker paths use a temporary directory, OS credential access uses an in-memory keyring, service autostart and automatic filter refresh are disabled, and the test editor uses a separate socket range with `nvim --clean`. This harness checks browsing and PTYs, not credential persistence or the user's editor plugins. It is a developer test build; do not install it as your everyday browser. The normal build does not enable these overrides. The runtime rejects a smoke build with the production identifier or without the matching frontend build flag.
 
+## Automated checks
+
+Three checks run by themselves in Flux Smoke. Each launches the app, judges what happened and quits it; quit Flux Smoke first if it's open. A run starts from an empty session and puts the saved one back after.
+
+```sh
+npm run smoke:hostile   # about 20 seconds
+npm run smoke:leak      # about 30 seconds
+```
+
+*The hostile page* (`scripts/native-smoke-hostile.mjs`): the fixture's `/hostile` page attacks the page bridge from a real WebKit tab. It speaks for another tab and for another site, opens `javascript:`, `file:`, `tauri:`, `flux:` and `data:` addresses, asks for twenty tabs at once, publishes a reader view nobody asked for (with an image the chrome would fetch), asks for peeks and vault prompts over and over, calls commands pages don't have (`vault_fill`, `run_shell`), and sends a 6 MB message. Seventeen checks; exit code 1 if one fails, 2 if the page never reported. `--report` prints what the page saw. This is the check `cargo test` can't make: that the capability files, the webview's label and the running shell together refuse a page, not only that a command refuses bad arguments.
+
+*The Tor leak test* (`scripts/native-smoke-leak.mjs`): three listeners on this machine. The canary is the site; the stand-in answers as Tor's SOCKS port does and passes everything to the far side; Flux Smoke is told the stand-in is its Tor (`FLUX_SMOKE_TOR_PORT`, test build only, and the stand-in still has to answer as Tor). A page in a Tor tab then tries every route out it has: fetch, XHR, beacon, WebSocket, event stream, worker, images, frames, a form, a link ping, prefetch, an icon, a feed, a PDF, a new tab, a peek, a reader view, and WebRTC through its own window and through blank frames. A request that reaches the far side went through the proxy. One that reaches the canary came straight from this machine, from WebKit or from Flux's own code, and fails the run by name. Real Tor can keep running; nothing leaves this machine. The canary is this Mac's own hostname, because WebKit never sends loopback addresses to a proxy.
+
+As of 14 November 2026 seven of its nine checks pass and two fail, both WebKit's behaviour and both tracked: a Tor tab's page can reach this Mac's own loopback services (BACKLOG #230), and WebKit looks a name up on this Mac before asking the proxy (BACKLOG #231). The run stays red until they're fixed.
+
+*The long hostile-input run* (`scripts/hostile-soak.mjs`): the parsers' hostile-input tests (`crates/flux-core/src/hostile.rs`) with 200,000 damaged inputs per parser from a fresh seed, in place of the 400 from a fixed seed that every `cargo test` runs. It uses every core for minutes, so it goes to the Mac mini: `nexus cpu --cpus 10 --mem 6 --detach node scripts/hostile-soak.mjs`. A failure prints the rounds and seed that reproduce it anywhere.
+
 ## Repeatable checks
 
 *Tor tabs:* with Tor running (`brew services start tor`), run Flux Smoke's binary with `--smoke-tor-url <url>`. `lsof -nP -iTCP@127.0.0.1:9050` must show WebKit's network process connected while the page loads, for an ordinary site and for a `.onion` address (which only Tor can resolve), and nothing for an ordinary tab.
