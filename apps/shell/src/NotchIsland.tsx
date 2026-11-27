@@ -49,7 +49,7 @@ import {
   watchMedia,
   type IslandKind,
 } from "./island";
-import { START_URL, webviewBack, webviewReload, type ReaderBlock } from "./ipc";
+import { START_URL, isStartUrl, normalizeInternalUrl, webviewBack, webviewReload, type ReaderBlock } from "./ipc";
 import {
   askFairy,
   glance,
@@ -106,11 +106,12 @@ const hostOf = (url: string): string => {
   }
 };
 
-/** A Flux page's name ("Home", "Settings"), or "" for a web page. */
+/** A Hadron page's name ("Home", "Settings"), or "" for a web page. */
 const fluxName = (url: string): string => {
-  if (!url.startsWith("flux://")) return "";
-  if (url === START_URL) return "Home";
-  const n = url.slice(7).split(/[/?#]/)[0] ?? "";
+  if (!isStartUrl(url)) return "";
+  const u = normalizeInternalUrl(url);
+  if (u === START_URL) return "Home";
+  const n = u.replace(/^(hadron|flux):\/\//, "").split(/[/?#]/)[0] ?? "";
   return n.charAt(0).toUpperCase() + n.slice(1);
 };
 
@@ -132,6 +133,7 @@ const MEDIA = {
   toggle: PICK + "if(e.paused){await e.play().catch(()=>{});}else{e.pause();} return !e.paused;",
   seek: (s: number) => PICK + `e.currentTime=Math.max(0,e.currentTime+(${s}));return e.currentTime;`,
   rate: PICK + "const r=[1,1.25,1.5,2];e.playbackRate=r[(r.indexOf(e.playbackRate)+1)%r.length]||1;return e.playbackRate;",
+  pip: "const v=[...document.querySelectorAll('video')].find(x=>!x.paused&&!x.ended)||document.querySelector('video');if(!v)return false;if(document.pictureInPictureElement){await document.exitPictureInPicture().catch(()=>{});return false;}if(v.requestPictureInPicture){await v.requestPictureInPicture().catch(()=>{});return true;}if(v.webkitSetPresentationMode){const next=v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture';v.webkitSetPresentationMode(next);return next==='picture-in-picture';}return false;",
   where: PICK + "return {t:e.currentTime,d:isFinite(e.duration)?e.duration:0,p:!e.paused,r:e.playbackRate};",
 };
 
@@ -201,6 +203,7 @@ const NotchIsland: Component<{
       open: (p = 0) => openAt(p),
       close: () => close(),
       toast: islandToast,
+      log,
     };
   });
 
@@ -261,6 +264,14 @@ const NotchIsland: Component<{
     }),
   );
 
+  // The last few touches, for diagnosing gestures from the Mac
+  // (window.__fluxIsland.log, read with scripts/ios-drive.sh).
+  const log: string[] = [];
+  const note = (line: string) => {
+    log.push(`${new Date().toISOString().slice(17, 23)} ${line}`);
+    if (log.length > 30) log.shift();
+  };
+
   // ── Touches on the island: tap, hold, swipe up to close ───────────────────
   let t0 = { x: 0, y: 0, at: 0 };
   let held = false;
@@ -280,12 +291,19 @@ const NotchIsland: Component<{
 
   const onStart = (e: TouchEvent) => {
     const p = e.touches[0]!;
+    note(`start ${mode()} ${Math.round(p.clientX)},${Math.round(p.clientY)}`);
     t0 = { x: p.clientX, y: p.clientY, at: Date.now() };
     held = false;
     moved = false;
     clearTimeout(holdTimer);
     if (mode() === "open") return;
+    // Closed, the island handles its own taps and holds. Without this,
+    // WebKit's long-press gesture takes the touch (a touchcancel) before the
+    // hold fires, and a synthesized click lands on whatever opened under the
+    // finger.
+    if (e.cancelable) e.preventDefault();
     holdTimer = setTimeout(() => {
+      note("hold");
       held = true;
       haptic("medium");
       const lip = islandLip();
@@ -297,7 +315,9 @@ const NotchIsland: Component<{
     const p = e.touches[0]!;
     const dx = p.clientX - t0.x;
     const dy = p.clientY - t0.y;
-    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+    // A held finger drifts a few points; only more than that is a move.
+    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
+      if (!moved) note(`move ${Math.round(dx)},${Math.round(dy)}`);
       moved = true;
       clearTimeout(holdTimer);
     }
@@ -309,7 +329,10 @@ const NotchIsland: Component<{
     }
   };
   const onEnd = (e: TouchEvent) => {
+    note(`${e.type} after ${Date.now() - t0.at} ms held=${held} moved=${moved}`);
     clearTimeout(holdTimer);
+    // iOS took the touch back: neither a tap nor a swipe.
+    if (e.type === "touchcancel") return;
     const p = e.changedTouches[0]!;
     const dx = p.clientX - t0.x;
     const dy = p.clientY - t0.y;
@@ -367,7 +390,7 @@ const NotchIsland: Component<{
   // ── Actions ─────────────────────────────────────────────────────────────
   const cur = () => {
     const t = activeTab();
-    return t && t.kind === "browser" && !t.url.startsWith("flux://") ? t : null;
+    return t && t.kind === "browser" && !isStartUrl(t.url) ? t : null;
   };
   const after = (fn: () => void) => () => {
     close();
@@ -440,7 +463,7 @@ const NotchIsland: Component<{
           {(t) => <Fav url={t().url} size={36} off={t().private || t().tor} />}
         </Show>
         <div class="ni-cur-main">
-          <div class="ni-cur-title">{cur()?.title || (cur() ? hostOf(cur()!.url) : "Flux")}</div>
+          <div class="ni-cur-title">{cur()?.title || (cur() ? hostOf(cur()!.url) : "Hadron")}</div>
           <div class="ni-sub">{cur() ? hostOf(cur()!.url) : "Home"}</div>
         </div>
         <button class="ni-round" aria-label="Back" disabled={!cur()} onClick={() => cur() && void webviewBack(cur()!.id).catch(() => {})}>
@@ -480,7 +503,7 @@ const NotchIsland: Component<{
               <span class="ni-row-main">
                 <span class="ni-row-title">{fluxName(t.url) || t.title || hostOf(t.url) || "New tab"}</span>
                 <span class="ni-sub">
-                  {fluxName(t.url) ? "Flux" : hostOf(t.url) || "Flux"}
+                  {fluxName(t.url) ? "Hadron" : hostOf(t.url) || "Hadron"}
                   {t.id === activeId() ? " · this tab" : t.id === playingId() ? " · playing" : ""}
                 </span>
               </span>
@@ -513,7 +536,7 @@ const NotchIsland: Component<{
       <Match when={linkState() === "linked" || (linkState() === "offline" && glance())}>{p.children}</Match>
       <Match when={linkState() === "unpaired"}>
         <div class="ni-page ni-pair">
-          <div class="ni-pair-title">{p.what} comes from Flux on your Mac</div>
+          <div class="ni-pair-title">{p.what} comes from Hadron on your Mac</div>
           <p class="ni-pair-text">
             On the Mac, open Settings › Phone link and copy a pairing link. It arrives here through Universal Clipboard.
           </p>
@@ -530,7 +553,7 @@ const NotchIsland: Component<{
           <div class="ni-pair-title">
             {linkState() === "connecting" ? `Reaching ${macName() || "your Mac"}…` : `Can't reach ${macName() || "your Mac"}`}
           </div>
-          <p class="ni-pair-text">Both need Tailscale on, and Flux open on the Mac.</p>
+          <p class="ni-pair-text">Both need Tailscale on, and Hadron open on the Mac.</p>
           <Show when={linkState() === "offline"}>
             <button class="ni-pill" onClick={() => void refreshGlance()}>
               Try again
@@ -572,7 +595,7 @@ const NotchIsland: Component<{
         <div class="ni-page">
           <Show
             when={glance()?.calendar.connected}
-            fallback={<div class="ni-empty">Add your Google Calendar to Flux on your Mac (Settings › Calendar).</div>}
+            fallback={<div class="ni-empty">Add your Google Calendar to Hadron on your Mac (Settings › Calendar).</div>}
           >
             <div class="ni-week">
               <For each={week()}>
@@ -627,7 +650,7 @@ const NotchIsland: Component<{
       <div class="ni-page">
         <Show
           when={glance()?.mail.connected}
-          fallback={<div class="ni-empty">Connect Gmail to Flux on your Mac (the mail pane, with an app password).</div>}
+          fallback={<div class="ni-empty">Connect Gmail to Hadron on your Mac (the mail pane, with an app password).</div>}
         >
           <div class="ni-mail-head">
             <span class="ni-mail-title">Inbox</span>
@@ -727,6 +750,9 @@ const NotchIsland: Component<{
               <button class="ni-round big" aria-label="Forward 30 seconds" onClick={() => run(MEDIA.seek(30))}>
                 <Icon name="fwd30" size={22} />
               </button>
+              <button class="ni-round big" aria-label="Picture in Picture" onClick={() => run(MEDIA.pip)}>
+                PiP
+              </button>
             </div>
           </div>
         )}
@@ -756,7 +782,7 @@ const NotchIsland: Component<{
       const q = question === "Explain selection" ? `Explain this: "${page.selection || "(nothing selected)"}"` : question;
       const a = await askFairy(q, { url: page.url, title: page.title, text: page.text });
       setAnswer({ ...a, about: page.title || hostOf(page.url) });
-      if (!open()) islandToast("Fairy answered");
+      if (!open()) islandToast("Baryon answered");
     } catch (e) {
       setAskErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -765,16 +791,16 @@ const NotchIsland: Component<{
   };
 
   const Fairy = () => (
-    <Linked what="Fairy">
+    <Linked what="Baryon">
       <div class="ni-page">
         <Show
           when={glance()?.fairy.installed !== false}
-          fallback={<div class="ni-empty">Fairy isn't installed on {macName() || "your Mac"}.</div>}
+          fallback={<div class="ni-empty">Baryon isn't installed on {macName() || "your Mac"}.</div>}
         >
           <div class="ni-answer">
             <div class="ni-answer-head">
               <Icon name="sparkle" size={15} />
-              {glance()?.fairy.name || "Fairy"}
+              {glance()?.fairy.name || "Baryon"}
               {answer() ? ` · ${answer()!.about}` : cur() ? " · on this page" : ""}
             </div>
             <p class="ni-answer-text" classList={{ dim: !answer() && !asking() }}>
@@ -803,7 +829,7 @@ const NotchIsland: Component<{
             }}
           >
             <label class="ni-sr" for="ni-ask-field">
-              Ask Fairy about this page
+              Ask Baryon about this page
             </label>
             <input id="ni-ask-field" ref={askField} type="text" enterkeyhint="send" placeholder="Ask about this page" autocomplete="off" />
             <button class="ni-round send" type="submit" aria-label="Ask">
@@ -825,6 +851,7 @@ const NotchIsland: Component<{
           onTouchStart={onStart}
           onTouchMove={onMove}
           onTouchEnd={onEnd}
+          onTouchCancel={onEnd}
           role="button"
           aria-label="Open the island"
         />
@@ -840,6 +867,7 @@ const NotchIsland: Component<{
         onTouchStart={onStart}
         onTouchMove={onMove}
         onTouchEnd={onEnd}
+        onTouchCancel={onEnd}
         role={open() ? "dialog" : undefined}
         aria-label={open() ? "Island" : undefined}
       >

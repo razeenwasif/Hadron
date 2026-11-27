@@ -16,20 +16,20 @@ describe("neutron formatting helpers", () => {
   });
 
   it("builds breadcrumbs across local, remote, and archive locations", () => {
-    expect(parseBreadcrumbs("/Users/razeen/Github", "local")).toEqual([
+    expect(parseBreadcrumbs("/Users/you/Github", "local")).toEqual([
       { label: "/", path: "/" },
       { label: "Users", path: "/Users" },
-      { label: "razeen", path: "/Users/razeen" },
-      { label: "Github", path: "/Users/razeen/Github" },
+      { label: "you", path: "/Users/you" },
+      { label: "Github", path: "/Users/you/Github" },
     ]);
 
     expect(
-      parseBreadcrumbs("remote://kagutsuchi/Users/razeen/Research", "remote", "kagutsuchi"),
+      parseBreadcrumbs("remote://workstation/Users/you/Research", "remote", "workstation"),
     ).toEqual([
-      { label: "kagutsuchi", path: "remote://kagutsuchi/" },
-      { label: "Users", path: "remote://kagutsuchi/Users" },
-      { label: "razeen", path: "remote://kagutsuchi/Users/razeen" },
-      { label: "Research", path: "remote://kagutsuchi/Users/razeen/Research" },
+      { label: "workstation", path: "remote://workstation/" },
+      { label: "Users", path: "remote://workstation/Users" },
+      { label: "you", path: "remote://workstation/Users/you" },
+      { label: "Research", path: "remote://workstation/Users/you/Research" },
     ]);
 
     expect(parseBreadcrumbs("archive:///tmp/a.zip!docs/sub", "archive")).toEqual([

@@ -43,6 +43,18 @@ if [ ! -d node_modules ]; then
 fi
 
 say "Building Hadron.app + the flux binary (release, LTO — takes a few minutes)"
+# Strip local build/home/sysroot paths so compiled binaries leak nothing about
+# the build machine's filesystem or username, and keep OUT_DIR outside $HOME so
+# build.rs env!() macros (e.g. neutron-shell's helper path) stay home-free.
+export CARGO_TARGET_DIR="${HADRON_RELEASE_TARGET_DIR:-/tmp/hadron-release-target}"
+mkdir -p "$CARGO_TARGET_DIR"
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+RUST_SYSROOT="$(rustc --print sysroot 2>/dev/null || true)"
+REMAP_FLAGS="--remap-path-prefix=$ROOT=/src --remap-path-prefix=$CARGO_TARGET_DIR=/target --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$HOME=/home"
+if [ -n "$RUST_SYSROOT" ]; then
+  REMAP_FLAGS="$REMAP_FLAGS --remap-path-prefix=$RUST_SYSROOT=/rustc"
+fi
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP_FLAGS"
 # `npm run build` == `tauri build`: it runs the frontend build itself (embeds it)
 # and produces BOTH <target>/release/flux (the CLI, custom-protocol on) and the
 # macOS bundle under <target>/release/bundle/macos/Hadron.app. Only the .app: the
@@ -69,6 +81,7 @@ if [ -d "$APP_SRC" ]; then
   if [ -n "$NEUTRON_HELPER" ] && [ -x "$NEUTRON_HELPER" ]; then
     install -m 755 "$NEUTRON_HELPER" "$APP_SRC/Contents/MacOS/neutron-macos"
   fi
+  node "$ROOT/scripts/oss-audit.mjs" --binary "$APP_SRC/Contents/MacOS/flux"
   sign_app "$APP_SRC"
   rm -rf "/Applications/Hadron.app"
   cp -R "$APP_SRC" "/Applications/Hadron.app"
@@ -81,25 +94,27 @@ fi
 
 # ── Install the CLI ──────────────────────────────────────────────────────────
 # A shim that runs the binary inside Hadron.app, rather than a copy of it: an
-# update replaces Hadron.app (update.rs), and the `flux` command should run
-# whatever that now is. Without the app, the binary itself.
+# update replaces Hadron.app (update.rs), and the `hadron` command (plus legacy
+# `flux` alias) runs whatever that now is. Without the app, the binary itself.
 DEST="${CARGO_HOME:-$HOME/.cargo}/bin"
 mkdir -p "$DEST"
 APP_BIN="/Applications/Hadron.app/Contents/MacOS/flux"
-rm -f "$DEST/flux"
+rm -f "$DEST/hadron" "$DEST/flux"
 if [ -x "$APP_BIN" ]; then
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$APP_BIN" >"$DEST/flux"
-  chmod 755 "$DEST/flux"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$APP_BIN" >"$DEST/hadron"
 else
-  install -m 755 "$TARGET_DIR/release/flux" "$DEST/flux"
+  install -m 755 "$TARGET_DIR/release/flux" "$DEST/hadron"
 fi
-say "Installed CLI: $DEST/flux"
+chmod 755 "$DEST/hadron"
+printf '#!/bin/sh\nexec "%s/hadron" "$@"\n' "$DEST" >"$DEST/flux"
+chmod 755 "$DEST/flux"
+say "Installed CLI: $DEST/hadron (compat alias: $DEST/flux)"
 
 echo
-if command -v flux >/dev/null 2>&1; then
-  flux --version || true
-  echo "Done — launch Hadron.app from Applications, or run 'flux' from any directory (flux example.com · flux -t)."
+if command -v hadron >/dev/null 2>&1; then
+  hadron --version || true
+  echo "Done — launch Hadron.app from Applications, or run 'hadron' from any directory (hadron example.com · hadron -t)."
 else
-  echo "Done. Hadron.app is in /Applications. To use the 'flux' command, add ~/.cargo/bin to PATH:"
+  echo "Done. Hadron.app is in /Applications. To use the 'hadron' command, add ~/.cargo/bin to PATH:"
   echo "    echo 'export PATH=\"$DEST:\$PATH\"' >> ~/.zshrc && source ~/.zshrc"
 fi

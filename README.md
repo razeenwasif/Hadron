@@ -1,6 +1,8 @@
-# Flux
+# Hadron (Flux)
 
 **An AI-native browser with a built-in GPU terminal and a fully local agent.**
+
+Hadron Core is **free & open source under `MPL-2.0`** ([LICENSE](LICENSE) · [TRADEMARK.md](TRADEMARK.md) · [Open-Source & Release Guide](docs/open-source-release.md)). Optional server-backed **Hadron+** cloud features plug in cleanly behind trait boundaries (`--features hadron-plus`).
 
 Rust + Tauri v2 core · native OS webviews · SolidJS chrome · xterm.js terminal (WebGL) ·
 llama.cpp (Gemma-class 12B) on-device inference. See

@@ -414,6 +414,7 @@ mod tests {
                     workspace: 1,
                     private,
                     tor: false,
+                    ephemeral: false,
                     container: 0,
                 },
             );

@@ -33,6 +33,10 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn default_notify_mode() -> String {
+    "semantic".to_string()
+}
+
 /// Persisted watch record.
 #[derive(Serialize, Deserialize, Clone)]
 struct WatchEntry {
@@ -50,6 +54,12 @@ struct WatchEntry {
     error: Option<String>,
     /// False once a change is detected, until the user opens the watch.
     seen: bool,
+    #[serde(default)]
+    selector: Option<String>,
+    #[serde(default)]
+    cloud_enabled: bool,
+    #[serde(default = "default_notify_mode")]
+    notify_mode: String,
 }
 
 /// UI-facing view (no baseline text — that can be large).
@@ -65,6 +75,26 @@ pub struct WatchItem {
     pub removed: Vec<String>,
     pub error: Option<String>,
     pub seen: bool,
+    pub selector: Option<String>,
+    pub cloud_enabled: bool,
+    pub notify_mode: String,
+}
+
+/// Wire definition synced to the Hadron+ Cloud Watchers worker.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, specta::Type)]
+pub struct CloudWatchDefinition {
+    pub id: u64,
+    pub url: String,
+    pub title: String,
+    pub selector: Option<String>,
+    pub interval_secs: u64,
+    pub notify_mode: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct CloudWatchConfig {
+    endpoint: Option<String>,
+    bearer: Option<String>,
 }
 
 impl WatchEntry {
@@ -80,6 +110,20 @@ impl WatchEntry {
             removed: self.removed.clone(),
             error: self.error.clone(),
             seen: self.seen,
+            selector: self.selector.clone(),
+            cloud_enabled: self.cloud_enabled,
+            notify_mode: self.notify_mode.clone(),
+        }
+    }
+
+    fn to_cloud_def(&self) -> CloudWatchDefinition {
+        CloudWatchDefinition {
+            id: self.id,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            selector: self.selector.clone(),
+            interval_secs: self.interval_secs,
+            notify_mode: self.notify_mode.clone(),
         }
     }
 }
@@ -94,6 +138,8 @@ struct Inner {
 pub struct WatchStore {
     inner: Arc<RwLock<Inner>>,
     path: Arc<Option<PathBuf>>,
+    cloud: Arc<RwLock<CloudWatchConfig>>,
+    cloud_path: Arc<Option<PathBuf>>,
     /// Serializes snapshot + write: the scheduler and a command saving at once
     /// could otherwise land the older snapshot last.
     save_lock: Arc<parking_lot::Mutex<()>>,
@@ -101,6 +147,12 @@ pub struct WatchStore {
 
 impl WatchStore {
     pub fn restore(path: PathBuf) -> Self {
+        let cloud_path = path.parent().map(|p| p.join("watch-cloud.json"));
+        let cloud = cloud_path
+            .as_ref()
+            .and_then(|cp| std::fs::read_to_string(cp).ok())
+            .and_then(|s| serde_json::from_str::<CloudWatchConfig>(&s).ok())
+            .unwrap_or_default();
         let loaded: Result<Vec<WatchEntry>, String> = match std::fs::read_to_string(&path) {
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -121,6 +173,8 @@ impl WatchStore {
         Self {
             inner: Arc::new(RwLock::new(Inner { entries, next_id })),
             path: Arc::new(path),
+            cloud: Arc::new(RwLock::new(cloud)),
+            cloud_path: Arc::new(cloud_path),
             save_lock: Arc::default(),
         }
     }
@@ -204,6 +258,9 @@ impl WatchStore {
                 removed: Vec::new(),
                 error,
                 seen: true,
+                selector: None,
+                cloud_enabled: false,
+                notify_mode: default_notify_mode(),
             };
             let item = entry.to_item();
             inner.entries.push(entry);
@@ -225,6 +282,106 @@ impl WatchStore {
         self.save();
     }
 
+    pub fn update_options(
+        &self,
+        id: u64,
+        selector: Option<String>,
+        cloud_enabled: Option<bool>,
+        notify_mode: Option<String>,
+    ) -> Option<WatchItem> {
+        let updated = {
+            let mut inner = self.inner.write();
+            let e = inner.entries.iter_mut().find(|e| e.id == id)?;
+            if let Some(sel) = selector {
+                let clean = sel.trim().to_string();
+                e.selector = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(cloud) = cloud_enabled {
+                e.cloud_enabled = cloud;
+            }
+            if let Some(mode) = notify_mode {
+                let m = mode.trim().to_ascii_lowercase();
+                if matches!(m.as_str(), "semantic" | "price" | "exact") {
+                    e.notify_mode = m;
+                }
+            }
+            e.to_item()
+        };
+        self.save();
+        Some(updated)
+    }
+
+    pub fn export_cloud_definitions(&self) -> Vec<CloudWatchDefinition> {
+        self.inner
+            .read()
+            .entries
+            .iter()
+            .filter(|e| e.cloud_enabled)
+            .map(|e| e.to_cloud_def())
+            .collect()
+    }
+
+    pub fn set_cloud_endpoint(
+        &self,
+        endpoint: Option<String>,
+        bearer: Option<String>,
+    ) -> Result<(), String> {
+        let clean_ep = endpoint
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref ep) = clean_ep {
+            let valid_https = ep.starts_with("https://");
+            let valid_loopback =
+                ep.starts_with("http://127.0.0.1") || ep.starts_with("http://localhost");
+            if !valid_https && !valid_loopback {
+                return Err("cloud watch endpoint must use https:// or loopback http://".into());
+            }
+        }
+        {
+            let mut cfg = self.cloud.write();
+            cfg.endpoint = clean_ep;
+            cfg.bearer = bearer
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        if let Some(ref cp) = *self.cloud_path {
+            if let Ok(json) = serde_json::to_vec(&*self.cloud.read()) {
+                let _ = crate::persist::write_atomic_with(
+                    cp,
+                    &json,
+                    crate::persist::Durability::Barrier,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sync_cloud(&self) -> Result<usize, String> {
+        let (endpoint, bearer) = {
+            let cfg = self.cloud.read();
+            (
+                cfg.endpoint
+                    .clone()
+                    .ok_or_else(|| "cloud watch endpoint not configured".to_string())?,
+                cfg.bearer.clone(),
+            )
+        };
+        let defs = self.export_cloud_definitions();
+        let count = defs.len();
+        let payload = serde_json::json!({ "watches": defs });
+        let url = format!("{endpoint}/v1/watches");
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .build();
+        let mut req = agent.put(&url).set("Content-Type", "application/json");
+        if let Some(tok) = bearer.as_deref() {
+            req = req.set("Authorization", &format!("Bearer {tok}"));
+        }
+        req.send_json(payload).map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
     pub fn is_watched(&self, url: &str) -> bool {
         self.inner.read().entries.iter().any(|e| e.url == url)
     }
@@ -241,13 +398,20 @@ impl WatchStore {
             .collect()
     }
 
-    fn url_and_baseline(&self, id: u64) -> Option<(String, String)> {
+    fn url_baseline_and_opts(&self, id: u64) -> Option<(String, String, Option<String>, String)> {
         self.inner
             .read()
             .entries
             .iter()
             .find(|e| e.id == id)
-            .map(|e| (e.url.clone(), e.baseline.clone()))
+            .map(|e| {
+                (
+                    e.url.clone(),
+                    e.baseline.clone(),
+                    e.selector.clone(),
+                    e.notify_mode.clone(),
+                )
+            })
     }
 
     /// Apply a completed check. Returns the item if a change was detected.
@@ -284,9 +448,8 @@ impl WatchStore {
     }
 }
 
-/// Fetch a URL and reduce it to readable text (best-effort; consistent extraction
-/// matters more than perfect readability for change detection).
-fn fetch_text(url: &str) -> Result<String, String> {
+/// Fetch raw HTML for a URL.
+fn fetch_html(url: &str) -> Result<String, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("can only watch http(s) pages".into());
     }
@@ -323,7 +486,184 @@ fn fetch_text(url: &str) -> Result<String, String> {
     if buf.is_empty() {
         return Err("empty response".into());
     }
-    Ok(html_to_text(&String::from_utf8_lossy(&buf)))
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Fetch a URL and reduce it (or an optional CSS selector target) to text.
+fn fetch_text(url: &str) -> Result<String, String> {
+    fetch_watch_text(url, None)
+}
+
+fn fetch_watch_text(url: &str, selector: Option<&str>) -> Result<String, String> {
+    let html = fetch_html(url)?;
+    if let Some(sel) = selector.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(sub) = extract_selector_text(&html, sel) {
+            return Ok(sub);
+        }
+    }
+    Ok(html_to_text(&html))
+}
+
+fn attr_matches(attrs_lower: &str, attrs_orig: &str, name: &str, want: Option<&str>) -> bool {
+    let key = name.to_ascii_lowercase();
+    let mut pos = 0usize;
+    while let Some(off) = attrs_lower[pos..].find(&key) {
+        let start = pos + off;
+        let boundary_ok = start == 0
+            || attrs_lower[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_whitespace());
+        let after = start + key.len();
+        pos = after;
+        if !boundary_ok {
+            continue;
+        }
+        let rest_orig = attrs_orig[after..].trim_start();
+        if let Some(val_want) = want {
+            let Some(eq_rest) = rest_orig.strip_prefix('=') else {
+                continue;
+            };
+            let eq_rest = eq_rest.trim_start();
+            let raw_val = if let Some(q) = eq_rest.strip_prefix('"') {
+                q.split('"').next().unwrap_or("")
+            } else if let Some(q) = eq_rest.strip_prefix('\'') {
+                q.split('\'').next().unwrap_or("")
+            } else {
+                eq_rest.split_whitespace().next().unwrap_or("")
+            };
+            if key == "class" {
+                if raw_val.split_whitespace().any(|c| c == val_want) {
+                    return true;
+                }
+            } else if raw_val == val_want {
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extract clean text from the first HTML element matching `#id`, `.class`,
+/// `tag`, `tag#id`, `tag.class`, or `[attr=val]`.
+pub fn extract_selector_text(html: &str, selector: &str) -> Option<String> {
+    let sel = selector.trim();
+    if sel.is_empty() {
+        return None;
+    }
+    let (tag_req, id_req, class_req, attr_req): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<(String, Option<String>)>,
+    ) = if sel.starts_with('[') && sel.ends_with(']') {
+        let inner = &sel[1..sel.len() - 1];
+        if let Some((k, v)) = inner.split_once('=') {
+            let v_clean = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            (None, None, None, Some((k.trim().to_string(), Some(v_clean))))
+        } else {
+            (None, None, None, Some((inner.trim().to_string(), None)))
+        }
+    } else if let Some(id) = sel.strip_prefix('#') {
+        (None, Some(id.to_string()), None, None)
+    } else if let Some(cls) = sel.strip_prefix('.') {
+        (None, None, Some(cls.to_string()), None)
+    } else if let Some((t, id)) = sel.split_once('#') {
+        (Some(t.to_ascii_lowercase()), Some(id.to_string()), None, None)
+    } else if let Some((t, cls)) = sel.split_once('.') {
+        (Some(t.to_ascii_lowercase()), None, Some(cls.to_string()), None)
+    } else {
+        (Some(sel.to_ascii_lowercase()), None, None, None)
+    };
+
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0usize;
+    while let Some(off) = html[pos..].find('<') {
+        let lt = pos + off;
+        let tail_orig = &html[lt..];
+        let tail_lower = &lower[lt..];
+        if tail_lower.starts_with("<!--") {
+            pos = tail_lower.find("-->").map_or(html.len(), |i| lt + i + 3);
+            continue;
+        }
+        let Some(gt_rel) = tail_orig.find('>') else {
+            break;
+        };
+        let open_end = lt + gt_rel + 1;
+        pos = open_end;
+        let inside_orig = &tail_orig[1..gt_rel];
+        let inside_lower = &tail_lower[1..gt_rel];
+        if inside_orig.starts_with('/') || inside_orig.starts_with('!') {
+            continue;
+        }
+        let tag_len = inside_lower
+            .find(|c: char| c.is_whitespace() || c == '/')
+            .unwrap_or(inside_lower.len());
+        let tag = &inside_lower[..tag_len];
+        if tag.is_empty() {
+            continue;
+        }
+        let attrs_orig = &inside_orig[tag_len..];
+        let attrs_lower = &inside_lower[tag_len..];
+        if tag_req.as_deref().is_some_and(|want| want != tag) {
+            continue;
+        }
+        if id_req
+            .as_deref()
+            .is_some_and(|want| !attr_matches(attrs_lower, attrs_orig, "id", Some(want)))
+        {
+            continue;
+        }
+        if class_req
+            .as_deref()
+            .is_some_and(|want| !attr_matches(attrs_lower, attrs_orig, "class", Some(want)))
+        {
+            continue;
+        }
+        if let Some((ref ak, ref av)) = attr_req {
+            if !attr_matches(attrs_lower, attrs_orig, ak, av.as_deref()) {
+                continue;
+            }
+        }
+        if inside_orig.trim_end().ends_with('/') {
+            return Some(String::new());
+        }
+        // Scan forward for matching </tag> accounting for nested <tag ...>.
+        let open_pat = format!("<{tag}");
+        let close_pat = format!("</{tag}");
+        let mut depth = 1usize;
+        let mut scan = open_end;
+        let mut body_end = html.len();
+        while scan < html.len() {
+            let next_open = lower[scan..].find(&open_pat).map(|i| scan + i);
+            let next_close = lower[scan..].find(&close_pat).map(|i| scan + i);
+            match (next_open, next_close) {
+                (_, None) => break,
+                (Some(o), Some(c)) if o < c => {
+                    let after = lower[o + open_pat.len()..].chars().next();
+                    if matches!(after, Some('>' | '/' | ' ' | '\t' | '\n' | '\r')) {
+                        depth += 1;
+                    }
+                    scan = o + open_pat.len();
+                }
+                (_, Some(c)) => {
+                    let after = lower[c + close_pat.len()..].chars().next();
+                    if matches!(after, Some('>' | ' ' | '\t' | '\n' | '\r')) {
+                        depth -= 1;
+                        if depth == 0 {
+                            body_end = c;
+                            break;
+                        }
+                    }
+                    scan = c + close_pat.len();
+                }
+            }
+        }
+        return Some(html_to_text(&html[open_end..body_end]));
+    }
+    None
 }
 
 /// Strip HTML to whitespace-collapsed text (drops script/style/comments).
@@ -460,13 +800,37 @@ fn compare(
     (added, removed)
 }
 
+/// Exact/price diff for short spans (prices, stock badges) or explicit `price`/`exact` modes;
+/// falls back to semantic passage diff otherwise.
+pub fn diff_watch(baseline: &str, current: &str, notify_mode: &str) -> (Vec<String>, Vec<String>) {
+    let base_trim = baseline.trim();
+    let cur_trim = current.trim();
+    if cur_trim.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let short_target =
+        base_trim.split_whitespace().count() < 5 || cur_trim.split_whitespace().count() < 5;
+    if matches!(notify_mode, "price" | "exact") || short_target {
+        if base_trim == cur_trim {
+            return (Vec::new(), Vec::new());
+        }
+        return (vec![cur_trim.to_string()], vec![base_trim.to_string()]);
+    }
+    diff(baseline, current)
+}
+
 /// One check: fetch + diff against the baseline.
-fn check_one(url: &str, baseline: &str) -> Result<(String, Vec<String>, Vec<String>), String> {
-    let current = fetch_text(url)?;
+fn check_one(
+    url: &str,
+    baseline: &str,
+    selector: Option<&str>,
+    notify_mode: &str,
+) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let current = fetch_watch_text(url, selector)?;
     if baseline.is_empty() {
         return Ok((current, Vec::new(), Vec::new())); // seed baseline, no change
     }
-    let (added, removed) = diff(baseline, &current);
+    let (added, removed) = diff_watch(baseline, &current, notify_mode);
     Ok((current, added, removed))
 }
 
@@ -495,6 +859,39 @@ pub async fn watch_add(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn watch_update_options(
+    store: State<'_, WatchStore>,
+    id: u64,
+    selector: Option<String>,
+    cloud_enabled: Option<bool>,
+    notify_mode: Option<String>,
+) -> Result<Option<WatchItem>, String> {
+    let store = (*store).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store.update_options(id, selector, cloud_enabled, notify_mode)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn watch_set_cloud_endpoint(
+    store: State<'_, WatchStore>,
+    endpoint: Option<String>,
+    bearer: Option<String>,
+) -> Result<(), String> {
+    store.set_cloud_endpoint(endpoint, bearer)
+}
+
+#[tauri::command]
+pub async fn watch_sync_cloud(store: State<'_, WatchStore>) -> Result<usize, String> {
+    let store = (*store).clone();
+    tauri::async_runtime::spawn_blocking(move || store.sync_cloud())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // Both rewrite the whole store (every baseline) and fsync it, and may wait on a
 // scheduler save: off the main thread.
 #[tauri::command]
@@ -520,12 +917,14 @@ pub async fn watch_check_now(
     id: u64,
 ) -> Result<Option<WatchItem>, String> {
     let store = (*store).clone();
-    let Some((url, baseline)) = store.url_and_baseline(id) else {
+    let Some((url, baseline, selector, notify_mode)) = store.url_baseline_and_opts(id) else {
         return Ok(None);
     };
-    let result = tauri::async_runtime::spawn_blocking(move || check_one(&url, &baseline))
-        .await
-        .map_err(|e| e.to_string())?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        check_one(&url, &baseline, selector.as_deref(), &notify_mode)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     store.apply(id, result);
     Ok(store.list().into_iter().find(|i| i.id == id))
 }
@@ -540,16 +939,18 @@ pub fn start_scheduler(app: AppHandle) {
                 continue;
             };
             for id in store.due_ids() {
-                let Some((url, baseline)) = store.url_and_baseline(id) else {
+                let Some((url, baseline, selector, notify_mode)) = store.url_baseline_and_opts(id)
+                else {
                     continue;
                 };
-                let result =
-                    match tauri::async_runtime::spawn_blocking(move || check_one(&url, &baseline))
-                        .await
-                    {
-                        Ok(r) => r,
-                        Err(_) => continue,
-                    };
+                let result = match tauri::async_runtime::spawn_blocking(move || {
+                    check_one(&url, &baseline, selector.as_deref(), &notify_mode)
+                })
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                };
                 if let Some(item) = store.apply(id, result) {
                     let _ = app.emit("flux://watch-changed", &item);
                     let n_add = item.added.len();
@@ -605,6 +1006,9 @@ mod tests {
             removed: Vec::new(),
             error: None,
             seen: false,
+            selector: None,
+            cloud_enabled: false,
+            notify_mode: default_notify_mode(),
         }
     }
 
@@ -686,6 +1090,8 @@ mod tests {
         let store = WatchStore {
             inner: Arc::default(),
             path: Arc::new(None),
+            cloud: Arc::default(),
+            cloud_path: Arc::new(None),
             save_lock: Arc::default(),
         };
         let both_fetching = Arc::new(std::sync::Barrier::new(2));
@@ -737,5 +1143,115 @@ mod tests {
             removed.iter().any(|p| p.to_lowercase().contains("refund")),
             "removed: {removed:?}"
         );
+    }
+
+    #[test]
+    fn selector_targeted_price_diff_detects_mutation_cleanly() {
+        let html_v1 = r#"<html><body><div class="hero"><h1>Widget</h1><span id="price" data-testid="price">$49.99</span><div class="status-badge">In Stock</div></div></body></html>"#;
+        let html_v2 = r#"<html><body><div class="hero"><h1>Widget</h1><span id="price" data-testid="price">$39.99</span><div class="status-badge">Low Stock</div></div></body></html>"#;
+        assert_eq!(extract_selector_text(html_v1, "#price").as_deref(), Some("$49.99"));
+        assert_eq!(
+            extract_selector_text(html_v1, ".status-badge").as_deref(),
+            Some("In Stock")
+        );
+        assert_eq!(
+            extract_selector_text(html_v2, "[data-testid=price]").as_deref(),
+            Some("$39.99")
+        );
+        let base = extract_selector_text(html_v1, "#price").unwrap();
+        let cur = extract_selector_text(html_v2, "#price").unwrap();
+        let (added, removed) = diff_watch(&base, &cur, "price");
+        assert_eq!(added, vec!["$39.99"]);
+        assert_eq!(removed, vec!["$49.99"]);
+    }
+
+    #[test]
+    fn cloud_watch_definitions_serialize_and_push_to_mock_worker() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let dir = std::env::temp_dir().join(format!("flux-watch-cloud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = WatchStore::restore(dir.join("watches.json"));
+        let w1 = store.add_fetched("https://shop.test/item".into(), "Item".into(), Some(900), |_| {
+            Ok("$49.99".into())
+        });
+        let _w2 = store.add_fetched("https://local.test/doc".into(), "Local".into(), Some(3600), |_| {
+            Ok("Local only".into())
+        });
+        let updated = store
+            .update_options(
+                w1.id,
+                Some("#price".into()),
+                Some(true),
+                Some("price".into()),
+            )
+            .unwrap();
+        assert!(updated.cloud_enabled);
+        assert_eq!(updated.selector.as_deref(), Some("#price"));
+        assert_eq!(updated.notify_mode, "price");
+
+        let defs = store.export_cloud_definitions();
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].url, "https://shop.test/item");
+        assert_eq!(defs[0].selector.as_deref(), Some("#price"));
+        assert_eq!(defs[0].notify_mode, "price");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 2048];
+            let mut header_end = None;
+            let mut expected_total = None;
+            loop {
+                let n = conn.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let hdr = String::from_utf8_lossy(&raw[..pos]).to_ascii_lowercase();
+                        let cl = hdr
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        expected_total = Some(pos + 4 + cl);
+                    }
+                }
+                if let Some(total) = expected_total {
+                    if raw.len() >= total {
+                        break;
+                    }
+                }
+            }
+            let req = String::from_utf8_lossy(&raw).into_owned();
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = conn.flush();
+            req
+        });
+
+        store
+            .set_cloud_endpoint(
+                Some(format!("http://127.0.0.1:{}", addr.port())),
+                Some("secret-tok".into()),
+            )
+            .unwrap();
+        let count = store.sync_cloud().unwrap();
+        assert_eq!(count, 1);
+        let raw_req = server.join().unwrap();
+        assert!(raw_req.starts_with("PUT /v1/watches "), "{raw_req}");
+        assert!(
+            raw_req.to_ascii_lowercase().contains("authorization: bearer secret-tok"),
+            "{raw_req}"
+        );
+        assert!(raw_req.contains("#price") && raw_req.contains("\"price\""), "{raw_req}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

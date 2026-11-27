@@ -295,7 +295,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
           <div class="wl-body">
             <Switch>
               <Match when={step() === 0}>
-                <h1 id="wl-title">Hello. What should Flux call you?</h1>
+                <h1 id="wl-title">Hello. What should Hadron call you?</h1>
                 <p class="wl-sub">
                   It greets you on the new tab, and the agent uses it in reminders. Leave it blank if you'd
                   rather.
@@ -319,8 +319,8 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                     {(list) => {
                       const n = () => list().filter((b) => b.state === "ready").length;
                       return n()
-                        ? `Flux found ${n() === 1 ? "one browser" : `${n()} browsers`} on this Mac. Pick what comes along; you can import again later in Settings → Data.`
-                        : "Flux didn't find another browser it can read. You can import later in Settings → Data.";
+                        ? `Hadron found ${n() === 1 ? "one browser" : `${n()} browsers`} on this Mac. Pick what comes along; you can import again later in Settings → Data.`
+                        : "Hadron didn't find another browser it can read. You can import later in Settings → Data.";
                     }}
                   </Show>
                 </p>
@@ -485,7 +485,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                   Pick up to {MAX_PINS}. They sit under the clock on every new tab;{" "}
                   {sites()?.length
                     ? "the ones you visit most come first."
-                    : "these are Flux's picks until you've browsed a while."}
+                    : "these are Hadron's picks until you've browsed a while."}
                 </p>
                 <div class="wl-sites" role="group" aria-label="Sites for the new tab">
                   <For each={tiles()}>

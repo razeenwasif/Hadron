@@ -15,7 +15,23 @@ const MAX_NODES = 1500;
 const TEXT_CAP = 200;
 const NAME_CAP = 120;
 
-const clean = (s, cap) => String(s || "").replace(/\s+/g, " ").trim().slice(0, cap);
+const clean = (s, cap) =>
+  String(s || "")
+    .replace(/[\u{E0000}-\u{E007F}\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, cap);
+
+function isHiddenInjection(el, style) {
+  if (style.display === "none" || style.visibility === "hidden") return true;
+  if (parseFloat(style.opacity) < 0.05) return true;
+  if (parseFloat(style.fontSize) < 1) return true;
+  if (style.clip === "rect(0px, 0px, 0px, 0px)" || /^inset\((?:50|100)%/i.test(style.clipPath || "")) return true;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 1 && r.height <= 1 && style.overflow === "hidden") return true;
+  if (r.left <= -4000 || r.right <= -500 || r.bottom <= -500) return true;
+  return false;
+}
 const attr = (el, a) => (el.getAttribute(a) || "").trim();
 const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
 
@@ -209,7 +225,7 @@ function walkChildren(parent, depth, quiet) {
     const style = styleOf(child);
     if (style.display === "none") continue;
     if (inlineOnly(child, style)) {
-      if (style.visibility !== "hidden" && style.opacity !== "0") {
+      if (!isHiddenInjection(child, style)) {
         run += child.tagName === "BR" ? " " : ` ${child.innerText ?? child.textContent} `;
       }
       continue;
@@ -226,7 +242,8 @@ function visit(el, depth, quiet, style) {
     return;
   }
   if (attr(el, "aria-hidden") === "true" || el.hasAttribute("inert")) return;
-  const shown = style.visibility !== "hidden" && style.opacity !== "0" && style.display !== "contents";
+  const hiddenInj = isHiddenInjection(el, style);
+  const shown = !hiddenInj && style.display !== "contents";
 
   if (el.tagName === "IFRAME") {
     let doc = null;

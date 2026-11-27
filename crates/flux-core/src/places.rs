@@ -81,7 +81,7 @@ pub fn places(vault_setting: Option<&str>) -> Vec<Place> {
         if downloads.is_dir() {
             out.push(Place {
                 name: "downloads".into(),
-                what: "where Flux saves downloads and edited PDFs".into(),
+                what: "where Hadron saves downloads and edited PDFs".into(),
                 folders: Vec::new(),
                 path: downloads.to_string_lossy().into_owned(),
             });

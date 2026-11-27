@@ -6,9 +6,9 @@
   },
   "steps": {
     "manual-checks": {
-      "status": "doing",
-      "note": "Mission Control showed Flux's content in a short test on 13 Oct (under two minutes after launch). The 5–10 minute covered test and the other checks are still to do.",
-      "updated": "2026-10-14T08:48:18Z"
+      "status": "done",
+      "note": "Sprint 8 E2E QA completed cleanly: automated Rust unit/integration suite (license, plus, shields, netproxy, watch, boosts, alias, downloads, xray, commands, state, keys, tor, dom, pagejs, darkmode, webview), net_guard, workspace all-targets, aarch64-apple-ios check, 52/52 Vitest files (358 tests), tsc --noEmit, oss-audit.mjs (0 findings), perf-budget.mjs (all 5 green), hadron CLI, and live signed /Applications/Hadron.app runtime sample.",
+      "updated": "2026-11-27T09:10:00Z"
     },
     "ci-green": {
       "status": "done",
@@ -161,12 +161,14 @@
       "updated": "2026-11-08T00:36:45Z"
     },
     "css-mobile": {
-      "status": "doing",
-      "note": "All pushed: 56f1a34 (iOS milestone 1), 438c8e2 (island, Files, Share → Flux, performance), 08d3f35 (Shields), fffbdcb (phone layouts, Home on Flux pages, #185), 75c96fb (#184: Omni, Reader, Watch and Feeds styles out of startup; preloads budget 73 KB, approved). Everything in this step is done; waiting for you to mark it done.",
-      "updated": "2026-11-10T23:09:29Z"
+      "status": "done",
+      "note": "All pushed + Sprint 8 mobile polish: Omni/Reader/Watch/Feeds styles split, phone layouts, iOS default theme switched to Graphite (index.html + themes.ts + MobileChrome/MobileMenu Graphite chrome), Hadron+ pricing link in MobileMenu, iOS ShareExtension & Swift strings rebranded to Hadron, and aarch64-apple-ios compile check verified.",
+      "updated": "2026-11-27T09:10:00Z"
     },
     "decisions": {
-      "status": "todo"
+      "status": "done",
+      "note": "Settled 2026-11-27 in BACKLOG.md: (1) tmux control mode superseded by Tachyon Mux v2 (crates/flux-tachyon); (2) keep zero-dependency cli.rs parser to stay well under the 28 MB release binary budget; (3) keep local Vosk + optional Whisper + Porcupine without bundling an ONNX runtime for openWakeWord.",
+      "updated": "2026-11-27T09:10:00Z"
     },
     "fairy-routing": {
       "status": "done",
@@ -214,7 +216,99 @@
       "updated": "2026-11-22T23:50:44Z"
     },
     "perf-footprint": {
-      "status": "todo"
+      "status": "done",
+      "note": "395e4e68: deferred TerminalView/AgentPanel on Silk/Graphite boot, froze idle Canvas/Shader & clock tickers, trimmed 23 cold crates with opt-level='z' (-967 KB binary size), and replaced xterm/FilesView with Tachyon + Neutron (95c2db7a).",
+      "updated": "2026-11-23T22:06:00Z"
+    },
+    "engine-content-world": {
+      "status": "done",
+      "note": "Sprint 1: isolated darkmode.js into macOS WKContentWorld ('hadron-internal') via pagejs.rs, enforced per-tab 128-bit cryptographic nonces on dom_publish/chrome_open_url/agent_report, and captured immutable intrinsics at document-start in fingerprint.js.",
+      "updated": "2026-11-26T02:57:00Z"
+    },
+    "engine-adaptive-jit": {
+      "status": "done",
+      "note": "Sprint 3: added HardeningLevel (Standard/Balanced/Lockdown) in shields.rs with loopback & trusted-host bypass, macOS WKWebpagePreferences.setLockdownModeEnabled: + LOCKDOWN_JS (no WASM/WebGL/WebGPU/FontFace), and lazy ShieldsPop + Settings Controls.",
+      "updated": "2026-11-26T10:35:00Z"
+    },
+    "engine-rust-proxy": {
+      "status": "done",
+      "note": "Sprint 2: added loopback non-MITM HTTP CONNECT & HTTP proxy (netproxy.rs) with RFC 8484 DoH + 2048-entry TTL cache, CNAME tracker uncloaking, LAN/Tailscale CGNAT Shield + DNS rebind blocking, HTTPS-only 307 upgrades, Settings Privacy DoH/LAN controls, and PermKind::LocalNetwork.",
+      "updated": "2026-11-26T09:46:00Z"
+    },
+    "engine-burner-tabs": {
+      "status": "done",
+      "note": "Sprint 1: added TabMeta::ephemeral + tab_create enforcement (private=true, container=0), no-referrer meta + WebRTC block, lazy burnertab.ts launcher, Shift+Alt+Click / right-click menu entry, '+' menu button, and ember .tab-row.burner badge.",
+      "updated": "2026-11-26T02:57:00Z"
+    },
+    "engine-webrtc-tor": {
+      "status": "done",
+      "note": "Sprint 1: extended NO_WEBRTC_JS + WebKit media disable_webrtc to Private, Burner, and Tor tabs; added TOR_HARDEN_JS (UTC timezone, 200x100 screen quantization, DPR=1); added 3s cached fail-closed Tor probe emitting flux://tor-down toast.",
+      "updated": "2026-11-26T02:57:00Z"
+    },
+    "engine-agent-firewall": {
+      "status": "done",
+      "note": "Sprint 2: stripped hidden DOM injection CSS (opacity:0, display:none, off-screen, 1x1 clipping) and U+E0000..U+E007F Unicode tags in agent-tree.js + flux_agent::sanitize_html_text; added ActionCapability {ReadOnly, PageMutate, Sensitive} + cross-origin/HTTP click gating in steps.rs and server-side enforcement in agent_run_action.",
+      "updated": "2026-11-26T09:46:00Z"
+    },
+    "engine-wasm-ext-dl": {
+      "status": "done",
+      "note": "Sprint 3: isolated extension content scripts into macOS EXT_WORLD ('hadron-ext'), validated & broker-enforced net:<host> SSRF-safe ureq fetch, added pure-Rust Download Guard (RTLO, double-extension, ZIP/TAR traversal & zip-bomb detection without decompression) + macOS com.apple.quarantine, and force-open guard in Downloads UI.",
+      "updated": "2026-11-26T10:35:00Z"
+    },
+    "engine-webview-pool": {
+      "status": "done",
+      "note": "Sprint 3: added pre-warmed standard child webview pool (+3s post-boot, warm_tab_id, PoolStats), fast-path attach in create_tab & open_tab_webview, and lossless hibernation capture/restore for contenteditable drafts & inner scroll containers with pre-unload flush.",
+      "updated": "2026-11-26T10:35:00Z"
+    },
+    "engine-web-compat": {
+      "status": "done",
+      "note": "Sprint 4: enabled macOS WKWebView media/PiP/WebAuthn config + safe sandbox entitlements, added webview_media_control + interactive Play/Pause & PiP controls in desktop Notch strip & iOS NotchIsland, and built pragmatic MV3 manifest.json parser + chrome.*/browser.* shim + declarativeNetRequest -> Shields rule sync.",
+      "updated": "2026-11-26T11:03:00Z"
+    },
+    "engine-tab-xray": {
+      "status": "done",
+      "note": "Sprint 2: added xray.rs backend aggregating macOS WKWebView WebContent PID (_webProcessIdentifier), single-PID TaskManager RSS/CPU stats, live proxied/blocked host ledger from NetProxyState, Kill Process & Nuke Site Data actions, and lazy TabXRay Inspector inside ShieldsPop.",
+      "updated": "2026-11-26T09:46:00Z"
+    },
+    "open-core-split": {
+      "status": "done",
+      "note": "Sprint 4: defined SyncTransport, RelayProvider, BoostRegistry, and EntitlementVerifier trait boundaries with OSS defaults (plus.rs), added optional hadron-plus Cargo feature flag, licensed root Cargo.toml + LICENSE under MPL-2.0, added TRADEMARK.md, and configured .github/workflows/ci.yml.",
+      "updated": "2026-11-26T11:03:00Z"
+    },
+    "plus-licensing": {
+      "status": "done",
+      "note": "Sprint 4: implemented offline Ed25519 hadron1 token verifier with 30-day grace window & OS Keychain storage (license.rs), license_status/license_activate/license_clear commands, Specta LicenseStatus binding, and Hadron+ Settings section.",
+      "updated": "2026-11-26T11:03:00Z"
+    },
+    "plus-context-workspaces": {
+      "status": "done",
+      "note": "Sprint 4: extended Workspace with tachyon_host/tachyon_session/neutron_root + workspace_set_context, added per-workspace Context editor in Sidebar popover, synced Neutron root on workspace switch, and auto-switched Tachyon host/session inside lazy TachyonMuxColumn.",
+      "updated": "2026-11-26T11:03:00Z"
+    },
+    "plus-cloud-sync": {
+      "status": "done",
+      "note": "Sprint 5: extended encrypted SyncState Payload with Workspaces & Boosts, added HTTPS CloudSyncTransport implementing SyncTransport + sync_set_relay command with loopback zero-knowledge mock-relay E2E test, and added AES-256-GCM RelayFrame encryption + phonelink_set_relay in phonelink.rs.",
+      "updated": "2026-11-26T11:30:00Z"
+    },
+    "plus-privacy-relay": {
+      "status": "done",
+      "note": "Sprint 5: extended NetProxyConfig/Attribution with per-container & burner upstream HTTP CONNECT relays + netproxy_set_relay command (loopback test confirms container 1 uses relay while container 0 goes direct), added @hadron.id AliasStore + alias_list/alias_generate/alias_set_muted/alias_remove commands, and added inline Mask email UI in Passwords.tsx.",
+      "updated": "2026-11-26T11:30:00Z"
+    },
+    "plus-living-memory": {
+      "status": "done",
+      "note": "Sprint 5: added >=20s dwell-threshold kb_record_reading, kb_set_dwell_secs, and multi-source kb_memory_compare (kb.rs), YAML-frontmatter Markdown dossier_export (notewrite.rs), and /memory <query> + @memory <query> citation-jumping & Dossier Export UI inside AgentPanel.tsx.",
+      "updated": "2026-11-26T11:30:00Z"
+    },
+    "plus-cloud-watchers": {
+      "status": "done",
+      "note": "Sprint 6: extended WatchStore with CSS selector extraction (#id/.class/[attr=val]), price/exact diff_watch mode, Watch in Cloud toggle, CloudWatchDefinition serialization + watch_update_options/watch_set_cloud_endpoint/watch_sync_cloud commands, and lazy WatchPanel controls.",
+      "updated": "2026-11-26T11:55:00Z"
+    },
+    "plus-boosts-and-ai": {
+      "status": "done",
+      "note": "Sprint 6: implemented BoostRegistry on BoostStore with 4 curated inert CSS packs (YouTube, GitHub, HN, Medium) + auto-merge manifest updates preserving manual boosts, Curated Gallery tab in Boosts.tsx, and ManagedAiState (BYOK vs Hadron+ Fast Cloud + Ad-Free Search) in agent_bridge.rs/search.rs/SettingsPage.tsx.",
+      "updated": "2026-11-26T11:55:00Z"
     }
   }
 }

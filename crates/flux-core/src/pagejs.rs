@@ -34,6 +34,45 @@ use tauri::{AppHandle, Manager};
 
 use crate::state::TabId;
 
+/// Name of Flux's isolated `WKContentWorld` on macOS: invisible to page scripts.
+pub const HADRON_WORLD: &str = "hadron-internal";
+/// Name of the separate isolated `WKContentWorld` for extension content scripts.
+pub const EXT_WORLD: &str = "hadron-ext";
+
+/// Fire-and-forget execution of `body` inside an isolated `WKContentWorld`
+/// (macOS only; returns `false` on other platforms so callers can fall back).
+/// Spawns onto Tauri's async runtime so callers running on the macOS main
+/// thread (such as `.on_page_load` or synchronous Tauri commands) never
+/// deadlock waiting for `Webview::with_webview` to dispatch back to main.
+pub(crate) fn eval_isolated_wv(wv: &tauri::Webview, world: &'static str, body: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let wv = wv.clone();
+        let owned = body.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = wv.with_webview(move |p| unsafe { mac::call_fire(p.inner() as _, world, &owned) });
+        });
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (wv, world, body);
+        false
+    }
+}
+
+/// Inject an isolated `WKUserScript` into `wk`'s `WKUserContentController` under
+/// `world` so it runs before page scripts in a completely separate JS environment.
+#[cfg(target_os = "macos")]
+pub(crate) fn add_isolated_user_script(
+    wk: *mut objc::runtime::Object,
+    world: &'static str,
+    source: &str,
+    all_frames: bool,
+) -> bool {
+    unsafe { mac::add_user_script(wk, world, source, all_frames) }
+}
+
 /// Run `body` (the body of an async function: `return` gives the answer) in
 /// `world` on `tab`'s page. The answer must be a string; `None` for anything
 /// else, an error, no page, or no answer within `timeout`.
@@ -136,6 +175,73 @@ mod mac {
             inContentWorld: content_world
             completionHandler: &*block];
         let _: () = msg_send![source, release];
+    }
+
+    pub unsafe fn call_fire(webview: *mut Object, world: &str, body: &str) {
+        let can: BOOL = if webview.is_null() {
+            NO
+        } else {
+            msg_send![webview, respondsToSelector:
+                sel!(callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:)]
+        };
+        if can == NO {
+            return;
+        }
+        let content_world = held_world(world);
+        let source = nsstring(body);
+        let args: *mut Object = msg_send![class!(NSDictionary), dictionary];
+        let no_frame: *mut Object = std::ptr::null_mut();
+        let no_handler: *mut Object = std::ptr::null_mut();
+        let _: () = msg_send![webview,
+            callAsyncJavaScript: source
+            arguments: args
+            inFrame: no_frame
+            inContentWorld: content_world
+            completionHandler: no_handler];
+        let _: () = msg_send![source, release];
+    }
+
+    pub unsafe fn add_user_script(
+        webview: *mut Object,
+        world: &str,
+        body: &str,
+        all_frames: bool,
+    ) -> bool {
+        if webview.is_null() {
+            return false;
+        }
+        let config: *mut Object = msg_send![webview, configuration];
+        if config.is_null() {
+            return false;
+        }
+        let ucc: *mut Object = msg_send![config, userContentController];
+        if ucc.is_null() {
+            return false;
+        }
+        let sel = sel!(initWithSource:injectionTime:forMainFrameOnly:inContentWorld:);
+        let can: BOOL = msg_send![class!(WKUserScript), instancesRespondToSelector: sel];
+        if can == NO {
+            return false;
+        }
+        let alloc: *mut Object = msg_send![class!(WKUserScript), alloc];
+        let src = nsstring(body);
+        let content_world = held_world(world);
+        let main_only: BOOL = if all_frames { NO } else { objc::runtime::YES };
+        // 0 = WKUserScriptInjectionTimeAtDocumentStart
+        let script: *mut Object = msg_send![
+            alloc,
+            initWithSource: src
+            injectionTime: 0usize
+            forMainFrameOnly: main_only
+            inContentWorld: content_world
+        ];
+        let _: () = msg_send![src, release];
+        if script.is_null() {
+            return false;
+        }
+        let _: () = msg_send![ucc, addUserScript: script];
+        let _: () = msg_send![script, release];
+        true
     }
 }
 

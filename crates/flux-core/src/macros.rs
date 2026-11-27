@@ -25,6 +25,8 @@ pub enum Step {
     Click { selector: String },
     Type { selector: String, text: String },
     Wait { ms: u64 },
+    /// Wait up to `timeout_ms` for `selector` to appear before running subsequent actions.
+    WaitFor { selector: String, timeout_ms: u64 },
 }
 
 #[derive(Serialize, Deserialize, Clone, specta::Type)]
@@ -32,6 +34,12 @@ pub struct Macro {
     pub id: u64,
     pub name: String,
     pub steps: Vec<Step>,
+    /// Optional local schedule interval in minutes (`None` = manual only).
+    #[serde(default)]
+    pub schedule_mins: Option<u64>,
+    /// Epoch milliseconds of the last completed run (for scheduled macros).
+    #[serde(default)]
+    pub last_run_ms: Option<u64>,
 }
 
 pub struct MacroState {
@@ -166,10 +174,77 @@ impl MacroState {
             id,
             name,
             steps: buf,
+            schedule_mins: None,
+            last_run_ms: None,
         };
         self.macros.write().push(m.clone());
         self.persist();
         Some(m)
+    }
+
+    pub fn create(
+        &self,
+        name: String,
+        steps: Vec<Step>,
+        schedule_mins: Option<u64>,
+    ) -> Result<Macro, String> {
+        let steps = validate_steps(&steps)?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let name = if name.trim().is_empty() {
+            format!("Macro {id}")
+        } else {
+            name.trim().chars().take(64).collect()
+        };
+        let schedule_mins = normalize_schedule(schedule_mins);
+        let m = Macro {
+            id,
+            name,
+            steps,
+            schedule_mins,
+            last_run_ms: None,
+        };
+        self.macros.write().push(m.clone());
+        self.persist();
+        Ok(m)
+    }
+
+    pub fn set_schedule(&self, id: u64, schedule_mins: Option<u64>) -> Result<Macro, String> {
+        let normalized = normalize_schedule(schedule_mins);
+        let mut g = self.macros.write();
+        let m = g
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or_else(|| "macro not found".to_string())?;
+        m.schedule_mins = normalized;
+        let out = m.clone();
+        drop(g);
+        self.persist();
+        Ok(out)
+    }
+
+    pub fn mark_ran(&self, id: u64, at_ms: u64) {
+        let mut g = self.macros.write();
+        if let Some(m) = g.iter_mut().find(|m| m.id == id) {
+            m.last_run_ms = Some(at_ms);
+        } else {
+            return;
+        }
+        drop(g);
+        self.persist();
+    }
+
+    /// IDs of scheduled macros whose interval has elapsed as of `now_ms`.
+    pub fn due_ids(&self, now_ms: u64) -> Vec<u64> {
+        self.macros
+            .read()
+            .iter()
+            .filter_map(|m| {
+                let mins = m.schedule_mins?;
+                let interval_ms = mins.saturating_mul(60_000);
+                let elapsed = now_ms.saturating_sub(m.last_run_ms.unwrap_or(0));
+                (elapsed >= interval_ms).then_some(m.id)
+            })
+            .collect()
     }
 
     pub fn cancel(&self) {
@@ -281,8 +356,49 @@ const MAX_RECORDED_STEPS: usize = 2_000;
 const MAX_SELECTOR_BYTES: usize = 1024;
 const MAX_TYPED_BYTES: usize = 64 * 1024;
 
+fn is_sensitive_value(text: &str) -> bool {
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if compact.len() < 6 || !compact.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if (6..=8).contains(&compact.len()) {
+        return true; // OTP / verification code
+    }
+    if (13..=19).contains(&compact.len()) {
+        // Luhn check for payment card numbers (#214 / S28)
+        let mut sum = 0u32;
+        let mut dbl = false;
+        for b in compact.bytes().rev() {
+            let mut d = u32::from(b - b'0');
+            if dbl {
+                d *= 2;
+                if d > 9 {
+                    d -= 9;
+                }
+            }
+            sum += d;
+            dbl = !dbl;
+        }
+        return sum % 10 == 0;
+    }
+    false
+}
+
+fn url_origin(url: &str) -> Option<String> {
+    let parsed = tauri::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    match parsed.port() {
+        Some(p) => Some(format!("{}://{host}:{p}", parsed.scheme())),
+        None => Some(format!("{}://{host}", parsed.scheme())),
+    }
+}
+
 /// Whether the page whose webview is labelled `caller` may add this step: it
-/// must be the tab being recorded, and the step of a size real pages produce.
+/// must be the tab being recorded, the step of a size real pages produce, and
+/// not contain OTPs or payment card numbers (#214 / S28).
 fn step_allowed(state: &MacroState, caller: &str, selector: &str, text: &str) -> bool {
     let tab = caller
         .strip_prefix("tab-")
@@ -291,6 +407,8 @@ fn step_allowed(state: &MacroState, caller: &str, selector: &str, text: &str) ->
         && !selector.is_empty()
         && selector.len() <= MAX_SELECTOR_BYTES
         && text.len() <= MAX_TYPED_BYTES
+        && !is_unsafe_selector(selector)
+        && !is_sensitive_value(text)
 }
 
 /// Page → Rust: a recorded click/type from `macro-record.js` (a `fluxtab` plugin
@@ -327,47 +445,433 @@ pub fn macro_rename(state: State<'_, MacroState>, id: u64, name: String) {
     state.rename(id, name);
 }
 
-/// Replay a macro against the active tab: navigate / click / type with waits
-/// between steps. Best-effort (selectors can drift on changed pages).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn normalize_schedule(mins: Option<u64>) -> Option<u64> {
+    mins.filter(|&m| m > 0).map(|m| m.clamp(5, 10_080))
+}
+
+fn is_unsafe_selector(sel: &str) -> bool {
+    let lower = sel.to_ascii_lowercase();
+    [
+        "password",
+        "passwd",
+        "credit-card",
+        "card-number",
+        "cvv",
+        "delete-account",
+        "confirm-purchase",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+/// Validate a sequence of authored/imported macro steps so neither unsafe URLs
+/// (`javascript:`, `file:`, `data:`), unbounded waits, nor sensitive selectors pass.
+pub fn validate_steps(steps: &[Step]) -> Result<Vec<Step>, String> {
+    if steps.is_empty() {
+        return Err("macro needs at least one step".into());
+    }
+    if steps.len() > MAX_RECORDED_STEPS {
+        return Err(format!("macro exceeds {MAX_RECORDED_STEPS} steps"));
+    }
+    let mut out = Vec::with_capacity(steps.len());
+    for s in steps {
+        match s {
+            Step::Navigate { url } => {
+                let u = url.trim();
+                if !(u.starts_with("http://") || u.starts_with("https://")) {
+                    return Err(format!("only http(s) URLs are allowed in macros: {u}"));
+                }
+                if u.len() > 2048 {
+                    return Err("URL exceeds maximum length".into());
+                }
+                out.push(Step::Navigate { url: u.to_string() });
+            }
+            Step::Click { selector } => {
+                let sel = selector.trim();
+                if sel.is_empty() || sel.len() > MAX_SELECTOR_BYTES {
+                    return Err("invalid click selector length".into());
+                }
+                if is_unsafe_selector(sel) {
+                    return Err(format!("blocked sensitive selector in macro: {sel}"));
+                }
+                out.push(Step::Click {
+                    selector: sel.to_string(),
+                });
+            }
+            Step::Type { selector, text } => {
+                let sel = selector.trim();
+                if sel.is_empty() || sel.len() > MAX_SELECTOR_BYTES {
+                    return Err("invalid type selector length".into());
+                }
+                if text.len() > MAX_TYPED_BYTES {
+                    return Err("typed text exceeds limit".into());
+                }
+                if is_unsafe_selector(sel) {
+                    return Err(format!("blocked sensitive selector in macro: {sel}"));
+                }
+                out.push(Step::Type {
+                    selector: sel.to_string(),
+                    text: text.clone(),
+                });
+            }
+            Step::Wait { ms } => {
+                out.push(Step::Wait {
+                    ms: (*ms).clamp(50, 10_000),
+                });
+            }
+            Step::WaitFor {
+                selector,
+                timeout_ms,
+            } => {
+                let sel = selector.trim();
+                if sel.is_empty() || sel.len() > MAX_SELECTOR_BYTES {
+                    return Err("invalid wait_for selector length".into());
+                }
+                if is_unsafe_selector(sel) {
+                    return Err(format!("blocked sensitive selector in macro: {sel}"));
+                }
+                out.push(Step::WaitFor {
+                    selector: sel.to_string(),
+                    timeout_ms: (*timeout_ms).clamp(100, 15_000),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct PromptJsonMacro {
+    name: Option<String>,
+    schedule_mins: Option<u64>,
+    steps: Vec<Step>,
+}
+
+fn strip_trailing_schedule(input: &str) -> (String, Option<u64>) {
+    let trimmed = input.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for (suffix, mins) in [("hourly", 60), ("daily", 1440)] {
+        if let Some(rest) = lower.strip_suffix(suffix) {
+            if rest.is_empty() || rest.ends_with(char::is_whitespace) || rest.ends_with(',') {
+                let cut = trimmed.len() - suffix.len();
+                return (
+                    trimmed[..cut].trim_end_matches(|c: char| c.is_whitespace() || c == ',').to_string(),
+                    Some(mins),
+                );
+            }
+        }
+    }
+    if let Some(idx) = lower.rfind("every ") {
+        let tail = lower[idx + 6..].trim();
+        let parts: Vec<&str> = tail.split_whitespace().collect();
+        let parsed = match parts.as_slice() {
+            [num_unit] => {
+                if let Some(n) = num_unit.strip_suffix('m').and_then(|s| s.parse::<u64>().ok()) {
+                    Some(n)
+                } else if let Some(n) = num_unit.strip_suffix('h').and_then(|s| s.parse::<u64>().ok()) {
+                    Some(n.saturating_mul(60))
+                } else if let Some(n) = num_unit.strip_suffix('d').and_then(|s| s.parse::<u64>().ok()) {
+                    Some(n.saturating_mul(1440))
+                } else {
+                    None
+                }
+            }
+            [num, unit] => num.parse::<u64>().ok().and_then(|n| {
+                if unit.starts_with("min") {
+                    Some(n)
+                } else if unit.starts_with("hour") || unit.starts_with("hr") {
+                    Some(n.saturating_mul(60))
+                } else if unit.starts_with("day") {
+                    Some(n.saturating_mul(1440))
+                } else {
+                    None
+                }
+            }),
+            _ => None,
+        };
+        if let Some(mins) = parsed {
+            let head = trimmed[..idx].trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
+            return (head.to_string(), normalize_schedule(Some(mins)));
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
+fn split_clauses(text: &str) -> Vec<String> {
+    let normalized = text
+        .replace(" -> ", ";")
+        .replace(", then ", ";")
+        .replace(" then ", ";")
+        .replace('\n', ";");
+    normalized
+        .split(';')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn normalize_url(raw: &str) -> String {
+    let t = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    if t.starts_with("http://") || t.starts_with("https://") || t.contains("://") {
+        t.to_string()
+    } else {
+        format!("https://{t}")
+    }
+}
+
+/// Parse either JSON (`{name, schedule_mins, steps}` or `Step[]`) or natural
+/// language instructions (`open https://example.com then wait for #q then type "rust" into #q then click #go every 1h`)
+/// into a validated `(name, steps, schedule_mins)`.
+pub fn parse_prompt_to_macro(prompt: &str) -> Result<(String, Vec<Step>, Option<u64>), String> {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return Err("enter instructions or JSON steps to author a macro".into());
+    }
+    if trimmed.starts_with('{') {
+        let parsed: PromptJsonMacro =
+            serde_json::from_str(trimmed).map_err(|e| format!("invalid macro JSON: {e}"))?;
+        let steps = validate_steps(&parsed.steps)?;
+        let name = parsed
+            .name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "Agent Macro".into());
+        return Ok((name, steps, normalize_schedule(parsed.schedule_mins)));
+    }
+    if trimmed.starts_with('[') {
+        let raw_steps: Vec<Step> =
+            serde_json::from_str(trimmed).map_err(|e| format!("invalid step array JSON: {e}"))?;
+        let steps = validate_steps(&raw_steps)?;
+        return Ok(("Agent Macro".into(), steps, None));
+    }
+
+    let (body, schedule) = strip_trailing_schedule(trimmed);
+    let clauses = split_clauses(&body);
+    let mut steps = Vec::new();
+    for clause in &clauses {
+        let low = clause.to_ascii_lowercase();
+        if let Some(rest) = ["go to ", "open ", "visit ", "navigate to ", "navigate "]
+            .iter()
+            .find_map(|p| low.strip_prefix(p).map(|_| &clause[p.len()..]))
+        {
+            steps.push(Step::Navigate {
+                url: normalize_url(rest),
+            });
+        } else if let Some(rest) = low.strip_prefix("wait for ").map(|_| &clause[9..]) {
+            steps.push(Step::WaitFor {
+                selector: rest.trim().to_string(),
+                timeout_ms: 5_000,
+            });
+        } else if let Some(rest) = low.strip_prefix("wait ").map(|_| &clause[5..]) {
+            let r = rest.trim().to_ascii_lowercase();
+            let ms = if let Some(n) = r.strip_suffix("ms").and_then(|s| s.trim().parse::<u64>().ok()) {
+                n
+            } else if let Some(n) = r.strip_suffix('s').and_then(|s| s.trim().parse::<u64>().ok()) {
+                n.saturating_mul(1000)
+            } else if let Ok(n) = r.parse::<u64>() {
+                n
+            } else {
+                return Err(format!("couldn't parse wait duration `{clause}`"));
+            };
+            steps.push(Step::Wait { ms });
+        } else if let Some(rest) = ["click ", "press "]
+            .iter()
+            .find_map(|p| low.strip_prefix(p).map(|_| &clause[p.len()..]))
+        {
+            steps.push(Step::Click {
+                selector: rest.trim().to_string(),
+            });
+        } else if let Some(rest) = ["type ", "enter ", "fill "]
+            .iter()
+            .find_map(|p| low.strip_prefix(p).map(|_| &clause[p.len()..]))
+        {
+            let r = rest.trim();
+            let parsed_type = if let Some(q) = r.strip_prefix('"').or_else(|| r.strip_prefix('\'')) {
+                let quote = if r.starts_with('"') { '"' } else { '\'' };
+                q.find(quote).and_then(|end| {
+                    let text = &q[..end];
+                    let after = q[end + 1..].trim();
+                    let after_low = after.to_ascii_lowercase();
+                    let sel = after_low
+                        .strip_prefix("into ")
+                        .map(|_| &after[5..])
+                        .or_else(|| after_low.strip_prefix("in ").map(|_| &after[3..]))?;
+                    Some((sel.trim().to_string(), text.to_string()))
+                })
+            } else {
+                r.rsplit_once(" into ")
+                    .or_else(|| r.rsplit_once(" in "))
+                    .map(|(t, s)| (s.trim().to_string(), t.trim().to_string()))
+            };
+            let (selector, text) = parsed_type.ok_or_else(|| {
+                format!("expected `type \"text\" into <selector>` in `{clause}`")
+            })?;
+            steps.push(Step::Type { selector, text });
+        } else {
+            return Err(format!(
+                "unrecognized step `{clause}` — use `open <url>`, `wait for <sel>`, `type \"...\" into <sel>`, or `click <sel>`"
+            ));
+        }
+    }
+    let validated = validate_steps(&steps)?;
+    let title: String = body.chars().take(48).collect();
+    Ok((title, validated, schedule))
+}
+
 #[tauri::command]
-pub async fn macro_run(
-    app: AppHandle,
+pub fn macro_create(
+    state: State<'_, MacroState>,
+    name: String,
+    steps: Vec<Step>,
+    schedule_mins: Option<u64>,
+) -> Result<Macro, String> {
+    state.create(name, steps, schedule_mins)
+}
+
+#[tauri::command]
+pub fn macro_set_schedule(
     state: State<'_, MacroState>,
     id: u64,
-) -> Result<(), String> {
+    schedule_mins: Option<u64>,
+) -> Result<Macro, String> {
+    state.set_schedule(id, schedule_mins)
+}
+
+#[tauri::command]
+pub fn macro_author_from_prompt(
+    state: State<'_, MacroState>,
+    prompt: String,
+) -> Result<Macro, String> {
+    let (name, steps, schedule) = parse_prompt_to_macro(&prompt)?;
+    state.create(name, steps, schedule)
+}
+
+/// Replay a macro against the active tab: navigate / wait_for / click / type
+/// with bounded waits between steps.
+pub async fn run_macro_by_id(app: &AppHandle, id: u64) -> Result<(), String> {
+    let state = app.state::<MacroState>();
     let m = state.get(id).ok_or("macro not found")?;
     let tab = app
         .state::<crate::state::FluxState>()
         .active_tab()
         .ok_or("no active tab")?;
     let label = format!("tab-{tab}");
+    let mut pending_wait_ms: u64 = 0;
+    let mut expected_origin: Option<String> = app
+        .state::<crate::state::FluxState>()
+        .active_snapshot()
+        .and_then(|s| url_origin(&s.url));
     for step in &m.steps {
         let Some(wv) = app.get_webview(&label) else {
             return Err("active tab closed".into());
         };
         match step {
             Step::Navigate { url } => {
+                pending_wait_ms = 0;
+                expected_origin = url_origin(url);
                 let _ = wv.eval(format!("location.assign({})", js(url)));
-                tokio::time::sleep(Duration::from_millis(1500)).await; // let the page load
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            Step::WaitFor {
+                selector,
+                timeout_ms,
+            } => {
+                let capped = (*timeout_ms).clamp(100, 15_000);
+                pending_wait_ms = capped;
+                let _ = wv.eval(format!(
+                    "(()=>{{const s={};const d=Date.now()+{};(function p(){{if(document.querySelector(s)||Date.now()>=d)return;setTimeout(p,150)}})()}})()",
+                    js(selector),
+                    capped
+                ));
+                tokio::time::sleep(Duration::from_millis(capped.min(1200))).await;
             }
             Step::Click { selector } => {
+                let retry = pending_wait_ms;
+                pending_wait_ms = 0;
                 let _ = wv.eval(format!(
-                    "(()=>{{const e=document.querySelector({});if(e){{e.scrollIntoView({{block:'center'}});e.click();}}}})()",
-                    js(selector)
+                    "(()=>{{const s={};const d=Date.now()+{};(function t(){{const e=document.querySelector(s);if(e){{e.scrollIntoView({{block:'center'}});e.click();return;}}if(Date.now()<d)setTimeout(t,150);}})()}})()",
+                    js(selector),
+                    retry
                 ));
                 tokio::time::sleep(Duration::from_millis(700)).await;
             }
             Step::Type { selector, text } => {
+                if let (Some(want), Ok(actual_url)) =
+                    (&expected_origin, crate::committed::url_of(&wv))
+                {
+                    if url_origin(actual_url.as_str()).as_ref() != Some(want) {
+                        return Err(format!(
+                            "macro halted: page origin changed away from {want} before typing"
+                        ));
+                    }
+                }
+                let retry = pending_wait_ms;
+                pending_wait_ms = 0;
                 let _ = wv.eval(format!(
-                    "(()=>{{const e=document.querySelector({});if(e){{e.focus();const s=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value')?.set;if(s)s.call(e,{t});else e.value={t};e.dispatchEvent(new Event('input',{{bubbles:true}}));}}}})()",
-                    js(selector), t = js(text)
+                    "(()=>{{const s={};const v={};const d=Date.now()+{};(function t(){{const e=document.querySelector(s);if(e){{e.focus();const p=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value')?.set;if(p)p.call(e,v);else e.value=v;e.dispatchEvent(new Event('input',{{bubbles:true}}));return;}}if(Date.now()<d)setTimeout(t,150);}})()}})()",
+                    js(selector),
+                    js(text),
+                    retry
                 ));
                 tokio::time::sleep(Duration::from_millis(350)).await;
             }
-            Step::Wait { ms } => tokio::time::sleep(Duration::from_millis((*ms).min(10_000))).await,
+            Step::Wait { ms } => {
+                pending_wait_ms = 0;
+                tokio::time::sleep(Duration::from_millis((*ms).min(10_000))).await;
+            }
         }
     }
+    state.mark_ran(id, now_ms());
     Ok(())
+}
+
+/// Replay a macro against the active tab: navigate / wait_for / click / type
+/// with waits between steps. Best-effort (selectors can drift on changed pages).
+#[tauri::command]
+pub async fn macro_run(
+    app: AppHandle,
+    _state: State<'_, MacroState>,
+    id: u64,
+) -> Result<(), String> {
+    run_macro_by_id(&app, id).await
+}
+
+/// Spawn the lightweight background scheduler that checks due scheduled macros
+/// once a minute and replays them automatically.
+pub fn start_scheduler(app: AppHandle) {
+    use tauri::Emitter;
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let Some(state) = app.try_state::<MacroState>() else {
+            continue;
+        };
+        let due = state.due_ids(now_ms());
+        if due.is_empty() {
+            continue;
+        }
+        let has_tab = app
+            .try_state::<crate::state::FluxState>()
+            .and_then(|s| s.active_tab())
+            .is_some();
+        if !has_tab {
+            continue;
+        }
+        for id in due {
+            let h = app.clone();
+            let name = state.get(id).map(|m| m.name).unwrap_or_default();
+            tauri::async_runtime::spawn(async move {
+                if run_macro_by_id(&h, id).await.is_ok() {
+                    let _ = h.emit("flux://macro-ran", serde_json::json!({ "id": id, "name": name }));
+                }
+            });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -511,5 +1015,96 @@ mod tests {
         assert_eq!(s.get(m.id).unwrap().name, "renamed");
         s.delete(m.id);
         assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn parse_prompt_builds_navigate_waitfor_type_click_and_schedule() {
+        let (name, steps, sched) = parse_prompt_to_macro(
+            r#"open news.ycombinator.com then wait for input[name="q"] then type "rust" into input[name="q"] then click button[type="submit"] every 1h"#,
+        )
+        .unwrap();
+        assert!(!name.is_empty());
+        assert_eq!(sched, Some(60));
+        assert_eq!(
+            steps,
+            vec![
+                Step::Navigate {
+                    url: "https://news.ycombinator.com".into()
+                },
+                Step::WaitFor {
+                    selector: r#"input[name="q"]"#.into(),
+                    timeout_ms: 5_000,
+                },
+                Step::Type {
+                    selector: r#"input[name="q"]"#.into(),
+                    text: "rust".into(),
+                },
+                Step::Click {
+                    selector: r#"button[type="submit"]"#.into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_steps_rejects_javascript_urls_and_password_selectors() {
+        assert!(validate_steps(&[Step::Navigate {
+            url: "javascript:alert(1)".into(),
+        }])
+        .is_err());
+        assert!(validate_steps(&[Step::Type {
+            selector: "input[type=\"password\"]".into(),
+            text: "secret".into(),
+        }])
+        .is_err());
+        assert!(validate_steps(&[Step::Click {
+            selector: "#delete-account".into(),
+        }])
+        .is_err());
+    }
+
+    #[test]
+    fn due_ids_respects_schedule_interval_and_last_run() {
+        let s = MacroState::default();
+        let m = s
+            .create(
+                "Hourly check".into(),
+                vec![Step::Navigate {
+                    url: "https://example.com".into(),
+                }],
+                Some(60),
+            )
+            .unwrap();
+        assert_eq!(s.due_ids(10_000_000), vec![m.id]);
+        s.mark_ran(m.id, 10_000_000);
+        assert!(s.due_ids(10_000_000 + 30 * 60_000).is_empty());
+        assert_eq!(s.due_ids(10_000_000 + 60 * 60_000), vec![m.id]);
+        s.set_schedule(m.id, Some(0)).unwrap();
+        assert!(s.due_ids(20_000_000).is_empty());
+    }
+
+    #[test]
+    fn drops_otp_and_card_numbers_from_recording() {
+        let s = MacroState::default();
+        s.start(None, Some(5));
+        assert!(step_allowed(&s, "tab-5", "#q", "normal query text"));
+        assert!(!step_allowed(&s, "tab-5", "#otp", "482910"), "6-digit OTP blocked");
+        assert!(
+            !step_allowed(&s, "tab-5", "#card", "4532 0151 1283 0366"),
+            "Luhn card number blocked"
+        );
+        assert!(!step_allowed(&s, "tab-5", "#password", "anything"));
+    }
+
+    #[test]
+    fn url_origin_detects_cross_origin_redirect() {
+        assert_eq!(
+            url_origin("https://Example.COM/login?next=1"),
+            Some("https://example.com".into())
+        );
+        assert_ne!(
+            url_origin("https://example.com/a"),
+            url_origin("https://evil.example/a")
+        );
     }
 }

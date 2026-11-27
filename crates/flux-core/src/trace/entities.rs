@@ -323,12 +323,12 @@ mod tests {
         // Repo: sub-page URL still yields owner/name, lowercased, .git stripped;
         // GitHub's non-repo sections are skipped.
         let e = extract_entities(
-            "https://GitHub.com/Razeen/Flux/issues/5",
+            "https://GitHub.com/hadron-browser/hadron/issues/5",
             "clone github.com/foo/bar.git — not github.com/features/copilot",
         );
         assert!(e
             .iter()
-            .any(|x| x.kind == EntityKind::Repo && x.value == "razeen/flux" && x.primary));
+            .any(|x| x.kind == EntityKind::Repo && x.value == "hadron-browser/hadron" && x.primary));
         assert!(e
             .iter()
             .any(|x| x.kind == EntityKind::Repo && x.value == "foo/bar" && !x.primary));

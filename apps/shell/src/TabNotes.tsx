@@ -311,7 +311,7 @@ const NotesList: Component<{ open: string | null; onOpen: (name: string | null) 
       <Show when={home()}>
         {(h) => (
           <p class="notes-where" title={h().path}>
-            {h().in_vault ? "Markdown in your vault · Flux Notes" : "Markdown files in Flux's data folder"}
+            {h().in_vault ? "Markdown in your vault · Hadron Notes" : "Markdown files in Hadron's data folder"}
           </p>
         )}
       </Show>

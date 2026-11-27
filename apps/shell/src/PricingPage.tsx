@@ -1,0 +1,683 @@
+/**
+ * hadron://pricing — Hadron+ Plans, Owner Admin Privileges & Checkout Preview UI.
+ *
+ * Loaded lazily via InternalPage.tsx so the pricing view and its CSS add zero
+ * bytes to chrome-js-gzip or entry-css-gzip at startup. Payment backend wiring
+ * is intentionally deferred; checkout runs in local UI preview mode.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { Portal } from "solid-js/web";
+import type { LicenseStatus } from "./bindings.gen";
+import { PRICING_URL, SETTINGS_URL } from "./ipc";
+import { titleInternalTab } from "./store";
+import "./PricingPage.css";
+
+type TierId = "core" | "plus";
+type BillingInterval = "monthly" | "annual";
+type PayMethod = "card" | "apple" | "google" | "paypal" | "link";
+
+const PAY_METHOD_LABELS: Record<PayMethod, string> = {
+  card: "Card",
+  apple: "Apple Pay",
+  google: "Google Pay",
+  paypal: "PayPal",
+  link: "Link",
+};
+
+interface TierDef {
+  id: TierId;
+  name: string;
+  badge: string;
+  featured?: boolean;
+  monthly: number;
+  annualMonthly: number;
+  annualTotal: number;
+  description: string;
+  cta: string;
+  features: string[];
+}
+
+const PLUS_TIER: TierDef = {
+  id: "plus",
+  name: "Hadron+",
+  badge: "Most Popular",
+  featured: true,
+  monthly: 5,
+  annualMonthly: 3.75,
+  annualTotal: 45,
+  description:
+    "Server-backed cloud convenience layer: encrypted multi-device sync, priority privacy relay, email masks & managed AI.",
+  cta: "Upgrade to Hadron+ →",
+  features: [
+    "Everything in Hadron Core",
+    "Zero-knowledge E2E Cloud Sync (Desktop + iOS)",
+    "Universal Continuity Relay & Priority WireGuard/MASQUE Privacy Relay",
+    "1-Click @hadron.id Masked Email Aliases in forms & Vault",
+    "Cloud Page-Watchers, Shared Boost Packs & Curated Live Boosts CDN",
+    "Shared Context Workspaces & Tachyon/Neutron team presets",
+    "Managed Fast Cloud AI gateway & Ad-Free Search",
+  ],
+};
+
+const TIERS: TierDef[] = [
+  {
+    id: "core",
+    name: "Hadron Core",
+    badge: "MPL-2.0",
+    monthly: 0,
+    annualMonthly: 0,
+    annualTotal: 0,
+    description:
+      "Full native Rust multi-webview browser, isolation engine, local workspaces, and BYOK AI forever.",
+    cta: "Included Open Source",
+    features: [
+      "Isolated content worlds & Adaptive JIT Lockdown",
+      "Non-MITM DoH proxy, CNAME uncloaking & LAN Shield",
+      "Ephemeral Burner Tabs, Hardened Tor & WebRTC guard",
+      "Tachyon Mux, Neutron Files/SFTP & Context Workspaces",
+      "Local Living Memory KB, Vault, Passkeys & Folder Sync",
+      "BYOK AI (Baryon / Ollama / Claude / Gemini / OpenAI)",
+    ],
+  },
+  PLUS_TIER,
+];
+
+const MATRIX_ROWS: [string, string, string][] = [
+  ["Rust Multi-Webview Engine & JIT Lockdown", "Included", "Included"],
+  ["DoH / CNAME Uncloaking / LAN Shield", "Included", "Included"],
+  ["BYOK AI, Tachyon Mux & Neutron SFTP", "Included", "Included"],
+  ["Zero-Knowledge Cloud Sync & Continuity Relay", "—", "Included"],
+  ["Priority WireGuard/MASQUE Workspace Relay", "—", "Included"],
+  ["@hadron.id Masked Email Aliases", "—", "Included"],
+  ["Cloud Watchers, Shared Boosts & Team Presets", "—", "Included"],
+  ["Managed Fast AI & Ad-Free Search", "—", "Included"],
+];
+
+const INITIAL_LICENSE: LicenseStatus = {
+  tier: "core",
+  active: false,
+  is_admin: false,
+  account_email: null,
+  in_grace: false,
+  subject: null,
+  expires_at: null,
+  features: [],
+  plus_build: false,
+};
+
+function formatCurrency(value: number): string {
+  return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
+function formatCardDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 16);
+  return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
+}
+
+function formatExpiryDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)} / ${digits.slice(2)}`;
+}
+
+const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
+  const [license, setLicense] = createSignal<LicenseStatus>(INITIAL_LICENSE);
+  const [billing, setBilling] = createSignal<BillingInterval>("annual");
+  const [selectedTier, setSelectedTier] = createSignal<TierId>("plus");
+  const [checkoutOpen, setCheckoutOpen] = createSignal(false);
+  const [payMethod, setPayMethod] = createSignal<PayMethod>("card");
+  const [promoCode, setPromoCode] = createSignal("");
+  const [promoApplied, setPromoApplied] = createSignal(false);
+  const [billingEmail, setBillingEmail] = createSignal("");
+  const [cardName, setCardName] = createSignal("");
+  const [cardNumber, setCardNumber] = createSignal("");
+  const [cardExpiry, setCardExpiry] = createSignal("");
+  const [cardCvc, setCardCvc] = createSignal("");
+  const [country, setCountry] = createSignal("AU");
+  const [checkoutMsg, setCheckoutMsg] = createSignal<{ text: string; error: boolean } | null>(null);
+  const [accountInput, setAccountInput] = createSignal("");
+  const [accountMsg, setAccountMsg] = createSignal("");
+
+  const syncFromLicense = (st: LicenseStatus) => {
+    setLicense(st);
+    const email = st.account_email ?? "";
+    setAccountInput(email);
+    if (email && !billingEmail().trim()) {
+      setBillingEmail(email);
+    }
+  };
+
+  onMount(() => {
+    titleInternalTab(PRICING_URL, "Hadron+ Pricing");
+    void invoke<LicenseStatus>("license_status")
+      .then(syncFromLicense)
+      .catch(() => {});
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && checkoutOpen()) {
+        setCheckoutOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+  });
+
+  createEffect(() => {
+    const email = license().account_email;
+    if (email && !billingEmail().trim()) {
+      setBillingEmail(email);
+    }
+  });
+
+  const activeTierObj = createMemo<TierDef>(
+    () => TIERS.find((t) => t.id === selectedTier()) ?? PLUS_TIER,
+  );
+
+  const orderTotals = createMemo(() => {
+    const tier = activeTierObj();
+    const isAnnual = billing() === "annual";
+    const unitMonthly = isAnnual ? tier.annualMonthly : tier.monthly;
+    const rawTotal = isAnnual ? tier.annualTotal : tier.monthly;
+    const discount = promoApplied() ? Number((rawTotal * 0.2).toFixed(2)) : 0;
+    const total = Math.max(0, Number((rawTotal - discount).toFixed(2)));
+    return {
+      unitMonthly,
+      discount,
+      total,
+      periodLabel: isAnnual ? "/year" : "/month",
+    };
+  });
+
+  const badgeText = createMemo(() => {
+    const st = license();
+    if (st.is_admin) return `Admin · ${st.account_email ?? "Owner"}`;
+    if (st.active) return `Hadron+ · ${st.tier}`;
+    return "Hadron Core · Free";
+  });
+
+  const openCheckout = (tierId: TierId) => {
+    if (tierId === "core") return;
+    setSelectedTier(tierId);
+    setCheckoutMsg(null);
+    if (!billingEmail().trim() && license().account_email) {
+      setBillingEmail(license().account_email ?? "");
+    }
+    setCheckoutOpen(true);
+  };
+
+  const handleSaveAccount = (e: Event) => {
+    e.preventDefault();
+    setAccountMsg("");
+    void invoke<LicenseStatus>("license_set_account_email", { email: accountInput().trim() })
+      .then((st) => {
+        syncFromLicense(st);
+        setAccountMsg(
+          st.is_admin
+            ? "Owner admin privileges active — all Hadron+ features unlocked."
+            : st.account_email
+              ? `Saved billing account ${st.account_email}.`
+              : "Cleared account email.",
+        );
+      })
+      .catch((err) => setAccountMsg(String(err)));
+  };
+
+  const handleCheckoutSubmit = (e: Event) => {
+    e.preventDefault();
+    const email = billingEmail().trim();
+    if (!email || !email.includes("@")) {
+      setCheckoutMsg({ text: "Enter a valid billing email address.", error: true });
+      return;
+    }
+    if (payMethod() === "card") {
+      if (!cardName().trim()) {
+        setCheckoutMsg({ text: "Enter the cardholder name for UI preview.", error: true });
+        return;
+      }
+      const digits = cardNumber().replace(/\D/g, "");
+      if (digits.length < 12) {
+        setCheckoutMsg({
+          text: "Enter at least 12 card digits (preview validation only — no charge made).",
+          error: true,
+        });
+        return;
+      }
+    }
+    const methodLabel = PAY_METHOD_LABELS[payMethod()];
+    setCheckoutMsg({
+      text: `Checkout UI preview complete (${methodLabel}) — payment backend is not wired yet. No charge was made.`,
+      error: false,
+    });
+  };
+
+  return (
+    <div class="hp-page">
+      <header class="hp-topbar">
+        <div class="hp-brand">
+          <strong>Hadron+ Plans &amp; Billing</strong>
+          <span
+            classList={{
+              "hp-plan-badge": true,
+              "is-admin": license().is_admin,
+              "is-plus": license().active && !license().is_admin,
+            }}
+          >
+            {badgeText()}
+          </span>
+        </div>
+
+        <div class="hp-top-actions">
+          <div class="hp-billing-toggle" role="group" aria-label="Billing interval">
+            <button
+              type="button"
+              classList={{ "is-on": billing() === "monthly" }}
+              onClick={() => setBilling("monthly")}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              classList={{ "is-on": billing() === "annual" }}
+              onClick={() => setBilling("annual")}
+            >
+              Annual <em>-25%</em>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="hp-ghost-btn"
+            onClick={() => props.onNavigate(SETTINGS_URL)}
+          >
+            ← Settings
+          </button>
+        </div>
+      </header>
+
+      <main class="hp-wrap">
+        <section class="hp-hero">
+          <span class="hp-kicker">OPEN CORE · ZERO ENSHITTIFICATION</span>
+          <h1>Choose the Hadron workspace built for your flow</h1>
+          <p>
+            Every security boundary, privacy shield, local workspace, and BYOK AI tool stays free
+            and open source under MPL-2.0. Upgrade only for managed cloud sync, relay &amp; aliases.
+          </p>
+        </section>
+
+        <Show when={license().is_admin}>
+          <section class="hp-admin-banner" role="status">
+            <div>
+              <strong>Admin Privileges Active ({license().account_email})</strong>
+              <p>
+                Your Google account has owner-level admin access with all Hadron+ suites unlocked.
+                Checkout below runs in UI preview mode until payments are wired.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="hp-ghost-btn"
+              onClick={() => openCheckout("plus")}
+            >
+              Preview Checkout UI
+            </button>
+          </section>
+        </Show>
+
+        <section class="hp-account-bar" aria-label="Google billing account">
+          <div class="hp-account-meta">
+            <strong>Google Account &amp; Entitlement Identity</strong>
+            <span>
+              {accountMsg() ||
+                (license().is_admin
+                  ? "Matched owner Google account — billing bypass & all Hadron+ capabilities enabled."
+                  : "Link your Google email for billing, cloud continuity, or owner admin privileges.")}
+            </span>
+          </div>
+          <form class="hp-account-form" onSubmit={handleSaveAccount}>
+            <input
+              type="email"
+              class="hp-input"
+              aria-label="Google account email"
+              placeholder="you@gmail.com"
+              value={accountInput()}
+              onInput={(e) => setAccountInput(e.currentTarget.value)}
+            />
+            <button type="submit" class="hp-ghost-btn">
+              Save
+            </button>
+          </form>
+        </section>
+
+        <section class="hp-tiers" aria-label="Hadron plans">
+          <For each={TIERS}>
+            {(tier) => {
+              const unit = () => (billing() === "annual" ? tier.annualMonthly : tier.monthly);
+              const isCurrent = () =>
+                (tier.id === "core" && !license().active) ||
+                (tier.id === "plus" && (license().is_admin || license().active));
+              const pillLabel = () => {
+                if (tier.id === "plus" && license().is_admin) return "Admin Unlocked";
+                if (isCurrent()) return "Current Plan";
+                return tier.badge;
+              };
+              const ctaText = () => {
+                if (tier.id === "core") return tier.cta;
+                if (license().is_admin) return `Preview ${tier.name} Checkout →`;
+                return tier.cta;
+              };
+
+              return (
+                <article classList={{ "hp-tier": true, "is-featured": !!tier.featured }}>
+                  <div class="hp-tier-head">
+                    <span class="hp-tier-name">{tier.name}</span>
+                    <span
+                      classList={{
+                        "hp-tier-pill": true,
+                        "is-admin": tier.id === "plus" && license().is_admin,
+                      }}
+                    >
+                      {pillLabel()}
+                    </span>
+                  </div>
+
+                  <div class="hp-price-row">
+                    <strong>{formatCurrency(unit())}</strong>
+                    <span>
+                      {unit() === 0
+                        ? "forever · MPL-2.0"
+                        : billing() === "annual"
+                          ? `/ mo · billed $${tier.annualTotal}/yr`
+                          : "/ month"}
+                    </span>
+                  </div>
+
+                  <p class="hp-tier-desc">{tier.description}</p>
+
+                  <ul class="hp-features">
+                    <For each={tier.features}>{(feat) => <li>{feat}</li>}</For>
+                  </ul>
+
+                  <button
+                    type="button"
+                    classList={{ "hp-tier-btn": true, "is-primary": !!tier.featured }}
+                    disabled={tier.id === "core"}
+                    onClick={() => openCheckout(tier.id)}
+                  >
+                    {ctaText()}
+                  </button>
+                </article>
+              );
+            }}
+          </For>
+        </section>
+
+        <section class="hp-matrix-card" aria-label="Capability comparison">
+          <div class="hp-matrix-head">
+            <span>Capability Comparison</span>
+            <span style={{ color: "var(--hp-dim)", "font-weight": 400, "font-size": "12px" }}>
+              Core local features never paywalled
+            </span>
+          </div>
+          <div class="hp-matrix-scroll">
+            <table class="hp-matrix">
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>Hadron Core</th>
+                  <th>Hadron+</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={MATRIX_ROWS}>
+                  {(row) => (
+                    <tr>
+                      <td>{row[0]}</td>
+                      <td class={row[1] === "—" ? "hp-cell-no" : "hp-cell-yes"}>{row[1]}</td>
+                      <td class={row[2] === "—" ? "hp-cell-no" : "hp-cell-yes"}>{row[2]}</td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <Portal>
+        <Show when={checkoutOpen()}>
+          <div
+            class="hp-modal-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCheckoutOpen(false);
+            }}
+          >
+          <div
+            class="hp-checkout-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hp-checkout-title"
+          >
+            <div class="hp-checkout-top">
+              <div>
+                <h2 id="hp-checkout-title">Checkout · {activeTierObj().name}</h2>
+                <p>UI preview only — payment backend will be wired in a future update.</p>
+              </div>
+              <button
+                type="button"
+                class="hp-ghost-btn"
+                onClick={() => setCheckoutOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div class="hp-checkout-grid">
+              <div class="hp-summary-box">
+                <strong style={{ "font-size": "13.5px" }}>Order Summary</strong>
+
+                <div class="hp-summary-line">
+                  <span>Plan</span>
+                  <strong>
+                    {activeTierObj().name} ({billing()})
+                  </strong>
+                </div>
+
+                <div class="hp-summary-line">
+                  <span>Rate</span>
+                  <span>{formatCurrency(orderTotals().unitMonthly)}/mo</span>
+                </div>
+
+                <div class="hp-promo-row">
+                  <input
+                    type="text"
+                    class="hp-input"
+                    aria-label="Promo code"
+                    placeholder="Promo code (e.g. FOUNDER20)"
+                    value={promoCode()}
+                    onInput={(e) => setPromoCode(e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    class="hp-ghost-btn"
+                    onClick={() => {
+                      if (promoApplied()) {
+                        setPromoApplied(false);
+                        setPromoCode("");
+                      } else if (promoCode().trim()) {
+                        setPromoApplied(true);
+                      }
+                    }}
+                  >
+                    {promoApplied() ? "Remove (-20%)" : "Apply"}
+                  </button>
+                </div>
+
+                <Show when={promoApplied()}>
+                  <div class="hp-summary-line" style={{ color: "var(--hp-emerald)" }}>
+                    <span>Promo discount (20%)</span>
+                    <span>−{formatCurrency(orderTotals().discount)}</span>
+                  </div>
+                </Show>
+
+                <div class="hp-summary-line hp-summary-total">
+                  <span>Total due today</span>
+                  <span>
+                    {formatCurrency(orderTotals().total)}
+                    {orderTotals().periodLabel}
+                  </span>
+                </div>
+              </div>
+
+              <form class="hp-pay-box" onSubmit={handleCheckoutSubmit}>
+                <div class="hp-pay-tabs" role="tablist" aria-label="Payment method">
+                  <For each={["card", "apple", "google", "paypal", "link"] as PayMethod[]}>
+                    {(method) => (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={payMethod() === method}
+                        classList={{ "is-on": payMethod() === method }}
+                        onClick={() => setPayMethod(method)}
+                      >
+                        {PAY_METHOD_LABELS[method]}
+                      </button>
+                    )}
+                  </For>
+                </div>
+
+                <label class="hp-field">
+                  Billing email
+                  <input
+                    type="email"
+                    class="hp-input"
+                    required
+                    placeholder="you@domain.com"
+                    value={billingEmail()}
+                    onInput={(e) => setBillingEmail(e.currentTarget.value)}
+                  />
+                </label>
+
+                <Show
+                  when={payMethod() === "card"}
+                  fallback={
+                    <p style={{ margin: "6px 0", "font-size": "12.5px", color: "var(--hp-dim)", "line-height": 1.45 }}>
+                      {payMethod() === "apple"
+                        ? "Apple Pay express sheet will authorize payment once the billing backend is connected."
+                        : payMethod() === "google"
+                          ? "Google Pay express checkout will open your saved Google Wallet once the billing backend is connected."
+                          : payMethod() === "paypal"
+                            ? "PayPal checkout window will redirect to authorize your PayPal account once the billing backend is connected."
+                            : "Link 1-click checkout will authenticate your saved billing profile once the payment backend is wired."}
+                    </p>
+                  }
+                >
+                  <label class="hp-field">
+                    Cardholder name
+                    <input
+                      type="text"
+                      class="hp-input"
+                      required
+                      placeholder="Alex Rivera"
+                      value={cardName()}
+                      onInput={(e) => setCardName(e.currentTarget.value)}
+                    />
+                  </label>
+
+                  <label class="hp-field">
+                    Card number
+                    <input
+                      type="text"
+                      class="hp-input"
+                      inputMode="numeric"
+                      maxLength={19}
+                      placeholder="4242 4242 4242 4242"
+                      value={cardNumber()}
+                      onInput={(e) => {
+                        const formatted = formatCardDigits(e.currentTarget.value);
+                        e.currentTarget.value = formatted;
+                        setCardNumber(formatted);
+                      }}
+                    />
+                  </label>
+
+                  <div class="hp-field-row">
+                    <label class="hp-field">
+                      Expiry
+                      <input
+                        type="text"
+                        class="hp-input"
+                        maxLength={7}
+                        placeholder="12 / 29"
+                        value={cardExpiry()}
+                        onInput={(e) => {
+                          const formatted = formatExpiryDigits(e.currentTarget.value);
+                          e.currentTarget.value = formatted;
+                          setCardExpiry(formatted);
+                        }}
+                      />
+                    </label>
+                    <label class="hp-field">
+                      CVC
+                      <input
+                        type="text"
+                        class="hp-input"
+                        inputMode="numeric"
+                        maxLength={4}
+                        placeholder="424"
+                        value={cardCvc()}
+                        onInput={(e) => setCardCvc(e.currentTarget.value.replace(/\D/g, "").slice(0, 4))}
+                      />
+                    </label>
+                  </div>
+                </Show>
+
+                <label class="hp-field">
+                  Country / Region
+                  <select
+                    class="hp-select"
+                    value={country()}
+                    onChange={(e) => setCountry(e.currentTarget.value)}
+                  >
+                    <option value="AU">Australia</option>
+                    <option value="US">United States</option>
+                    <option value="GB">United Kingdom</option>
+                    <option value="CA">Canada</option>
+                  </select>
+                </label>
+
+                <Show when={checkoutMsg()}>
+                  {(msg) => (
+                    <div
+                      classList={{ "hp-checkout-status": true, "is-error": msg().error }}
+                      role="status"
+                    >
+                      {msg().text}
+                    </div>
+                  )}
+                </Show>
+
+                <button type="submit" class="hp-tier-btn is-primary">
+                  Complete Checkout (Preview)
+                </button>
+
+                <button
+                  type="button"
+                  class="hp-link-inline"
+                  onClick={() => {
+                    setCheckoutOpen(false);
+                    props.onNavigate(SETTINGS_URL);
+                  }}
+                >
+                  Already have a hadron1 entitlement key? Activate in Settings
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+        </Show>
+      </Portal>
+    </div>
+  );
+};
+
+export default PricingPage;

@@ -55,7 +55,10 @@ function mark(shell: HTMLElement, band: HTMLElement) {
 
 /** Around the notch, or back. `title` is the active tab's title. Resolves
  *  with whether it's on now. */
-export async function toggleNotch(title: () => string): Promise<boolean> {
+export async function toggleNotch(
+  title: () => string,
+  activeTabId?: () => number | null,
+): Promise<boolean> {
   const shell = document.querySelector<HTMLElement>(".shell");
   if (!shell) return false;
   if (undo) {
@@ -93,8 +96,19 @@ export async function toggleNotch(title: () => string): Promise<boolean> {
   const settle = setTimeout(relayout, 250);
   relayout();
 
-  right.textContent = clock();
-  const tick = setInterval(() => (right.textContent = clock()), 15_000);
+  right.innerHTML =
+    '<span class="notch-media"><button class="notch-btn" data-act="toggle" title="Play/Pause">⏯</button><button class="notch-btn" data-act="pip" title="Picture in Picture">⧉</button></span><span class="notch-clock"></span>';
+  const clockSpan = right.querySelector<HTMLElement>(".notch-clock")!;
+  clockSpan.textContent = clock();
+  right.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".notch-btn");
+    const act = btn?.dataset.act;
+    const tid = activeTabId?.();
+    if (act && tid != null) {
+      void invoke("webview_media_control", { tabId: tid, action: act }).catch(() => {});
+    }
+  });
+  const tick = setInterval(() => (clockSpan.textContent = clock()), 15_000);
   const stopTitle = createRoot((dispose) => {
     createEffect(() => (left.textContent = title()));
     return dispose;

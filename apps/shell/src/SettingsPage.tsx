@@ -72,6 +72,7 @@ import {
   leanStatus,
   memStatus,
   PERMISSIONS_URL,
+  PRICING_URL,
   SENTINEL_URL,
   permissionsSetBlock,
   permissionsStatus,
@@ -92,6 +93,9 @@ import {
   trackingStatus,
   proxyGet,
   proxySet,
+  netproxyStatus,
+  netproxySet,
+  type NetProxyStatus,
   type MemInfo,
   type SearchEngine,
   traceDraftsEnabled,
@@ -539,8 +543,8 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
     setElSavingVoice(true);
     setElFlash("Adding voice…");
     try {
-      const v = await elevenlabsImportVoice(ref.voiceId, ref.publicOwnerId || "", "Flux Gemma");
-      pickElVoice(v.id || ref.voiceId, v.name || "Flux Gemma");
+      const v = await elevenlabsImportVoice(ref.voiceId, ref.publicOwnerId || "", "Hadron Gemma");
+      pickElVoice(v.id || ref.voiceId, v.name || "Hadron Gemma");
       setElManualVoice("");
       setElFlash("Voice ready");
       loadElVoices();
@@ -659,8 +663,70 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
   // Per-site privacy exceptions (#78): hosts the user opted out per feature.
   const [sitesOff, setSitesOff] = createSignal<string[]>([]); // shields disabled
   const [httpAllow, setHttpAllow] = createSignal<string[]>([]); // HTTPS-only exempt
-  // Outbound proxy (#63).
+  // Outbound proxy (#63) + built-in Rust DoH/CNAME/LAN Shield proxy.
   const [proxy, setProxy] = createSignal("");
+  const [np, setNp] = createSignal<NetProxyStatus | null>(null);
+  const [dohCustom, setDohCustom] = createSignal("");
+  const [hardeningLevel, setHardeningLevel] = createSignal<"standard" | "balanced" | "lockdown">("standard");
+  const [license, setLicense] = createSignal<{
+    tier: string;
+    active: boolean;
+    is_admin: boolean;
+    account_email: string | null;
+    in_grace: boolean;
+    subject: string | null;
+    expires_at: number | null;
+    features: string[];
+    plus_build: boolean;
+  }>({
+    tier: "core",
+    active: false,
+    is_admin: false,
+    account_email: null,
+    in_grace: false,
+    subject: null,
+    expires_at: null,
+    features: [],
+    plus_build: false,
+  });
+  const [accountEmail, setAccountEmail] = createSignal("");
+  const [licToken, setLicToken] = createSignal("");
+  const [licMsg, setLicMsg] = createSignal("");
+  const [managedAi, setManagedAi] = createSignal<{
+    mode: string;
+    gateway_url: string;
+    model: string;
+    adfree_search: boolean;
+  }>({
+    mode: "byok",
+    gateway_url: "",
+    model: "hadron-fast-1",
+    adfree_search: false,
+  });
+  const saveManagedAi = (patch: Partial<{ mode: string; gateway_url: string; model: string; adfree_search: boolean }>) => {
+    const cur = managedAi();
+    const mode = patch.mode ?? cur.mode;
+    void invoke<typeof cur>("managed_ai_set", {
+      mode,
+      gatewayUrl: patch.gateway_url ?? null,
+      model: patch.model ?? null,
+      adfreeSearch: patch.adfree_search ?? null,
+    })
+      .then((res) => {
+        setManagedAi(res);
+        setLicMsg("");
+      })
+      .catch((e) => setLicMsg(String(e)));
+  };
+  const updateNetproxy = (patch: Parameters<typeof netproxySet>[0]) => {
+    void netproxySet(patch)
+      .then((res) => setNp(res))
+      .catch(() => {});
+  };
+  const updateHardeningDefault = (level: "standard" | "balanced" | "lockdown") => {
+    setHardeningLevel(level);
+    void invoke("hardening_set_default", { level }).catch(() => {});
+  };
   const [fpOn, setFpOn] = createSignal(true);
   const toggleFp = () => {
     const on = !fpOn();
@@ -741,6 +807,24 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
 
     void proxyGet()
       .then((p) => setProxy(p ?? ""))
+      .catch(() => {});
+    void netproxyStatus()
+      .then((res) => {
+        setNp(res);
+        if (res.doh_provider.startsWith("https://")) setDohCustom(res.doh_provider);
+      })
+      .catch(() => {});
+    void invoke<{ default_level: "standard" | "balanced" | "lockdown" }>("hardening_status")
+      .then((res) => setHardeningLevel(res.default_level))
+      .catch(() => {});
+    void invoke<ReturnType<typeof license>>("license_status")
+      .then((st) => {
+        setLicense(st);
+        setAccountEmail(st.account_email ?? "");
+      })
+      .catch(() => {});
+    void invoke<typeof managedAi extends () => infer R ? R : never>("managed_ai_status")
+      .then(setManagedAi)
       .catch(() => {});
     // Fingerprint defences (#60). Here rather than in ipc.ts, which loads at startup.
     void invoke<boolean>("fingerprint_get")
@@ -889,7 +973,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
           {/* Liquid Silk's wallpaper (wallpaper.ts) — its palette comes with it.
               Graphite replaces the wallpaper with flat grey, so not then. */}
           <Show when={design() === "liquid-silk" && theme() !== "graphite"}>
-            <Row label="Wallpaper" hint="The silk behind the glass. Its colours become Flux's accent.">
+            <Row label="Wallpaper" hint="The silk behind the glass. Its colours become Hadron's accent.">
               <div class="silk-walls" role="radiogroup" aria-label="Wallpaper">
                 <For each={WALLPAPERS}>
                   {(w) => (
@@ -979,7 +1063,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
             <Show when={wallpaper() === "opal"}>
               <Row
                 label="Opal waves"
-                hint="Opal moves in slow waves on the home page. Pauses when Flux isn't in front, and stays still when Reduce Motion is on."
+                hint="Opal moves in slow waves on the home page. Pauses when Hadron isn't in front, and stays still when Reduce Motion is on."
               >
                 <Toggle on={silkWaves()} onClick={() => setSilkWaves(!silkWaves())} />
               </Row>
@@ -997,7 +1081,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
             label="Theme"
             hint={
               design() === "classic"
-                ? "Colours the whole of Flux. Applies immediately."
+                ? "Colours the whole of Hadron. Applies immediately."
                 : design() === "liquid-silk"
                   ? "Liquid Silk takes its colours from the wallpaper, or from Graphite, which recolours it in place. The other themes apply to the Classic design."
                   : "This design brings its own colours; the theme applies to the Classic design."
@@ -1044,7 +1128,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
           </Row>
           <Row
             label="Pages bar"
-            hint="A strip above the page with quick links to Flux's native pages (open in a new tab)."
+            hint="A strip above the page with quick links to Hadron's native pages (open in a new tab)."
           >
             <Toggle on={pagesBarOpen()} onClick={() => setPagesBarOpen(!pagesBarOpen())} />
           </Row>
@@ -1194,7 +1278,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
           </Row>
           <Row
             label="Keep sessions across restarts"
-            hint="Off by default. “Running processes” hands the shell to dtach (or tmux) so it survives closing Flux — but on reattach a shell redraws only its prompt, not its earlier output. “Scrollback” records output to disk and replays it, which needs nothing installed and survives a crash or reboot, but the processes are gone. “Both” is the pair. Note that scrollback writes terminal output — including anything printed by a command — to a capped file under Flux's data directory. Applies to terminals opened from now on."
+            hint="Off by default. “Running processes” hands the shell to dtach (or tmux) so it survives closing Hadron — but on reattach a shell redraws only its prompt, not its earlier output. “Scrollback” records output to disk and replays it, which needs nothing installed and survives a crash or reboot, but the processes are gone. “Both” is the pair. Note that scrollback writes terminal output — including anything printed by a command — to a capped file under Hadron's data directory. Applies to terminals opened from now on."
           >
             <select
               class="shields-select"
@@ -1275,6 +1359,89 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
             </div>
           </Row>
           <Row
+            label="Encrypted DNS (DoH)"
+            hint="Resolve public hostnames over encrypted DNS-over-HTTPS inside Hadron's local Rust filtering proxy."
+          >
+            <div class="set-proxy">
+              <select
+                class="shields-select"
+                aria-label="Encrypted DNS provider"
+                value={
+                  np()?.doh_provider.startsWith("https://")
+                    ? "custom"
+                    : (np()?.doh_provider ?? "cloudflare")
+                }
+                onChange={(e) => {
+                  const v = e.currentTarget.value;
+                  if (v === "custom") {
+                    if (dohCustom().startsWith("https://")) updateNetproxy({ dohProvider: dohCustom() });
+                  } else {
+                    updateNetproxy({ dohProvider: v });
+                  }
+                }}
+              >
+                <option value="cloudflare">Cloudflare (1.1.1.1)</option>
+                <option value="quad9">Quad9 Malware Block</option>
+                <option value="mullvad">Mullvad DoH</option>
+                <option value="system">System OS DNS</option>
+                <option value="custom">Custom HTTPS endpoint…</option>
+              </select>
+              <Show
+                when={
+                  np()?.doh_provider.startsWith("https://") ||
+                  dohCustom().length > 0
+                }
+              >
+                <input
+                  class="set-proxy-in"
+                  placeholder="https://dns.nextdns.io/..."
+                  value={dohCustom()}
+                  spellcheck={false}
+                  onInput={(e) => setDohCustom(e.currentTarget.value)}
+                  onBlur={() => {
+                    const v = dohCustom().trim();
+                    if (v.startsWith("https://")) updateNetproxy({ dohProvider: v });
+                  }}
+                />
+              </Show>
+            </div>
+          </Row>
+          <Row
+            label="CNAME tracker uncloaking"
+            hint="Inspect CNAME resolution chains in DoH responses and block first-party aliases pointing at known tracker hosts."
+          >
+            <Toggle
+              on={np()?.cname_uncloak ?? true}
+              onClick={() => updateNetproxy({ cnameUncloak: !(np()?.cname_uncloak ?? true) })}
+            />
+          </Row>
+          <Row
+            label="LAN &amp; Tailscale Shield"
+            hint="Block public websites from silently connecting to localhost, private LAN IPs, .local services, or Tailscale nodes (100.64.0.0/10)."
+          >
+            <Toggle
+              on={np()?.lan_shield ?? true}
+              onClick={() => updateNetproxy({ lanShield: !(np()?.lan_shield ?? true) })}
+            />
+          </Row>
+          <Row
+            label="Engine hardening (JIT Lockdown)"
+            hint="Disable JavaScript JIT, WebAssembly, WebGL, and remote fonts on untrusted sites (Balanced) or all public sites (Lockdown). Pinned and bookmarked domains keep full JIT in Balanced mode."
+          >
+            <select
+              class="shields-select"
+              aria-label="Engine hardening level"
+              value={hardeningLevel()}
+              onChange={(e) =>
+                updateHardeningDefault(e.currentTarget.value as "standard" | "balanced" | "lockdown")
+              }
+            >
+              <option value="standard">Standard (Full JIT)</option>
+              <option value="balanced">Balanced (Lockdown untrusted)</option>
+              <option value="lockdown">Strict Lockdown (JIT Off)</option>
+            </select>
+          </Row>
+          <Row
             label="Tracking prevention"
             hint={
               requestControls()
@@ -1326,7 +1493,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
           </Row>
           <Row
             label="Agent activity"
-            hint="What the Flux agent has done on your behalf — sealed on this device."
+            hint="What the Hadron agent has done on your behalf — sealed on this device."
           >
             <button class="set-link-btn" onClick={() => props.onNavigate(SENTINEL_URL)}>
               View log…
@@ -1462,7 +1629,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
           </Row>
           <Show when={mem()}>
             <div class="set-mem-stat">
-              Flux {mem()!.process_mb} MB · {(mem()!.available_mb / 1024).toFixed(1)} GB free (
+              Hadron {mem()!.process_mb} MB · {(mem()!.available_mb / 1024).toFixed(1)} GB free (
               {mem()!.available_pct}%)
               <button class="set-link-btn" onClick={() => props.onNavigate(RESOURCES_URL)}>
                 Resource monitor
@@ -1610,7 +1777,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
             <input
               class="map-search-input"
               style={{ "max-width": "200px" }}
-              placeholder="e.g. Razeen"
+              placeholder="e.g. Alex"
               value={userNameVal()}
               onChange={(e) => {
                 const v = e.currentTarget.value.trim();
@@ -2092,6 +2259,175 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
               </div>
             </Row>
           </Show>
+        </Section>
+
+        <Section
+          title="Hadron+"
+          sub="Core is free and open source (MPL-2.0). Activate a Hadron+ key for optional cloud features."
+        >
+          <Row
+            label="Plan"
+            hint={
+              license().is_admin
+                ? `Admin · ${license().account_email ?? "owner"} (all Hadron+ features unlocked)`
+                : license().active
+                  ? `${license().tier} · ${license().subject ?? "active"}${license().in_grace ? " (offline grace)" : ""}`
+                  : "Hadron Core (Free · Open Source)"
+            }
+          >
+            <div style={{ display: "flex", gap: "8px", "align-items": "center" }}>
+              <span
+                class="set-badge"
+                style={
+                  license().is_admin
+                    ? {
+                        color: "#34d399",
+                        background: "rgba(52, 211, 153, 0.14)",
+                        "border-color": "rgba(52, 211, 153, 0.36)",
+                      }
+                    : undefined
+                }
+              >
+                {license().is_admin ? "Admin" : license().active ? "Hadron+" : "Core"}
+              </span>
+              <button class="set-link-btn" onClick={() => props.onNavigate(PRICING_URL)}>
+                Plans &amp; Pricing
+              </button>
+              <Show when={license().active && !license().is_admin}>
+                <button
+                  class="set-link-btn"
+                  onClick={() => {
+                    setLicMsg("");
+                    void invoke<ReturnType<typeof license>>("license_clear")
+                      .then((st) => {
+                        setLicense(st);
+                        setLicMsg("Cleared license key.");
+                      })
+                      .catch((e) => setLicMsg(String(e)));
+                  }}
+                >
+                  Remove key
+                </button>
+              </Show>
+            </div>
+          </Row>
+          <Row
+            label="Google account"
+            hint="Link your Google account email for Hadron+ billing and owner admin privileges."
+          >
+            <div style={{ display: "flex", gap: "8px", "align-items": "center" }}>
+              <input
+                type="email"
+                class="map-search-input"
+                style={{ "max-width": "260px" }}
+                placeholder="you@gmail.com"
+                value={accountEmail()}
+                onInput={(e) => setAccountEmail(e.currentTarget.value)}
+              />
+              <button
+                class="set-link-btn"
+                onClick={() => {
+                  setLicMsg("");
+                  void invoke<ReturnType<typeof license>>("license_set_account_email", {
+                    email: accountEmail().trim(),
+                  })
+                    .then((st) => {
+                      setLicense(st);
+                      setAccountEmail(st.account_email ?? "");
+                      setLicMsg(
+                        st.is_admin
+                          ? "Admin privileges active for this Google account."
+                          : st.account_email
+                            ? "Account email updated."
+                            : "Cleared account email.",
+                      );
+                    })
+                    .catch((e) => setLicMsg(String(e)));
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </Row>
+          <Show when={!license().active}>
+            <Row
+              label="Activate key"
+              hint="Paste a signed hadron1 entitlement token. Verified offline via Ed25519 and stored in your Keychain."
+            >
+              <div style={{ display: "flex", gap: "8px", "align-items": "center" }}>
+                <input
+                  class="map-search-input"
+                  style={{ "max-width": "320px" }}
+                  placeholder="hadron1...."
+                  value={licToken()}
+                  onInput={(e) => setLicToken(e.currentTarget.value)}
+                />
+                <button
+                  class="set-link-btn"
+                  onClick={() => {
+                    const tok = licToken().trim();
+                    if (!tok) return;
+                    setLicMsg("");
+                    void invoke<ReturnType<typeof license>>("license_activate", { token: tok })
+                      .then((st) => {
+                        setLicense(st);
+                        setLicToken("");
+                        setLicMsg("Hadron+ activated.");
+                      })
+                      .catch((e) => setLicMsg(String(e)));
+                  }}
+                >
+                  Activate
+                </button>
+              </div>
+            </Row>
+          </Show>
+          <Show when={licMsg()}>
+            <Row label="" hint={licMsg()}>
+              <span />
+            </Row>
+          </Show>
+          <Row
+            label="AI provider mode"
+            hint="Choose free local BYOK (Baryon / Ollama) or optional Hadron+ Managed Fast Cloud."
+          >
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                classList={{ "set-link-btn": true, active: managedAi().mode === "byok" }}
+                onClick={() => saveManagedAi({ mode: "byok" })}
+              >
+                BYOK (Free)
+              </button>
+              <button
+                classList={{ "set-link-btn": true, active: managedAi().mode === "hadron-plus" }}
+                onClick={() => saveManagedAi({ mode: "hadron-plus" })}
+              >
+                Hadron+ Cloud
+              </button>
+            </div>
+          </Row>
+          <Show when={managedAi().mode === "hadron-plus"}>
+            <Row label="Managed model" hint="Fast zero-config cloud model when using Hadron+ gateway.">
+              <select
+                class="map-search-input"
+                style={{ "max-width": "220px" }}
+                value={managedAi().model}
+                onChange={(e) => saveManagedAi({ model: e.currentTarget.value })}
+              >
+                <option value="hadron-fast-1">hadron-fast-1</option>
+                <option value="hadron-reasoning-1">hadron-reasoning-1</option>
+              </select>
+            </Row>
+          </Show>
+          <Row
+            label="Ad-free search"
+            hint="Use clean zero-tracker Hadron+ search in the omnibox while preserving your BYOK engines."
+          >
+            <Toggle
+              on={managedAi().adfree_search}
+              onClick={() => saveManagedAi({ adfree_search: !managedAi().adfree_search })}
+            />
+          </Row>
         </Section>
       </SettingsNavigator>
     </div>

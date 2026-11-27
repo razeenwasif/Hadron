@@ -214,8 +214,9 @@ fn length_hint(f: &FormField) -> String {
 }
 
 /// The prompt for one field. `avoid` is a suggestion the user asked to replace;
-/// `voice` is the user's own instructions for how answers sound.
-pub fn prompt(field: &FormField, avoid: Option<&str>, voice: &str) -> String {
+/// `_voice` is intentionally excluded from the LLM prompt (BACKLOG #211 / S36) so
+/// arbitrary settings text cannot override the `SYSTEM` guardrails.
+pub fn prompt(field: &FormField, avoid: Option<&str>, _voice: &str) -> String {
     let f = capped(field);
     let mut page = vec![format!(
         "PAGE: {} — {}",
@@ -275,12 +276,6 @@ pub fn prompt(field: &FormField, avoid: Option<&str>, voice: &str) -> String {
         ));
     }
     out.push(format!("LENGTH: {}", length_hint(&f)));
-    let voice: String = voice.trim().chars().take(2000).collect();
-    if !voice.is_empty() {
-        out.push(format!(
-            "THE USER HAS ASKED THAT ANSWERS FOLLOW THESE INSTRUCTIONS:\n\"\"\"\n{voice}\n\"\"\""
-        ));
-    }
     out.push("Return the field contents now, or NO_SUGGESTION.".into());
     out.join("\n\n")
 }
@@ -403,7 +398,10 @@ mod tests {
         assert!(inside.contains("Why do you want this role?"));
         // The page can't close the fence early.
         assert_eq!(block.matches(fence).count(), 2);
-        assert!(block[close..].contains("Plain, warm, no jargon"));
+        assert!(
+            !p.contains("Plain, warm, no jargon"),
+            "voice setting must stay out of formhelp prompt (audit S36)"
+        );
         assert!(p.contains("large textarea"));
     }
 

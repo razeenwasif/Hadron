@@ -24,7 +24,7 @@ const UpdateBar: Component = () => {
         <div class="perm-bar" role="status">
           <span class="perm-ico">⬆️</span>
           <span class="perm-text" title={u().notes ?? undefined}>
-            <b>Flux {u().ready}</b> is ready.{" "}
+            <b>Hadron {u().ready}</b> is ready.{" "}
             {error() ? `It couldn't be installed: ${error()}` : "Restart to start using it."}
           </span>
           <button
@@ -32,7 +32,7 @@ const UpdateBar: Component = () => {
             style={{ "margin-left": "auto" }}
             disabled={busy()}
             onClick={() => setUpdateReady(null)}
-            title="Hide this. The update installs when you quit Flux."
+            title="Hide this. The update installs when you quit Hadron."
           >
             Later
           </button>

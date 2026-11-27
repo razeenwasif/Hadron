@@ -9,6 +9,7 @@
 (() => {
   "use strict";
   const TAB_ID = window.__FLUX_TAB_ID__; // stamped by flux-core at injection
+  const NONCE = "__FLUX_NONCE__"; // stamped per-tab by flux-core inside this closure
 
   // Rust keeps at most 1 MiB of HTML and 256 KiB of text. Cutting here as well
   // (in characters, so Rust's byte caps still apply) keeps a 15 MB DOM from
@@ -52,6 +53,7 @@
       html: document.documentElement.outerHTML.slice(0, HTML_CAP),
       text,
       title,
+      nonce: NONCE,
     }).catch(() => {});
   };
 
@@ -171,6 +173,7 @@
         detail: String(detail ?? ""),
         format: "",
         payload: "",
+        nonce: NONCE,
       }).catch(() => {});
     },
     deliver(kind, format, payload) {
@@ -180,6 +183,7 @@
         detail: "",
         format: String(format),
         payload: String(payload),
+        nonce: NONCE,
       }).catch(() => {});
     },
   });

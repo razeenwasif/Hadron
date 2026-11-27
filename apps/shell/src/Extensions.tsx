@@ -48,7 +48,7 @@ const Extensions: Component = () => {
         when={exts().length > 0}
         fallback={
           <div class="start-empty" style={{ padding: "4px 10px 8px" }}>
-            No extensions installed. Point Flux at a folder containing a<code>flux.extension.json</code> below
+            No extensions installed. Point Hadron at a folder containing a<code>flux.extension.json</code> below
             — try
             <code>examples/extensions/hello</code>.
           </div>

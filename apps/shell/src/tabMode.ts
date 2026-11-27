@@ -12,6 +12,7 @@
  * step with the agent and terminal toggles; TabModePanel hosts them).
  */
 import { createSignal } from "solid-js";
+import { PDF_URL, START_URL, normalizeInternalUrl } from "./ipc";
 
 export type TabMode =
   | "tabs"
@@ -41,11 +42,15 @@ let sidePageOpener: SidePageOpener | null = null;
 export const setSidePageOpener = (fn: SidePageOpener | null): void => {
   sidePageOpener = fn;
 };
-export const openSidePage = (url: string, opts?: { toggle?: boolean }): boolean =>
-  url.startsWith("flux://") &&
-  url !== "flux://start" &&
-  !url.startsWith("flux://pdf") &&
-  !!sidePageOpener?.(url, opts);
+export const openSidePage = (url: string, opts?: { toggle?: boolean }): boolean => {
+  const normalized = normalizeInternalUrl(url);
+  return (
+    normalized.startsWith("hadron://") &&
+    normalized !== START_URL &&
+    !normalized.startsWith(PDF_URL) &&
+    !!sidePageOpener?.(normalized, opts)
+  );
+};
 
 const [tabMode, setTabModeSig] = createSignal<TabMode>("tabs");
 export { tabMode };

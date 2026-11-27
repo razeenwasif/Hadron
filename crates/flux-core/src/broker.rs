@@ -31,6 +31,7 @@ use crate::state::{FluxState, TabId};
 const STORAGE_QUOTA: usize = 5 * 1024 * 1024;
 /// Longest `flux.storage` key accepted.
 const MAX_KEY_BYTES: usize = 1024;
+const MV3_SHIM_JS: &str = include_str!("../assets/mv3_shim.js");
 
 type ExtStorage = HashMap<String, HashMap<String, String>>;
 
@@ -166,9 +167,15 @@ impl BrokerState {
             }
             let token = self.token_for(&p.id);
             let id = json_str(&p.id);
+            let mv3_prefix = if p.mv3 {
+                let ver = json_str(&p.version);
+                format!("const __mv3_meta={{id:{id},name:{id},version:{ver}}};\n{MV3_SHIM_JS}\n")
+            } else {
+                String::new()
+            };
             let user = &p.js;
             js.push_str(&format!(
-                ";(function(){{\n{shim}\ntry{{\n{user}\n}}catch(e){{console.error('[flux ext '+{id}+']',e);}}\n}})();\n",
+                ";(function(){{\n{shim}\n{mv3_prefix}try{{\n{user}\n}}catch(e){{console.error('[flux ext '+{id}+']',e);}}\n}})();\n",
                 shim = api_shim(&token)
             ));
         }
@@ -292,6 +299,89 @@ impl BrokerState {
                 Ok(Value::Bool(true))
             }
 
+            ("net", "fetch") => {
+                let mut current_url = arg_str(args, "url")?.to_string();
+                let method_str = args
+                    .get("method")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("GET")
+                    .to_ascii_uppercase();
+                if method_str != "GET" && method_str != "POST" {
+                    return Err(format!("unsupported HTTP method {method_str}"));
+                }
+                let body_str = args
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let header_pairs: Vec<(String, String)> = args
+                    .get("headers")
+                    .and_then(|v| v.as_object())
+                    .map(|map| {
+                        map.iter()
+                            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let agent = ureq::AgentBuilder::new()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .redirects(0)
+                    .build();
+                let mut hops = 0u8;
+                let resp = loop {
+                    if !net_allowed(&ext.manifest.permissions, &current_url) {
+                        return Err(format!(
+                            "permission denied: net.fetch to {current_url} (extension {ext_id})"
+                        ));
+                    }
+                    crate::net::check_core_fetch(&current_url)?;
+                    let is_post = method_str == "POST" && hops == 0;
+                    let mut req = if is_post {
+                        agent.post(&current_url)
+                    } else {
+                        agent.get(&current_url)
+                    };
+                    for (k, v) in &header_pairs {
+                        req = req.set(k, v);
+                    }
+                    let res = if is_post {
+                        req.send_string(body_str.as_deref().unwrap_or(""))
+                    } else {
+                        req.call()
+                    };
+                    match res {
+                        Ok(r) if (300..400).contains(&r.status()) => {
+                            let Some(loc) = r.header("location") else {
+                                break r;
+                            };
+                            if hops >= 5 {
+                                return Err("net.fetch exceeded 5 redirects".into());
+                            }
+                            let base = tauri::Url::parse(&current_url)
+                                .map_err(|e| format!("invalid url: {e}"))?;
+                            let next = base
+                                .join(loc)
+                                .map_err(|e| format!("invalid redirect: {e}"))?;
+                            current_url = next.to_string();
+                            hops += 1;
+                        }
+                        Ok(r) => break r,
+                        Err(ureq::Error::Status(_, r)) => break r,
+                        Err(e) => return Err(format!("net.fetch failed: {e}")),
+                    }
+                };
+                let status = resp.status();
+                let mut buf = Vec::new();
+                use std::io::Read as _;
+                resp.into_reader()
+                    .take(2 * 1024 * 1024 + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|e| format!("net.fetch read failed: {e}"))?;
+                if buf.len() > 2 * 1024 * 1024 {
+                    return Err("net.fetch response exceeded 2 MiB limit".into());
+                }
+                let text = String::from_utf8_lossy(&buf).into_owned();
+                Ok(json!({ "status": status, "url": current_url, "body": text }))
+            }
             ("ui", _) => Err("flux.ui lands with the extension manager UI (#95)".into()),
             _ => Err(format!("unknown method {api}.{method}")),
         }
@@ -377,9 +467,54 @@ fn arg_tab(args: &Value) -> Result<TabId, String> {
 /// Deny-by-default grant check: the manifest must hold the permission a given
 /// `(api, method)` requires. Unknown calls are denied. `flux.runtime` identity
 /// is always allowed.
+/// True when `raw_url` is `http(s)` to a non-private host explicitly covered by
+/// a `net:<host>` (or `net:*.<domain>`) grant in `perms`. Blocks localhost,
+/// private/LAN IPs, `.local`, and bare `*` wildcards even if requested.
+pub fn net_allowed(perms: &[String], raw_url: &str) -> bool {
+    let Ok(parsed) = tauri::Url::parse(raw_url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(raw_host) = parsed.host_str() else {
+        return false;
+    };
+    let host = raw_host
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host.is_empty() || crate::netproxy::is_private_host(&host) {
+        return false;
+    }
+    perms.iter().any(|p| {
+        let Some(grant) = p.strip_prefix("net:") else {
+            return false;
+        };
+        let g = grant
+            .trim_end_matches('.')
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        if g.is_empty() || g == "*" {
+            return false;
+        }
+        if let Some(suffix) = g.strip_prefix("*.") {
+            if suffix.is_empty() || crate::netproxy::is_private_host(suffix) {
+                return false;
+            }
+            host.ends_with(&format!(".{suffix}"))
+        } else {
+            host == g
+        }
+    })
+}
+
 fn granted(perms: &[String], api: &str, method: &str) -> bool {
     let need: &[&str] = match (api, method) {
         ("runtime", "id") | ("runtime", "version") | ("runtime", "permissions") => return true,
+        ("net", "fetch") => return perms.iter().any(|p| p.starts_with("net:")),
         ("storage", "get") | ("storage", "set") | ("storage", "remove") | ("storage", "keys") => {
             &["storage"]
         }
@@ -405,7 +540,8 @@ const flux=Object.freeze({{
 runtime:Object.freeze({{id:()=>__fc("runtime","id"),version:()=>__fc("runtime","version"),permissions:()=>__fc("runtime","permissions")}}),
 storage:Object.freeze({{get:(key)=>__fc("storage","get",{{key}}),set:(key,value)=>__fc("storage","set",{{key,value}}),remove:(key)=>__fc("storage","remove",{{key}}),keys:()=>__fc("storage","keys")}}),
 tabs:Object.freeze({{query:()=>__fc("tabs","query"),open:(url)=>__fc("tabs","open",{{url}}),navigate:(tabId,url)=>__fc("tabs","navigate",{{tabId,url}})}}),
-dom:Object.freeze({{read:(tabId)=>__fc("dom","read",{{tabId}}),inject:(tabId,js)=>__fc("dom","inject",{{tabId,js}})}})
+dom:Object.freeze({{read:(tabId)=>__fc("dom","read",{{tabId}}),inject:(tabId,js)=>__fc("dom","inject",{{tabId,js}})}}),
+net:Object.freeze({{fetch:(url,opts)=>__fc("net","fetch",Object.assign({{url}},opts||{{}}))}})
 }});"#
     )
 }
@@ -594,5 +730,33 @@ mod tests {
         assert!(s.contains("\"deadbeef\""));
         assert!(s.contains("plugin:fluxtab|ext_broker_call"));
         assert!(s.contains("const flux=Object.freeze"));
+        assert!(s.contains("net:Object.freeze"));
+    }
+
+    #[test]
+    fn net_grant_allows_explicit_host_and_blocks_ssrf() {
+        let p = vec!["net:api.example.com".into(), "net:*.cdn.example.org".into()];
+        assert!(granted(&p, "net", "fetch"));
+        assert!(!granted(&["storage".into()], "net", "fetch"));
+
+        assert!(net_allowed(&p, "https://api.example.com/v1/data"));
+        assert!(net_allowed(&p, "https://img.cdn.example.org/a.png"));
+        assert!(!net_allowed(&p, "https://other.example.com/"));
+        assert!(!net_allowed(&p, "file:///etc/passwd"));
+        assert!(!net_allowed(&p, "http://127.0.0.1:8080/"));
+        assert!(!net_allowed(&p, "http://192.168.1.10/"));
+        assert!(!net_allowed(&p, "http://localhost:3000/"));
+
+        // Even a forged grant cannot reach loopback/LAN or bare wildcards.
+        let forged = vec![
+            "net:127.0.0.1".into(),
+            "net:10.0.0.1".into(),
+            "net:*".into(),
+            "net:*.localhost".into(),
+        ];
+        assert!(!net_allowed(&forged, "http://127.0.0.1/"));
+        assert!(!net_allowed(&forged, "http://10.0.0.1/"));
+        assert!(!net_allowed(&forged, "https://evil.com/"));
+        assert!(!net_allowed(&forged, "http://sub.localhost/"));
     }
 }

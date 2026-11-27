@@ -12,11 +12,13 @@ import { For, Show, createSignal, onMount, type Component } from "solid-js";
 import {
   agentChat,
   fsOpen,
+  isStartUrl,
   kbAnswer,
   kbRecent,
   kbReindex,
   kbSetSource,
   kbStatus,
+  normalizeInternalUrl,
   servicesStart,
   servicesStatus,
   type KbHit,
@@ -206,8 +208,8 @@ const NotebookPage: Component = () => {
   // fragment goes.
   const openCitation = (h: KbHit) => {
     if (/^https?:\/\//i.test(h.path)) void openTab("browser", h.path);
-    else if (h.path.startsWith("flux://")) {
-      const u = h.path.split("#")[0]!;
+    else if (isStartUrl(h.path)) {
+      const u = normalizeInternalUrl(h.path.split("#")[0]!);
       if (!openSidePage(u)) void openTab("browser", u);
     }
     else if (h.path) void fsOpen(h.path).catch((e) => setErr(String(e)));

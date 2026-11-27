@@ -7,6 +7,7 @@ import {
   HISTORY_URL,
   NOTEBOOK_URL,
   OMNI_URL,
+  PRICING_URL,
   RESOURCES_URL,
   SESSIONS_URL,
   SETTINGS_URL,
@@ -36,5 +37,6 @@ export const PAGES: { icon: IconName; label: string; url: string }[] = [
   { icon: "apps", label: "Apps", url: APPS_URL },
   { icon: "passwords", label: "Passwords", url: VAULT_URL },
   { icon: "sync", label: "Sync", url: SYNC_URL },
+  { icon: "apps", label: "Hadron+ Pricing", url: PRICING_URL },
   { icon: "settings", label: "Settings", url: SETTINGS_URL },
 ];

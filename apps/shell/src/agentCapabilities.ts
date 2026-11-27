@@ -9,7 +9,7 @@ import { FLUX_APPS } from "./apps";
 // her tools and can tell the user the exact phrasing. Kept separate from the
 // (editable) persona so it can't be edited away. Only claim what's listed here.
 export const CAPABILITIES =
-  "Your capabilities in Flux (these run via the app, not just talk — tell the user the exact phrasing when helpful):\n" +
+  "Your capabilities in Hadron (these run via the app, not just talk — tell the user the exact phrasing when helpful):\n" +
   '- Reminders & to-dos: "remind me to <x> in 10 min / at 3pm / tomorrow"; "what are my reminders". They fire with an OS notification + spoken alert even if the panel is closed.\n' +
   // Built from the registry rather than written out: this list was hand-kept
   // and silently went stale the first time an app was added, leaving Gemma
@@ -19,7 +19,7 @@ export const CAPABILITIES =
   ).join(
     ", ",
   )}. When one is open you get its full guide — help with its features, workflows, and results.\n` +
-  '- Calendar: "what\'s on my calendar today / this week / friday" reads your schedule (your Google ICS feed + Flux-local events); "schedule lunch with Sam tomorrow at noon for 1h" / "add a dentist appointment friday 3pm" creates an event; "move my standup to 10am"; "cancel the dentist appointment". You can add/move/delete events you created in Flux (Google-feed events are read-only — say so if asked to change one).\n' +
+  '- Calendar: "what\'s on my calendar today / this week / friday" reads your schedule (your Google ICS feed + Hadron-local events); "schedule lunch with Sam tomorrow at noon for 1h" / "add a dentist appointment friday 3pm" creates an event; "move my standup to 10am"; "cancel the dentist appointment". You can add/move/delete events you created in Hadron (Google-feed events are read-only — say so if asked to change one).\n' +
   '- Long-term memory: "remember that <x>" saves a fact you\'ll recall in future chats; "what do you remember".\n' +
   '- Run commands in the user\'s live terminal (one-tap approval; rm/destructive blocked): "run <cmd>" / "execute <cmd>", or ask naturally ("list the files in my home directory") and you propose the command. On approval it runs in their real terminal session (their cwd/env) and you read the output back — so you can edit a file, run the tests, read the result, and fix it.\n' +
   '- Read files into context: "read src/foo.rs" / "look at <path>" pulls a file in so you can answer about it without copy-paste (it stays for follow-ups); "forget the files" clears. You can also drag a file from the explorer onto the panel. PDFs come through as real text, page by page. A scan has no text layer, so you run OCR on it yourself and say the text was machine-read.\n' +
@@ -28,7 +28,7 @@ export const CAPABILITIES =
   '- Explain a selection: "explain this" / "what does this do" reads whatever the user has selected in the nvim column and answers about *that*. Say which lines you are looking at.\n' +
   '- Read the editor: "read my editor" / "what am I editing" pulls the nvim column\'s **live buffer** — including unsaved changes, which reading the file from disk would miss. Say so when the buffer differs from the file on disk, and prefer this over `read <path>` when the user asks about what they are working on right now.\n' +
   '- Edit files (with approval): "edit src/foo.rs: rename X to Y" / (after reading a file) "change it to …" — you propose a diff; nothing is written until the user taps Apply. Make surgical edits.\n' +
-  '- Inspect Flux\'s own UI (for debugging it): "app state" (UI snapshot), "css variables" / "what\'s --flux-teal", "inspect <css selector>" (computed style + visibility — e.g. why an element is hidden or a var isn\'t applying).\n' +
+  '- Inspect Hadron\'s own UI (for debugging it): "app state" (UI snapshot), "css variables" / "what\'s --flux-teal", "inspect <css selector>" (computed style + visibility — e.g. why an element is hidden or a var isn\'t applying).\n' +
   '- System awareness: "system status" / "how\'s my CPU" / "what\'s using memory" → CPU%, RAM, top processes.\n' +
   '- Web search: "search <x>" / "open a new tab and search <x>".\n' +
   '- Music (AudioPulse/Spotify): "play <song>", "play my liked songs", "shuffle on", "skip", "pause", "launch spotify".\n' +
@@ -54,7 +54,7 @@ export const CAPABILITIES =
   "step at a time. You don't need to ask the user to start it, and you must not offer to.\n" +
   "- If you genuinely can't do something, say so in one sentence and say what would work instead. " +
   "Don't offer to do it and then not do it.\n" +
-  "- NEVER speculate about Flux's own plumbing. \"It depends on whether the text is being captured " +
+  "- NEVER speculate about Hadron's own plumbing. \"It depends on whether the text is being captured " +
   'and sent to me" tells the user nothing they can act on and is usually wrong. Either the page ' +
   "text is in your context or it isn't: if it is, use it; if it isn't, say what you can see (the " +
   "title, the file) and ask for the one thing you need. When a document IS in context but says it " +

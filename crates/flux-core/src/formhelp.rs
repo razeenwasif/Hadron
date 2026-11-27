@@ -23,19 +23,22 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use flux_agent::formhelp::FormField;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::state::TabId;
 
 /// Answers a page may ask for in a minute: about one field every two seconds.
 pub const MAX_PER_MINUTE: usize = 30;
+/// Process-wide concurrency limit on model requests from pages (#211 / S36).
+pub const MAX_CONCURRENT_SUGGESTS: usize = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, specta::Type)]
 #[serde(default)]
@@ -131,10 +134,19 @@ impl FormHelpReply {
     }
 }
 
+struct InflightGuard(Arc<AtomicUsize>);
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub struct FormHelpState {
     prefs: RwLock<FormHelpPrefs>,
     path: Option<PathBuf>,
     seq: AtomicU64,
+    inflight: Arc<AtomicUsize>,
     /// Per tab: the request whose answer still counts.
     latest: DashMap<TabId, u64>,
     /// Per tab: when its recent requests came.
@@ -161,8 +173,27 @@ impl FormHelpState {
             prefs: RwLock::new(prefs),
             path,
             seq: AtomicU64::new(0),
+            inflight: Arc::new(AtomicUsize::new(0)),
             latest: DashMap::new(),
             recent: DashMap::new(),
+        }
+    }
+
+    fn try_acquire_inflight(&self) -> Option<InflightGuard> {
+        let mut cur = self.inflight.load(Ordering::Acquire);
+        loop {
+            if cur >= MAX_CONCURRENT_SUGGESTS {
+                return None;
+            }
+            match self.inflight.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(InflightGuard(Arc::clone(&self.inflight))),
+                Err(actual) => cur = actual,
+            }
         }
     }
 
@@ -250,6 +281,9 @@ pub async fn formhelp_suggest(
     if !state.admit(tab, Instant::now()) {
         return Ok(FormHelpReply::of("busy"));
     }
+    let Some(_inflight_slot) = state.try_acquire_inflight() else {
+        return Ok(FormHelpReply::of("busy"));
+    };
     let mut field = field;
     if !page.use_other_answers {
         field.siblings.clear();
@@ -257,10 +291,10 @@ pub async fn formhelp_suggest(
     // The host is the tab's, not the page's say-so.
     field.host = url.host_str().unwrap_or_default().to_string();
     let n = state.begin(tab);
-    let voice = state.prefs.read().voice.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
         let model = crate::agent_bridge::planner().backend();
-        flux_agent::formhelp::suggest(model, &field, avoid.as_deref(), &voice)
+        // Voice setting stays out of the prompt (#211 / audit S36).
+        flux_agent::formhelp::suggest(model, &field, avoid.as_deref(), "")
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -297,6 +331,145 @@ pub fn formhelp_set_settings(
         crate::persist::queue_json_pretty(path, &prefs, crate::persist::Durability::Barrier);
     }
     prefs
+}
+
+// ─── Burner @hadron.id Email Aliases (Sprint 5: plus-privacy-relay) ───────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, specta::Type)]
+pub struct EmailAlias {
+    pub id: String,
+    pub address: String,
+    pub domain: String,
+    pub created_ms: u64,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+#[derive(Default)]
+pub struct AliasStore {
+    aliases: RwLock<Vec<EmailAlias>>,
+    path: Option<PathBuf>,
+}
+
+impl AliasStore {
+    pub fn load(path: Option<PathBuf>) -> Self {
+        let aliases: Vec<EmailAlias> = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Self {
+            aliases: RwLock::new(aliases),
+            path,
+        }
+    }
+
+    fn persist(&self) {
+        let Some(p) = &self.path else { return };
+        crate::persist::queue_json_pretty(p, &*self.aliases.read(), crate::persist::Durability::Barrier);
+    }
+
+    pub fn list(&self) -> Vec<EmailAlias> {
+        self.aliases.read().clone()
+    }
+
+    pub fn generate(&self, domain: &str) -> EmailAlias {
+        let clean_dom = host_of(domain).unwrap_or_else(|| {
+            let trimmed = domain.trim().to_ascii_lowercase();
+            if trimmed.is_empty() {
+                "hadron.id".into()
+            } else {
+                trimmed
+            }
+        });
+        let slug: String = clean_dom
+            .split('.')
+            .next()
+            .unwrap_or("site")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(12)
+            .collect();
+        let prefix = if slug.is_empty() { "site".to_string() } else { slug };
+        let rnd = rand::random::<u32>() & 0x00FF_FFFF;
+        let id = format!("{prefix}-{rnd:06x}");
+        let address = format!("{id}@hadron.id");
+        let created_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let alias = EmailAlias {
+            id,
+            address,
+            domain: clean_dom,
+            created_ms,
+            muted: false,
+        };
+        self.aliases.write().insert(0, alias.clone());
+        self.persist();
+        alias
+    }
+
+    pub fn set_muted(&self, id: &str, muted: bool) -> bool {
+        let mut guard = self.aliases.write();
+        if let Some(a) = guard.iter_mut().find(|a| a.id == id) {
+            a.muted = muted;
+            drop(guard);
+            self.persist();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove(&self, id: &str) -> bool {
+        let mut guard = self.aliases.write();
+        let before = guard.len();
+        guard.retain(|a| a.id != id);
+        let changed = guard.len() != before;
+        drop(guard);
+        if changed {
+            self.persist();
+        }
+        changed
+    }
+}
+
+#[tauri::command]
+pub fn alias_list(store: State<'_, AliasStore>) -> Vec<EmailAlias> {
+    store.list()
+}
+
+#[tauri::command]
+pub fn alias_generate(
+    app: AppHandle,
+    store: State<'_, AliasStore>,
+    domain: String,
+    save_to_vault: Option<bool>,
+) -> Result<EmailAlias, String> {
+    let alias = store.generate(&domain);
+    if save_to_vault.unwrap_or(false) {
+        if let Some(vs) = app.try_state::<crate::vault::VaultState>() {
+            let _ = crate::vault::vault_add(
+                vs,
+                alias.domain.clone(),
+                format!("https://{}", alias.domain),
+                alias.address.clone(),
+                String::new(),
+            );
+        }
+    }
+    Ok(alias)
+}
+
+#[tauri::command]
+pub fn alias_set_muted(store: State<'_, AliasStore>, id: String, muted: bool) -> bool {
+    store.set_muted(&id, muted)
+}
+
+#[tauri::command]
+pub fn alias_remove(store: State<'_, AliasStore>, id: String) -> bool {
+    store.remove(&id)
 }
 
 #[cfg(test)]
@@ -384,5 +557,46 @@ mod tests {
         std::fs::write(&path, "{not json").unwrap();
         assert!(!FormHelpState::load(Some(path)).prefs.read().enabled);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn alias_store_generates_mutes_persists_and_removes() {
+        let dir = std::env::temp_dir().join(format!("flux-aliases-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aliases.json");
+
+        let st = AliasStore::load(Some(path.clone()));
+        let a = st.generate("https://news.example.com/signup");
+        assert!(a.address.ends_with("@hadron.id"));
+        assert!(a.address.starts_with("news-"));
+        assert_eq!(a.domain, "news.example.com");
+        assert!(!a.muted);
+
+        assert!(st.set_muted(&a.id, true));
+        assert!(st.list()[0].muted);
+
+        // Save synchronously for reload check.
+        let raw = serde_json::to_string(&st.list()).unwrap();
+        std::fs::write(&path, raw).unwrap();
+        let reloaded = AliasStore::load(Some(path));
+        assert_eq!(reloaded.list().len(), 1);
+        assert!(reloaded.remove(&a.id));
+        assert!(reloaded.list().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inflight_concurrency_is_capped_and_releases_on_drop() {
+        let s = on();
+        let g1 = s.try_acquire_inflight().expect("slot 1");
+        let g2 = s.try_acquire_inflight().expect("slot 2");
+        assert!(s.try_acquire_inflight().is_none(), "capped at 2");
+        drop(g1);
+        let g3 = s.try_acquire_inflight().expect("slot released after drop");
+        drop(g2);
+        drop(g3);
+        assert_eq!(s.inflight.load(Ordering::Acquire), 0);
     }
 }

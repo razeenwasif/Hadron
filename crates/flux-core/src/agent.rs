@@ -35,7 +35,7 @@ pub async fn agent_chat(
     // about a placeholder. Clone the text out so the blocking task owns it.
     let page = crate::dom::active_fresh(&app, &state)
         .await
-        .map(|s| Arc::clone(&s.text));
+        .map(|s| flux_agent::sanitize_html_text(&s.html, &s.text));
     tauri::async_runtime::spawn_blocking(move || {
         crate::agent_bridge::planner().chat(&prompt, page.as_deref())
     })
@@ -203,7 +203,7 @@ pub async fn agent_chat_stream(
     // uses, so it is the one that was showing the user a stale page (#182).
     let page = crate::dom::active_fresh(&app, &state)
         .await
-        .map(|s| Arc::clone(&s.text));
+        .map(|s| flux_agent::sanitize_html_text(&s.html, &s.text));
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let mut sink = |tok: &str| {
             let _ = on_token.send(tok.to_string()); // ignore if the frontend dropped it
@@ -325,9 +325,10 @@ fn combine_tab_context(state: &FluxState, tab_ids: &[TabId]) -> String {
         // or forge a fence; the body is individually fenced as untrusted.
         let label = header_safe(&label);
         let url = header_safe(&snap.url);
+        let safe_text = flux_agent::sanitize_html_text(&snap.html, &snap.text);
         combined.push_str(&format!("--- TAB: {label} ({url}) ---\n"));
         combined.push_str(&flux_agent::wrap_untrusted(&cap_utf8(
-            snap.text.to_string(),
+            safe_text,
             PER_TAB,
         )));
         combined.push_str("\n\n");
@@ -677,6 +678,7 @@ pub async fn agent_run_action(
     action: flux_agent::AgentAction,
     tab: Option<u64>,
     expected_url: Option<String>,
+    approved: Option<bool>,
 ) -> Result<flux_agent::AgentAction, String> {
     let tab = tab.or_else(|| state.active_tab()).ok_or("no active tab")?;
     let webview = app
@@ -699,6 +701,21 @@ pub async fn agent_run_action(
     // The same rule where it counts, whatever planned the action.
     if let Some(kind) = flux_agent::steps::sensitive_site(current_url.as_str()) {
         return Err(format!("Flux's agent doesn't act on {kind} sites"));
+    }
+
+    // Server-side capability firewall: re-verify live target facts and block
+    // any unsafe or unapproved sensitive actions before emitting JS.
+    let preflight = page_facts(&app, tab, action.selector()).await;
+    let preflight_facts = preflight.target.as_ref().filter(|_| preflight.checked);
+    let guard = flux_agent::steps::classify(&action, current_url.as_str(), preflight_facts);
+    if let Some(why) = guard.blocked {
+        return Err(format!("action blocked: {why}"));
+    }
+    if (guard.capability == flux_agent::steps::ActionCapability::Sensitive
+        || guard.kind == flux_agent::steps::StepKind::Commit)
+        && !approved.unwrap_or(false)
+    {
+        return Err("sensitive action requires explicit user approval".into());
     }
 
     // #104: flag destructive intent for the activity feed. The compiled click
@@ -803,7 +820,7 @@ pub async fn agent_page_view(
         .map(|t| (crate::net::TabNet::of(&t), t.url.clone()))
         .ok_or("no such tab")?;
     if net.off_record() {
-        return Err(format!("that's {}, which Fairy never sees", net.name()));
+        return Err(format!("that's {}, which Baryon never sees", net.name()));
     }
     if let Some(kind) = flux_agent::steps::sensitive_site(&url) {
         return Err(format!("Flux's agent doesn't read {kind} sites"));
@@ -821,14 +838,15 @@ pub async fn agent_page_view(
         .map(|s| s.clone())
         .filter(|s| s.url == url)
         .ok_or("Flux hasn't read that page yet; try again once it has loaded")?;
-    let text: String = snap.text.chars().take(32 * 1024).collect();
+    let clean_text = flux_agent::sanitize_html_text(&snap.html, &snap.text);
+    let text: String = clean_text.chars().take(32 * 1024).collect();
     Ok(PageViewOut { url: snap.url.clone(), kind: "text", view: text })
 }
 
 /// What the model is given of the active page.
 enum PlanningPage {
     Tree(String),
-    Text(Arc<str>),
+    Text(String),
 }
 
 impl PlanningPage {
@@ -857,7 +875,8 @@ async fn page_for_planning(
     let snap = state
         .active_snapshot()
         .ok_or("no page context — open a tab first")?;
-    Ok((snap.url.clone(), PlanningPage::Text(Arc::clone(&snap.text))))
+    let clean_text = flux_agent::sanitize_html_text(&snap.html, &snap.text);
+    Ok((snap.url.clone(), PlanningPage::Text(clean_text)))
 }
 
 /// Run a step that targets a ref, in the world that holds refs, and pass on its
@@ -1001,6 +1020,7 @@ mod tests {
             workspace: 1,
             private: false,
             tor: false,
+            ephemeral: false,
             container: 0,
         }
     }

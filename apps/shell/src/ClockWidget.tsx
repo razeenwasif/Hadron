@@ -217,7 +217,7 @@ const ClockWidget: Component = () => {
             Add
           </button>
         </form>
-        <div class="clock-hint">Alarms ring daily while Flux is running.</div>
+        <div class="clock-hint">Alarms ring daily while Hadron is running.</div>
       </Show>
     </div>
   );

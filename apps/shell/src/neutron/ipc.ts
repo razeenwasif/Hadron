@@ -98,9 +98,25 @@ export interface RecentFile {
   ext: string;
 }
 
+export interface RemoteVolumeDto {
+  name: string;
+  path: string;
+  total: number;
+  free: number;
+}
+
+export interface RemoteStorageGroup {
+  site_id: string;
+  label: string;
+  volumes: RemoteVolumeDto[];
+}
+
 export const neutronPlaces = () => invoke<NeutronPlaces>("neutron_places");
 
 export const neutronRecent = () => invoke<RecentFile[]>("neutron_recent");
+
+export const neutronRemoteVolumes = () =>
+  invoke<RemoteStorageGroup[]>("neutron_remote_volumes");
 
 export const neutronPinToggle = (path: string, site?: string | null) =>
   invoke<boolean>("neutron_pin_toggle", { path, site: site ?? null });

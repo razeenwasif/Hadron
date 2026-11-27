@@ -175,7 +175,7 @@ export async function pairWith(link: string): Promise<void> {
 export async function pairFromClipboard(): Promise<void> {
   const text = (await navigator.clipboard.readText().catch(() => "")).trim();
   if (!text.startsWith("flux-browser://pair?")) {
-    setProblem("There's no pairing link on the clipboard. On your Mac, open Flux's Settings › Phone link and copy one.");
+    setProblem("There's no pairing link on the clipboard. On your Mac, open Hadron's Settings › Phone link and copy one.");
     throw new Error("no link");
   }
   await pairWith(text);
@@ -196,7 +196,7 @@ export async function askFairy(
   question: string,
   page: { url: string; title: string; text: string },
 ): Promise<FairyAnswer> {
-  setFairyBusy("Fairy is reading");
+  setFairyBusy("Baryon is reading");
   try {
     return (await request("POST", "/v1/fairy", { question, page })) as FairyAnswer;
   } finally {

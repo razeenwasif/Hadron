@@ -6,6 +6,7 @@
  * pages) — the honest limit of record/replay.
  */
 import { For, Show, createEffect, createSignal, type Component } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 
 import { keepSame } from "./keepSame";
 import { visibleInterval } from "./poll";
@@ -27,6 +28,8 @@ const Macros: Component<{ initialOpen?: boolean }> = (props) => {
   const [recording, setRecording] = createSignal(false);
   const [steps, setSteps] = createSignal(0);
   const [name, setName] = createSignal("");
+  const [prompt, setPrompt] = createSignal("");
+  const [authorErr, setAuthorErr] = createSignal<string | null>(null);
   const [running, setRunning] = createSignal<number | null>(null);
   const [edit, setEdit] = createSignal<number | null>(null);
 
@@ -71,12 +74,30 @@ const Macros: Component<{ initialOpen?: boolean }> = (props) => {
     }
   };
   const del = (id: number) => void macroDelete(id).then(refresh);
+  const authorPrompt = async () => {
+    const p = prompt().trim();
+    if (!p) return;
+    setAuthorErr(null);
+    try {
+      await invoke("macro_author_from_prompt", { prompt: p });
+      setPrompt("");
+      refresh();
+    } catch (e) {
+      setAuthorErr(String(e));
+    }
+  };
+  const setSchedule = (id: number, mins: number) => {
+    void invoke("macro_set_schedule", {
+      id,
+      scheduleMins: mins > 0 ? mins : null,
+    }).then(refresh);
+  };
 
   return (
     <div style={{ display: "contents" }}>
       <button
         classList={{ "icon-btn": true, active: open(), "rec-pulse": recording() }}
-        title="Macros — record & replay flows"
+        title="Macros — record, author & schedule flows"
         onClick={() => setOpen((v) => !v)}
       >
         ⏺
@@ -91,9 +112,36 @@ const Macros: Component<{ initialOpen?: boolean }> = (props) => {
           <Show
             when={recording()}
             fallback={
-              <button class="macro-rec" onClick={start}>
-                ● Record a flow
-              </button>
+              <>
+                <button class="macro-rec" onClick={start}>
+                  ● Record a flow
+                </button>
+                <div style={{ display: "flex", gap: "4px", "margin-top": "6px" }}>
+                  <input
+                    class="boost-input"
+                    style={{ "margin-top": 0, flex: 1 }}
+                    placeholder='Author: open site then click #go every 1h'
+                    value={prompt()}
+                    onInput={(e) => setPrompt(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void authorPrompt();
+                    }}
+                  />
+                  <button
+                    class="boost-apply"
+                    style={{ padding: "4px 8px" }}
+                    onClick={() => void authorPrompt()}
+                    title="Author macro from instructions"
+                  >
+                    +
+                  </button>
+                </div>
+                <Show when={authorErr()}>
+                  <div class="macro-note" style={{ color: "#ff7b8a" }}>
+                    {authorErr()}
+                  </div>
+                </Show>
+              </>
             }
           >
             <div class="macro-recording">
@@ -159,6 +207,19 @@ const Macros: Component<{ initialOpen?: boolean }> = (props) => {
                       }}
                     />
                   </Show>
+                  <select
+                    class="macro-count"
+                    style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer" }}
+                    title="Auto-run schedule interval"
+                    value={String((m as Macro & { schedule_mins?: number | null }).schedule_mins ?? 0)}
+                    onChange={(e) => setSchedule(m.id, Number(e.currentTarget.value))}
+                  >
+                    <option value="0">Off</option>
+                    <option value="15">15m</option>
+                    <option value="60">1h</option>
+                    <option value="360">6h</option>
+                    <option value="1440">24h</option>
+                  </select>
                   <span class="macro-count">{m.steps.length}</span>
                   <button class="macro-del" title="Delete" onClick={() => del(m.id)}>
                     ✕

@@ -274,7 +274,7 @@ const TasksPage: Component = () => {
           {(s) => (
             <span class="tm-sub" title={s().cpu_brand}>
               {s().cpu_brand || "CPU"} · {s().cores} cores · up {fmtUptime(s().uptime_secs)} · {procs.length}{" "}
-              procs · Flux {fluxProcs().length} ({fluxMem()} MB)
+              procs · Hadron {fluxProcs().length} ({fluxMem()} MB)
             </span>
           )}
         </Show>
@@ -506,7 +506,7 @@ const TasksPage: Component = () => {
         {(p) => (
           <div class="tm-verdict bad">
             <span class="tm-verdict-dot" />
-            <strong>{p().current ? "End the main Flux process?" : `Force-quit ${procLabel(p())}?`}</strong>
+            <strong>{p().current ? "End the main Hadron process?" : `Force-quit ${procLabel(p())}?`}</strong>
             <span class="tm-verdict-why">
               {p().current
                 ? "This quits the browser."
@@ -543,7 +543,7 @@ const TasksPage: Component = () => {
             <For each={listed()}>
               {(p) => (
                 <div classList={{ "tm-row": true, flux: p.is_flux, self: p.current }}>
-                  <span class="tm-badge" title={p.is_flux ? "Flux process" : "System process"}>
+                  <span class="tm-badge" title={p.is_flux ? "Hadron process" : "System process"}>
                     {p.current ? "★" : p.is_flux ? "●" : ""}
                   </span>
                   <span class="tm-name" title={p.name}>

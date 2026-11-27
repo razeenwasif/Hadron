@@ -266,6 +266,23 @@ pub async fn omni_ingest_active(
     .map_err(|e| e.to_string())?
 }
 
+/// Search local offline Archive entries from Omni (always works offline with zero
+/// network round-trips even when an external Omni HTTP daemon is stopped).
+#[tauri::command]
+pub async fn omni_archive_search(
+    app: AppHandle,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::archive::ArchiveMeta>, String> {
+    let lim = limit.unwrap_or(8).clamp(1, 30);
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<crate::archive::ArchiveStore>()
+            .search(&query, lim)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

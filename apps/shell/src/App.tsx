@@ -80,6 +80,8 @@ import {
   onShortcut,
   onPageShortcut,
   onOpenUrl,
+  onTorDown,
+  onLanBlocked,
   onTabLoaded,
   onTabTitle,
   onPanelBadge,
@@ -703,9 +705,21 @@ const App: Component = () => {
     // PDF stays a page (WebKit renders it through the tab's proxy) rather than
     // going to the viewer, which the core fetches directly (audit S1, S3).
     holdListener(
-      onOpenUrl((url, background, opener) => {
-        const tor = opener != null && tabs().some((t) => t.id === opener && t.tor);
-        void openTabFrom(isPdfUrl(url) && !tor ? pdfViewerUrl(url) : url, background, opener).catch(() => {});
+      onOpenUrl((url, background, opener, ephemeral) => {
+        const tor = !ephemeral && opener != null && tabs().some((t) => t.id === opener && t.tor);
+        void openTabFrom(isPdfUrl(url) && !tor ? pdfViewerUrl(url) : url, background, opener, ephemeral).catch(
+          () => {},
+        );
+      }),
+    );
+    holdListener(
+      onTorDown(() => {
+        toast("Tor is disconnected — navigation blocked to protect your IP", "warn", 6000);
+      }),
+    );
+    holdListener(
+      onLanBlocked((_, pageHost, targetHost) => {
+        toast(`LAN Shield blocked ${pageHost || "page"} → ${targetHost}`, "warn", 5000);
       }),
     );
     // Reader mode (#41): the injected extractor posts blocks back here. Only for
@@ -1313,6 +1327,8 @@ const App: Component = () => {
     // and later showed it over the target, live in an inactive workspace.
     batch(() => {
       setActiveWorkspace(id);
+      const ws = workspaces().find((w) => w.id === id);
+      if (ws?.neutron_root) setFilesPanelPath(ws.neutron_root);
       if (target) void focusTab(target.id);
     });
     for (const t of tabs()) {
@@ -1502,6 +1518,8 @@ const App: Component = () => {
   // Files / Maps / Notebook / Playground popouts — same native-layer dance.
   const openFilesPanel = () => {
     hideActivePage();
+    const ws = workspaces().find((w) => w.id === activeWorkspace());
+    setFilesPanelPath(ws?.neutron_root || "");
     setFilesPanelOpen(true);
   };
   const closeFilesPanel = () => {
@@ -1659,7 +1677,7 @@ const App: Component = () => {
         return true;
       case "notch-fullscreen":
         // The window around the notch, menu bar and Dock hidden (notchMode.ts).
-        void import("./notchMode").then((m) => m.toggleNotch(() => activeTab()?.title || "Flux"));
+        void import("./notchMode").then((m) => m.toggleNotch(() => activeTab()?.title || "Hadron", () => activeId()));
         return true;
       case "focus-mode": {
         const on = !focusMode();
@@ -1715,7 +1733,7 @@ const App: Component = () => {
     const t = activeTab();
     document.documentElement.toggleAttribute(
       "data-reading",
-      !!t && t.kind === "browser" && !t.url.startsWith("flux://"),
+      !!t && t.kind === "browser" && !isStartUrl(t.url),
     );
   });
 

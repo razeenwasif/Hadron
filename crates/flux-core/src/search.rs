@@ -71,6 +71,46 @@ impl SearchState {
         is_loopback_origin(&base).then_some(base)
     }
 
+    /// Toggle Hadron+ Ad-Free Search without removing user-added BYOK engines.
+    pub fn set_adfree_enabled(&self, enabled: bool, gateway_url: &str) -> Result<(), String> {
+        {
+            let mut cfg = self.config.write();
+            if enabled {
+                let gw = gateway_url.trim().trim_end_matches('/');
+                let template = if gw.starts_with("https://") {
+                    format!("{gw}/search?q={{query}}")
+                } else {
+                    "https://duckduckgo.com/?q={query}&kae=d&k1=-1".to_string()
+                };
+                cfg.engines.retain(|e| e.id != "hadron-plus");
+                cfg.engines.push(SearchEngine {
+                    id: "hadron-plus".into(),
+                    name: "Hadron+ Ad-Free Search".into(),
+                    keyword: Some("hp".into()),
+                    search_template: template,
+                    suggest_template: None,
+                });
+                cfg.default_id = "hadron-plus".into();
+            } else {
+                cfg.engines.retain(|e| e.id != "hadron-plus");
+                if cfg.default_id == "hadron-plus" {
+                    let fallback = cfg
+                        .engines
+                        .iter()
+                        .find(|e| e.id == "ddg")
+                        .or_else(|| cfg.engines.first())
+                        .map(|e| e.id.clone())
+                        .unwrap_or_else(|| "ddg".into());
+                    cfg.default_id = fallback;
+                }
+            }
+        }
+        if !self.path.as_os_str().is_empty() {
+            let _ = self.persist();
+        }
+        Ok(())
+    }
+
     /// The default engine's suggestions endpoint for `query`, if it defines one.
     pub fn suggest_url(&self, query: &str) -> Option<String> {
         let cfg = self.config.read();
@@ -267,5 +307,25 @@ mod omni_base_tests {
             http_for_loopback("https://omni.example.com".into()),
             "https://omni.example.com"
         );
+    }
+
+    #[test]
+    fn adfree_search_toggles_cleanly_while_preserving_byok_engines() {
+        let s = SearchState {
+            config: RwLock::new(SearchConfig::default()),
+            path: PathBuf::new(),
+        };
+        let initial_default = s.config.read().default_id.clone();
+        s.set_adfree_enabled(true, "https://search.hadron.example")
+            .unwrap();
+        assert_eq!(s.config.read().default_id, "hadron-plus");
+        let resolved = s.config.read().resolve("rust async");
+        assert!(
+            matches!(resolved, Resolution::Search { ref engine, ref url } if engine == "hadron-plus" && url.starts_with("https://search.hadron.example/search?q=")),
+            "resolved: {resolved:?}"
+        );
+        s.set_adfree_enabled(false, "").unwrap();
+        assert_eq!(s.config.read().default_id, initial_default);
+        assert!(s.config.read().engine("hadron-plus").is_none());
     }
 }

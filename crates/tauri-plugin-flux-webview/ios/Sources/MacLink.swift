@@ -30,7 +30,7 @@ final class MacLink: NSObject, URLSessionDelegate {
     case badLink, notPaired, refused(String)
     var errorDescription: String? {
       switch self {
-      case .badLink: return "That isn't a pairing link from Flux on your Mac."
+      case .badLink: return "That isn't a pairing link from Hadron on your Mac."
       case .notPaired: return "This phone isn't paired with a Mac."
       case .refused(let m): return m
       }

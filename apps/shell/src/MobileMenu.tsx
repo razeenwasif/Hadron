@@ -15,6 +15,7 @@ import {
   HISTORY_URL,
   NOTEBOOK_URL,
   OMNI_URL,
+  PRICING_URL,
   RESOURCES_URL,
   SESSIONS_URL,
   SETTINGS_URL,
@@ -50,6 +51,7 @@ const DESTINATIONS: { icon: IconName; label: string; url: string }[] = [
   { icon: "sync", label: "Sync", url: SYNC_URL },
   { icon: "gauge", label: "Resources", url: RESOURCES_URL },
   { icon: "bolt", label: "Speed test", url: SPEEDTEST_URL },
+  { icon: "sparkle", label: "Hadron+", url: PRICING_URL },
   { icon: "gear", label: "Settings", url: SETTINGS_URL },
 ];
 

@@ -122,6 +122,16 @@ SH
 fi
 
 # 3) Compile, sign and package. beforeBuildCommand is emptied: step 1 did it.
+# Remap local build paths so compiled mobile binaries leak nothing about the host.
+export CARGO_TARGET_DIR="${HADRON_RELEASE_TARGET_DIR:-/tmp/hadron-release-target}"
+mkdir -p "$CARGO_TARGET_DIR"
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+RUST_SYSROOT="$(rustc --print sysroot 2>/dev/null || true)"
+REMAP_FLAGS="--remap-path-prefix=$ROOT=/src --remap-path-prefix=$CARGO_TARGET_DIR=/target --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$HOME=/home"
+if [ -n "$RUST_SYSROOT" ]; then
+  REMAP_FLAGS="$REMAP_FLAGS --remap-path-prefix=$RUST_SYSROOT=/rustc"
+fi
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP_FLAGS"
 echo "==> Building for iPhone ($([ -n "$PROFILE_FLAG" ] && echo debug || echo release), arm64)"
 npx --no-install tauri ios build $PROFILE_FLAG --target aarch64 --ci \
   --config '{"build":{"beforeBuildCommand":""}}'
@@ -129,10 +139,10 @@ npx --no-install tauri ios build $PROFILE_FLAG --target aarch64 --ci \
 # tauri ios build archives, then exports an .ipa; the archive holds the signed
 # .app that devicectl installs.
 OUT="$ROOT/crates/flux-core/gen/apple/build"
-APP="$OUT/flux-core_iOS.xcarchive/Products/Applications/Flux.app"
-IPA="$OUT/arm64/Flux.ipa"
+APP="$OUT/flux-core_iOS.xcarchive/Products/Applications/Hadron.app"
+IPA="$OUT/arm64/Hadron.ipa"
 [ -d "$APP" ] && [ -n "$(find "$APP" -maxdepth 0 -newermt "-60 minutes")" ] || {
-  echo "==> Build finished but no fresh Flux.app was found under $OUT." >&2; exit 1; }
+  echo "==> Build finished but no fresh Hadron.app was found under $OUT." >&2; exit 1; }
 echo "==> Built: $IPA"
 
 [ "$INSTALL" = 1 ] || exit 0
@@ -146,4 +156,4 @@ fi
 echo "==> Installing on $DEVICE"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 xcrun devicectl device process launch --device "$DEVICE" --terminate-existing dev.flux.browser || \
-  echo "==> Installed. Open Flux on the phone (it may first ask you to trust the developer in Settings → General → VPN & Device Management)."
+  echo "==> Installed. Open Hadron on the phone (it may first ask you to trust the developer in Settings → General → VPN & Device Management)."

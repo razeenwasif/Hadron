@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::{
     ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FuzzyHit, ListOptions, NeutronEntry,
     NeutronError, NeutronListing, NeutronPlace, NeutronPlaces, PreviewData, RecentFile,
+    RemoteStorageGroup, RemoteVolumeDto,
 };
 
 const MAX_ARCHIVE_CACHE: usize = 8;
@@ -36,6 +37,7 @@ const MAX_WATCHERS: usize = 8;
 const MAX_WALK_ENTRIES: usize = 25_000;
 const MAX_WALK_DEPTH: usize = 6;
 const WALK_CACHE_TTL: Duration = Duration::from_secs(15);
+const REMOTE_VOLUMES_TTL: Duration = Duration::from_secs(60);
 const PREVIEW_TEXT_LIMIT: usize = 64 * 1024;
 const PREVIEW_IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_UNDO: usize = 50;
@@ -259,6 +261,7 @@ fn build_sort_spec(opts: &ListOptions) -> SortSpec {
 
 pub struct NeutronEngine {
     remotes: Mutex<HashMap<String, Box<dyn Transport>>>,
+    remote_volumes_cache: Mutex<Option<(Instant, Vec<RemoteStorageGroup>)>>,
     archives: Mutex<HashMap<(PathBuf, i64), Arc<ArchiveIndex>>>,
     walk_cache: Mutex<HashMap<PathBuf, (Instant, Vec<WalkItem>)>>,
     watchers: Mutex<HashMap<u64, (PathBuf, Watcher)>>,
@@ -276,12 +279,90 @@ impl NeutronEngine {
     pub fn new() -> Self {
         Self {
             remotes: Mutex::new(HashMap::new()),
+            remote_volumes_cache: Mutex::new(None),
             archives: Mutex::new(HashMap::new()),
             walk_cache: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
             next_watch_id: AtomicU64::new(1),
             undo_stack: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn remote_volumes(&self) -> Vec<RemoteStorageGroup> {
+        {
+            let guard = self.remote_volumes_cache.lock();
+            if let Some((at, ref cached)) = *guard {
+                if at.elapsed() < REMOTE_VOLUMES_TTL {
+                    return cached.clone();
+                }
+            }
+        }
+        let Ok(sites) = remote_site::load() else {
+            return Vec::new();
+        };
+        let groups: Vec<Option<RemoteStorageGroup>> = std::thread::scope(|s| {
+            let handles: Vec<_> = sites
+                .sites
+                .iter()
+                .map(|site| {
+                    s.spawn(move || {
+                        let existing = self.remotes.lock().remove(&site.id);
+                        let mut tr = match existing {
+                            Some(t) => t,
+                            None => match remote_connect(site) {
+                                Ok(t) => t,
+                                Err(e) => {
+                                    tracing::debug!(
+                                        site = %site.id,
+                                        error = %e,
+                                        "remote volumes connect skipped"
+                                    );
+                                    return None;
+                                }
+                            },
+                        };
+                        let vols = match tr.volumes() {
+                            Ok(v) => {
+                                self.remotes.lock().insert(site.id.clone(), tr);
+                                v
+                            }
+                            Err(_) => {
+                                if let Ok(mut fresh) = remote_connect(site) {
+                                    let v = fresh.volumes().unwrap_or_default();
+                                    self.remotes.lock().insert(site.id.clone(), fresh);
+                                    v
+                                } else {
+                                    Vec::new()
+                                }
+                            }
+                        };
+                        if vols.is_empty() {
+                            return None;
+                        }
+                        Some(RemoteStorageGroup {
+                            site_id: site.id.clone(),
+                            label: site.display().to_string(),
+                            volumes: vols
+                                .into_iter()
+                                .map(|v| RemoteVolumeDto {
+                                    name: v.name,
+                                    path: v.path,
+                                    total: v.total,
+                                    free: v.free,
+                                })
+                                .collect(),
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().ok().flatten())
+                .collect()
+        });
+        let result: Vec<RemoteStorageGroup> = groups.into_iter().flatten().collect();
+        *self.remote_volumes_cache.lock() = Some((Instant::now(), result.clone()));
+        result
     }
 
     fn pins_path(&self) -> PathBuf {

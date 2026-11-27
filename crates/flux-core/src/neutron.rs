@@ -10,7 +10,7 @@ mod real {
     use flux_neutron::{
         ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FuzzyHit, ListOptions,
         NeutronEngine, NeutronError, NeutronListing, NeutronPlaces, PreviewData, RecentFile,
-        SortBy, SortDir,
+        RemoteStorageGroup, SortBy, SortDir,
     };
     use tauri::{AppHandle, Emitter, State};
 
@@ -58,6 +58,16 @@ mod real {
     pub async fn neutron_recent(manager: State<'_, NeutronManager>) -> Result<Vec<RecentFile>, String> {
         let eng = manager.engine();
         tauri::async_runtime::spawn_blocking(move || eng.recent_files())
+            .await
+            .map_err(|e| format!("neutron task failed: {e}"))
+    }
+
+    #[tauri::command]
+    pub async fn neutron_remote_volumes(
+        manager: State<'_, NeutronManager>,
+    ) -> Result<Vec<RemoteStorageGroup>, String> {
+        let eng = manager.engine();
+        tauri::async_runtime::spawn_blocking(move || eng.remote_volumes())
             .await
             .map_err(|e| format!("neutron task failed: {e}"))
     }
@@ -382,6 +392,21 @@ mod stub {
         pub ext: String,
     }
 
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct RemoteVolumeDto {
+        pub name: String,
+        pub path: String,
+        pub total: u64,
+        pub free: u64,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct RemoteStorageGroup {
+        pub site_id: String,
+        pub label: String,
+        pub volumes: Vec<RemoteVolumeDto>,
+    }
+
     #[tauri::command]
     pub async fn neutron_places(_manager: State<'_, NeutronManager>) -> Result<NeutronPlaces, String> {
         Err(UNAVAILABLE.into())
@@ -389,6 +414,13 @@ mod stub {
 
     #[tauri::command]
     pub async fn neutron_recent(_manager: State<'_, NeutronManager>) -> Result<Vec<RecentFile>, String> {
+        Ok(Vec::new())
+    }
+
+    #[tauri::command]
+    pub async fn neutron_remote_volumes(
+        _manager: State<'_, NeutronManager>,
+    ) -> Result<Vec<RemoteStorageGroup>, String> {
         Ok(Vec::new())
     }
 

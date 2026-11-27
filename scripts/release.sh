@@ -41,13 +41,12 @@ die() {
   exit 1
 }
 
-REPO="razeenwasif/flux"
+REPO="${HADRON_REPO:-razeenwasif/flux}"
 CONF="crates/flux-core/tauri.conf.json"
 CARGO_TOML="Cargo.toml"
 KEY="${FLUX_UPDATER_KEY:-$HOME/.tauri/flux-updater.key}"
 
 [ "$(uname -s)" = "Darwin" ] || die "releases are built on macOS."
-[ -f "$KEY" ] || die "no updater key at $KEY (FLUX_UPDATER_KEY names another)."
 
 # The updater's name for this machine: darwin-aarch64 or darwin-x86_64.
 case "$(uname -m)" in
@@ -57,6 +56,32 @@ case "$(uname -m)" in
 esac
 
 is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+if [ "${1:-}" = "--verify-pack" ]; then
+  [ $# -ge 4 ] || die "usage: release.sh --verify-pack <Hadron.app> <version> <out-dir>"
+  app="$2"
+  version="$3"
+  out="$4"
+  [ -d "$app" ] || die "no app at $app"
+  is_version "$version" || die "version must look like 1.2.3, not $version"
+  mkdir -p "$out"
+  plist="$app/Contents/Info.plist"
+  [ -f "$plist" ] || die "missing Info.plist in $app"
+  bname="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")"
+  bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+  bver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+  say "Bundle verified: name=$bname id=$bid version=$bver"
+  codesign --verify --deep --strict "$app" 2>/dev/null && say "Codesign valid" || say "Codesign ad-hoc or unsigned"
+  name="Hadron_${version}_${ARCH}.app.tar.gz"
+  COPYFILE_DISABLE=1 tar -czf "$out/$name" -C "$(dirname "$app")" "$(basename "$app")"
+  [ -s "$out/$name" ] || die "archive creation failed"
+  sha="$(shasum -a 256 "$out/$name" | awk '{print $1}')"
+  size="$(du -h "$out/$name" | awk '{print $1}')"
+  say "Verified pack: $name ($size, sha256=$sha)"
+  exit 0
+fi
+
+[ -f "$KEY" ] || die "no updater key at $KEY (FLUX_UPDATER_KEY names another)."
 
 # The updater key's password, worked out once, here, before anything is bumped
 # or built: FLUX_UPDATER_KEY_PASSWORD if it's set (even to nothing), else nothing
@@ -104,9 +129,9 @@ pack() {
   [ -d "$app" ] || die "no app at $app"
   is_version "$version" || die "version must look like 1.2.3, not $version"
   mkdir -p "$out"
-  local name="Flux_${version}_${ARCH}.app.tar.gz"
+  local name="Hadron_${version}_${ARCH}.app.tar.gz"
   say "Packing $name"
-  # The archive holds Flux.app itself: the updater swaps the whole bundle.
+  # The archive holds Hadron.app itself: the updater swaps the whole bundle.
   COPYFILE_DISABLE=1 tar -czf "$out/$name" -C "$(dirname "$app")" "$(basename "$app")"
   sign_archive "$out/$name"
   FLUX_PACK_VERSION="$version" FLUX_PACK_NOTES="$notes" FLUX_PACK_SIG="$(cat "$out/$name.sig")" \
@@ -149,7 +174,7 @@ git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main isn't in step with origin/main."
 ! git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || die "tag v$VERSION already exists."
 
-say "Flux $CURRENT → $VERSION"
+say "Hadron $CURRENT → $VERSION"
 # The app's version (what the updater compares) and the workspace's (flux
 # --version).
 node -e '
@@ -163,11 +188,21 @@ grep -q "^version = \"$VERSION\"" "$CARGO_TOML" || die "couldn't set the version
 cargo update -q --workspace --offline
 
 say "Building Hadron.app (release, LTO — takes a few minutes)"
+export CARGO_TARGET_DIR="${HADRON_RELEASE_TARGET_DIR:-/tmp/hadron-release-target}"
+mkdir -p "$CARGO_TARGET_DIR"
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+RUST_SYSROOT="$(rustc --print sysroot 2>/dev/null || true)"
+REMAP_FLAGS="--remap-path-prefix=$ROOT=/src --remap-path-prefix=$CARGO_TARGET_DIR=/target --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$HOME=/home"
+if [ -n "$RUST_SYSROOT" ]; then
+  REMAP_FLAGS="$REMAP_FLAGS --remap-path-prefix=$RUST_SYSROOT=/rustc"
+fi
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP_FLAGS"
 npm run build -- --bundles app
 TARGET_DIR="$(cargo metadata --format-version 1 --no-deps 2>/dev/null |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
 APP="${TARGET_DIR:-target}/release/bundle/macos/Hadron.app"
 [ -d "$APP" ] || die "the build made no $APP"
+node "$ROOT/scripts/oss-audit.mjs" --binary "$APP/Contents/MacOS/flux"
 
 # shellcheck source=macos-sign.sh
 . "$ROOT/scripts/macos-sign.sh"
@@ -186,12 +221,12 @@ pack "$APP" "$VERSION" "$OUT" "https://github.com/$REPO/releases/download/v$VERS
 say "Committing and tagging v$VERSION"
 git add "$CONF" "$CARGO_TOML" Cargo.lock
 git commit -q -m "release: v$VERSION"
-git tag -a "v$VERSION" -m "Flux $VERSION"
+git tag -a "v$VERSION" -m "Hadron $VERSION"
 git push -q origin main "v$VERSION"
 
 say "Publishing the GitHub release"
-gh release create "v$VERSION" --repo "$REPO" --title "Flux $VERSION" \
-  --notes "${NOTES:-Flux $VERSION}" \
-  "$OUT/Flux_${VERSION}_${ARCH}.app.tar.gz" "$OUT/Flux_${VERSION}_${ARCH}.app.tar.gz.sig" "$OUT/latest.json"
+gh release create "v$VERSION" --repo "$REPO" --title "Hadron $VERSION" \
+  --notes "${NOTES:-Hadron $VERSION}" \
+  "$OUT/Hadron_${VERSION}_${ARCH}.app.tar.gz" "$OUT/Hadron_${VERSION}_${ARCH}.app.tar.gz.sig" "$OUT/latest.json"
 say "Published: https://github.com/$REPO/releases/tag/v$VERSION"
-echo "Copies of Flux that check for updates will offer it within six hours (Settings → Updates → Check now for this one)."
+echo "Copies of Hadron that check for updates will offer it within six hours (Settings → Updates → Check now for this one)."

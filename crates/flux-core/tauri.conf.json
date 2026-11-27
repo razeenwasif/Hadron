@@ -32,7 +32,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENGNzQxRDUwMjc0NjQ2NjcKUldSblJrWW5VQjEwei8rN1JseGQ4Z0liaXZIWmZaNEdCN28wQUxrTmREWG1jMFlsMVo0Ukh6QUsK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFCRUMzMkY1NDM3MUVFMjUKUldRbDduRkQ5VExzRzUrT0MwcFNyWEx2Y1ZGQlhBUEthcEFQSXNKZU10UkoxNldYMDN2T3h0c3IK",
       "endpoints": ["https://github.com/razeenwasif/flux/releases/latest/download/latest.json"]
     }
   },

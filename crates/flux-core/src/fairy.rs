@@ -26,9 +26,9 @@ use tauri::State;
 
 use crate::state::{FluxState, TabId};
 
-/// Fairy's bundle id, to open her in the background when she isn't running.
+/// Optional companion bundle ID override (never hardcode a personal bundle ID in OSS builds).
 #[cfg(target_os = "macos")]
-const BUNDLE_ID: &str = "dev.razeen.lyra";
+const BUNDLE_ID_ENV: &str = "FLUX_BARYON_BUNDLE_ID";
 /// The most of a page's text sent with a question. Fairy keeps the start of
 /// it within her own 12,000-character message limit.
 const MAX_PAGE_TEXT: usize = 8_000;
@@ -107,24 +107,54 @@ mod link {
     use std::time::{Duration, Instant};
 
     pub fn socket_path() -> PathBuf {
-        if let Some(p) = std::env::var_os("FLUX_FAIRY_SOCKET") {
+        if let Some(p) = std::env::var_os("FLUX_BARYON_SOCKET")
+            .or_else(|| std::env::var_os("FLUX_FAIRY_SOCKET"))
+        {
             return PathBuf::from(p);
         }
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        home.join("Library/Application Support/lyra-companion/lyra/flux.sock")
+        let lyra = home.join("Library/Application Support/lyra-companion/lyra/flux.sock");
+        if lyra.exists() {
+            return lyra;
+        }
+        let baryon = home.join("Library/Application Support/baryon/flux.sock");
+        if baryon.exists() {
+            return baryon;
+        }
+        lyra
     }
 
-    pub fn installed() -> bool {
+    #[cfg(test)]
+    pub(super) fn app_installed_in(dirs: &[PathBuf]) -> bool {
+        find_app_in(dirs).is_some()
+    }
+
+    fn find_app_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+        for dir in dirs {
+            for name in ["Baryon.app", "Fairy.app"] {
+                let candidate = dir.join(name);
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
+    fn installed_app_path() -> Option<PathBuf> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        home.join("Applications/Fairy.app").exists()
-            || std::path::Path::new("/Applications/Fairy.app").exists()
+        find_app_in(&[home.join("Applications"), PathBuf::from("/Applications")])
     }
 
-    /// Connect, opening Fairy in the background first when `launch` and she
+    pub fn installed() -> bool {
+        installed_app_path().is_some()
+    }
+
+    /// Connect, opening Baryon in the background first when `launch` and she
     /// isn't listening yet.
     pub fn connect(launch: bool) -> Result<UnixStream, String> {
         let path = socket_path();
@@ -132,14 +162,26 @@ mod link {
             return Ok(s);
         }
         if !launch {
-            return Err("Fairy isn't running".into());
+            return Err("Baryon isn't running".into());
         }
-        if !installed() {
-            return Err("Fairy isn't installed on this Mac".into());
+        let app_path = installed_app_path();
+        if app_path.is_none() {
+            return Err("Baryon isn't installed on this Mac".into());
         }
-        let _ = std::process::Command::new("open")
-            .args(["-g", "-b", super::BUNDLE_ID])
-            .status();
+        if let Some(bid) = std::env::var(super::BUNDLE_ID_ENV)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+        {
+            let _ = std::process::Command::new("open")
+                .args(["-g", "-b", bid.trim()])
+                .status();
+        } else if let Some(app_path) = app_path {
+            let _ = std::process::Command::new("open")
+                .arg("-g")
+                .arg("-a")
+                .arg(app_path)
+                .status();
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(250));
@@ -147,7 +189,7 @@ mod link {
                 return Ok(s);
             }
         }
-        Err("Fairy didn't start in time; open her and ask again".into())
+        Err("Baryon didn't start in time; open Baryon and ask again".into())
     }
 
     pub fn send(conn: &mut UnixStream, message: &serde_json::Value) -> Result<(), String> {
@@ -156,8 +198,8 @@ mod link {
         conn.write_all(line.as_bytes()).map_err(|e| e.to_string())
     }
 
-    /// The next line from Fairy: None at the end, or past the timeout set
-    /// on the stream. Capped like Fairy caps hers, at 1 MiB.
+    /// The next line from Baryon: None at the end, or past the timeout set
+    /// on the stream. Capped like Baryon caps hers, at 1 MiB.
     fn next_line(reader: &mut BufReader<UnixStream>) -> Result<Option<String>, String> {
         let mut line = String::new();
         match (&mut *reader).take(1 << 20).read_line(&mut line) {
@@ -165,7 +207,7 @@ mod link {
             Ok(_) => Ok(Some(line)),
             Err(e) => match e.kind() {
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-                    Err("Fairy took too long to answer".to_string())
+                    Err("Baryon took too long to answer".to_string())
                 }
                 _ => Err(e.to_string()),
             },
@@ -186,7 +228,7 @@ mod link {
             .map_err(|e| e.to_string())?;
         while let Some(line) = next_line(reader)? {
             if !line.ends_with('\n') {
-                return Err("Fairy's reply was too long".into());
+                return Err("Baryon's reply was too long".into());
             }
             let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
@@ -199,13 +241,13 @@ mod link {
                     let m = msg
                         .get("message")
                         .and_then(|m| m.as_str())
-                        .unwrap_or("Fairy couldn't answer");
+                        .unwrap_or("Baryon couldn't answer");
                     return Err(m.to_string());
                 }
                 _ => {}
             }
         }
-        Err("Fairy closed the connection".into())
+        Err("Baryon closed the connection".into())
     }
 
     /// After an answer she's saying: wait for her `spoken` (she has finished,
@@ -254,8 +296,8 @@ pub mod tools {
 
     use tauri::{AppHandle, Emitter, Manager};
 
-    /// What Fairy may ask for. Anything else is refused before the panel sees it.
-    pub const TOOLS: &[&str] = &["tabs", "read", "open", "click", "type"];
+    /// What Baryon (formerly Fairy) may ask for. Anything else is refused before the panel sees it.
+    pub const TOOLS: &[&str] = &["tabs", "read", "open", "click", "type", "annotate", "restyle"];
     /// A commit waits for your answer on its card.
     const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 
@@ -395,6 +437,8 @@ pub mod tools {
             let (tool, args) =
                 check(&json!({ "token": key, "tool": "read", "args": { "tab": 3 } })).unwrap();
             assert_eq!((tool.as_str(), args), ("read", json!({ "tab": 3 })));
+            assert!(check(&json!({ "token": key, "tool": "annotate", "args": { "items": [] } })).is_ok());
+            assert!(check(&json!({ "token": key, "tool": "restyle", "args": { "css": "body{}" } })).is_ok());
             assert!(check(&json!({ "token": key, "tool": "run_shell" }))
                 .unwrap_err()
                 .contains("no tool"));
@@ -404,6 +448,23 @@ pub mod tools {
                 check(&json!({ "token": key, "tool": "read" })).is_err(),
                 "gone with its ask"
             );
+        }
+
+        #[test]
+        fn detects_baryon_and_legacy_fairy_app_bundles() {
+            let root = std::env::temp_dir().join(format!("flux-baryon-app-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            assert!(!super::super::link::app_installed_in(&[root.clone()]));
+            std::fs::create_dir_all(root.join("Baryon.app")).unwrap();
+            assert!(super::super::link::app_installed_in(&[root.clone()]));
+            let _ = std::fs::remove_dir_all(&root);
+
+            let legacy = std::env::temp_dir().join(format!("flux-fairy-app-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&legacy);
+            std::fs::create_dir_all(legacy.join("Fairy.app")).unwrap();
+            assert!(super::super::link::app_installed_in(&[legacy.clone()]));
+            let _ = std::fs::remove_dir_all(&legacy);
         }
 
         #[test]
@@ -478,9 +539,10 @@ pub async fn fairy_status() -> FairyStatus {
                     serde_json::from_str(&line).map_err(|e| e.to_string())?;
                 Ok(v.get("name").and_then(|n| n.as_str()).map(str::to_string))
             })();
+            let running = hello.is_ok();
             FairyStatus {
-                installed,
-                running: hello.is_ok(),
+                installed: installed || running,
+                running,
                 name: hello.ok().flatten(),
             }
         })
@@ -507,7 +569,7 @@ pub async fn fairy_ask(
 ) -> Result<FairyReply, String> {
     let question = cap_chars(question.trim(), 4_000);
     if question.is_empty() {
-        return Err("Ask Fairy something".into());
+        return Err("Ask Baryon something".into());
     }
     let context = tab
         .and_then(|id| {
@@ -580,7 +642,7 @@ pub async fn fairy_ask(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (context, on_text, with_page);
-        Err("Fairy runs on macOS".into())
+        Err("Baryon runs on macOS".into())
     }
 }
 
@@ -591,7 +653,7 @@ pub async fn fairy_ask(
 pub fn ask_plain(question: &str, context: PageContext) -> Result<String, String> {
     let question = cap_chars(question.trim(), 4_000);
     if question.is_empty() {
-        return Err("Ask Fairy something".into());
+        return Err("Ask Baryon something".into());
     }
     #[cfg(target_os = "macos")]
     {
@@ -604,7 +666,7 @@ pub fn ask_plain(question: &str, context: PageContext) -> Result<String, String>
     #[cfg(not(target_os = "macos"))]
     {
         let _ = context;
-        Err("Fairy runs on macOS".into())
+        Err("Baryon runs on macOS".into())
     }
 }
 

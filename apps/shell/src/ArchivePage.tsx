@@ -34,6 +34,7 @@ const ArchivePage: Component<{ onNavigate: (url: string) => void }> = (props) =>
   const [query, setQuery] = createSignal("");
   const [rows, setRows] = createSignal<ArchiveMeta[]>([]);
   const [open, setOpen] = createSignal<ArchiveEntry | null>(null);
+  const [mode, setMode] = createSignal<"text" | "rendered">("text");
   let debounce: number | undefined;
   // `archive_search` runs off the UI thread, so replies can land out of order (a
   // query waiting on Ollama finishing after a later, cheaper one such as the
@@ -120,6 +121,9 @@ const ArchivePage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                   </div>
                   <div class="arch-row-meta">
                     {hostOf(r.url)} · {when(r.saved_ms)}
+                    <Show when={(r as ArchiveMeta & { has_html?: boolean }).has_html}>
+                      {" "}· HTML
+                    </Show>
                   </div>
                   <div class="arch-row-snip">{r.snippet}</div>
                   <button class="arch-del" title="Remove" onClick={(e) => void remove(r.id, e)}>
@@ -146,8 +150,49 @@ const ArchivePage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                     {hostOf(e().url)} ↗
                   </button>
                   <span>· saved {when(e().saved_ms)}</span>
+                  <Show when={(e() as ArchiveEntry & { html?: string | null }).html}>
+                    <span style={{ "margin-left": "auto", display: "inline-flex", gap: "4px" }}>
+                      <button
+                        class="arch-art-link"
+                        style={{ opacity: mode() === "text" ? 1 : 0.65 }}
+                        onClick={() => setMode("text")}
+                      >
+                        Clean Text
+                      </button>
+                      <button
+                        class="arch-art-link"
+                        style={{ opacity: mode() === "rendered" ? 1 : 0.65 }}
+                        onClick={() => setMode("rendered")}
+                      >
+                        Rendered
+                      </button>
+                    </span>
+                  </Show>
                 </div>
-                <For each={paragraphs(e().text)}>{(p) => <p class="arch-art-p">{p}</p>}</For>
+                <Show
+                  when={
+                    mode() === "rendered" &&
+                    (e() as ArchiveEntry & { html?: string | null }).html
+                  }
+                  fallback={
+                    <For each={paragraphs(e().text)}>{(p) => <p class="arch-art-p">{p}</p>}</For>
+                  }
+                >
+                  {(html) => (
+                    <iframe
+                      sandbox=""
+                      srcdoc={html()}
+                      title={e().title || "Archived Snapshot"}
+                      style={{
+                        width: "100%",
+                        height: "calc(100vh - 220px)",
+                        border: "1px solid var(--flux-border)",
+                        "border-radius": "10px",
+                        background: "#14161b",
+                      }}
+                    />
+                  )}
+                </Show>
               </article>
             )}
           </Show>

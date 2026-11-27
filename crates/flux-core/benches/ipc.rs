@@ -38,6 +38,7 @@ fn sample_tabs() -> Vec<TabMeta> {
             workspace: 1,
             private: false,
             tor: false,
+            ephemeral: false,
             container: 0,
         })
         .collect()

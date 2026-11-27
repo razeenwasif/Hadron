@@ -65,7 +65,7 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
     if (!tab)
       throw new Error(
         raw == null
-          ? "The tab the user is on isn't a web page Fairy can use (private, Tor, or a Flux page). Use flux_tabs or flux_open."
+          ? "The tab the user is on isn't a web page Baryon can use (private, Tor, or a Hadron page). Use flux_tabs or flux_open."
           : "There's no such tab, or it's private or Tor.",
       );
     return tab.id;
@@ -79,14 +79,14 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
   const step = async (action: AgentAction, tab: number) => {
     if (d.stopped()) throw new Error("The user stopped the task.");
     let check = await agentStepGuard(action, tab).catch(() => null);
-    if (!check) throw new Error("Flux couldn't look at the page.");
+    if (!check) throw new Error("Hadron couldn't look at the page.");
     const what = stepWhat(action, check.before.target?.label);
     if (check.before.target && !check.before.target.found)
       throw new Error("That isn't on the page now. Read the page again.");
     const { guard } = check;
     if (guard.blocked) {
       d.say("assistant", `✕ Not done: ${what} (${guard.blocked})`);
-      throw new Error(`Flux refused: ${guard.blocked}.`);
+      throw new Error(`Hadron refused: ${guard.blocked}.`);
     }
     if (guard.kind === "commit") {
       d.working();
@@ -112,7 +112,7 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
     if (failed) throw new Error(`Not done: ${failed.replace(/_/g, " ")}.`);
     const verdict: StepVerdict = await agentVerifyStep(action, check.before, tab).catch(() => ({
       verified: false,
-      how: "Flux couldn't look at the page afterwards",
+      how: "Hadron couldn't look at the page afterwards",
     }));
     const kind = KIND_LABEL[guard.kind];
     d.say(
@@ -181,7 +181,7 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
           return { tab, cleared: true };
         }
         const css = str(a.css, "css", 32_000);
-        const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : "Fairy restyle";
+        const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : "Baryon restyle";
         const summary =
           typeof a.summary === "string" && a.summary.trim() ? a.summary.trim().slice(0, 240) : undefined;
         const draft = await boostPreviewCss(tab, name, css);
@@ -204,7 +204,7 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
           tabFor(a.tab),
         );
       default:
-        throw new Error(`Flux has no tool called ${tool}.`);
+        throw new Error(`Hadron has no tool called ${tool}.`);
     }
   };
 

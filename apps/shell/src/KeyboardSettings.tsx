@@ -13,7 +13,7 @@ import { applyKeys, chordOf, keysInfo, setKeyRecording } from "./keys";
 import "./KeyboardSettings.css";
 
 /** Groups shown closed until you open them or search. */
-const FOLDED = new Set(["Go to a tab", "Flux pages"]);
+const FOLDED = new Set(["Go to a tab", "Hadron pages"]);
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((k, i) => k === b[i]);
 
@@ -113,7 +113,7 @@ const KeyboardSettings: Component = () => {
   const resetAll = async () => {
     const ok = await askConfirm({
       title: "Put every shortcut back?",
-      hint: "Every command gets the keys Flux came with.",
+      hint: "Every command gets the keys Hadron came with.",
       confirm: "Reset",
     });
     if (!ok) return;

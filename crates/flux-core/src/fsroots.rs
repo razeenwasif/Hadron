@@ -187,8 +187,8 @@ fn credential_place(p: &Path) -> Option<&'static str> {
         (".password-store", "a password store"),
         (".tauri", "app signing keys"),
         ("keychains", "a keychain"),
-        ("dev.flux.browser", "Flux's own data"),
-        ("dev.flux.smoke", "Flux's own data"),
+        ("dev.flux.browser", "Hadron's own data"),
+        ("dev.flux.smoke", "Hadron's own data"),
     ];
     const FILES: &[(&str, &str)] = &[
         (".netrc", "a credentials file"),

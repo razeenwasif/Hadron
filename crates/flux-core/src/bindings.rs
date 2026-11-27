@@ -12,9 +12,10 @@
 //! Remaining types + command signatures migrate incrementally (still #12).
 
 use crate::agent::OmniHit;
+use crate::agent_bridge::ManagedAiConfig;
 use crate::archive::{ArchiveEntryWire, ArchiveMeta};
 use crate::bookmarks::Bookmark;
-use crate::boosts::Boost;
+use crate::boosts::{Boost, BoostPackView};
 use crate::calendar::{CalEvent, CalFeed, LocalEvent};
 use crate::cli::LaunchIntent;
 use crate::commands::ShellSnapshot;
@@ -25,13 +26,16 @@ use crate::downloads::DownloadItem;
 use crate::extensions::{ContentScript, InstalledExt, Manifest, ToolbarButton, UiContrib};
 use crate::feeds::{Feed, FeedItem};
 use crate::files::{DirListing, FileEntry, QuickLocation};
+use crate::formhelp::EmailAlias;
 use crate::hibernate::{EvictionRank, HibernateCandidate};
 use crate::history::HistoryEntry;
 use crate::https::HttpsStatus;
+use crate::netproxy::{HostRecord, NetProxyStatus};
 use crate::indexer::{
     IndexerBooksFolder, IndexerMatch, IndexerPick, IndexerResults, IndexerShelf, IndexerStatus,
 };
-use crate::kb::{KbCheck, KbHit, KbRecentItem, KbSourceStat, KbStatus};
+use crate::kb::{KbCheck, KbHit, KbRecentItem, KbSourceStat, KbStatus, MemoryCitation, MemoryComparison};
+use crate::license::LicenseStatus;
 use crate::leanmode::LeanStatus;
 use crate::macros::{Macro, MacroStatus, Step};
 use crate::mem::MemInfo;
@@ -45,7 +49,8 @@ use crate::semfind::FindHit;
 use crate::services::ServiceStatus;
 use crate::sessions::{DaySnapshot, SavedSession, SavedTab};
 use crate::shellhist::ShellHistHit;
-use crate::shields::{BlockedDomain, HotRule, ShieldsStatus};
+use crate::shields::{BlockedDomain, HardeningLevel, HardeningStatus, HotRule, ShieldsStatus, SiteHardening};
+use crate::webview::PoolStats;
 use crate::specialists::Specialist;
 use crate::spotify::{SpotifyPlaylist, SpotifyState};
 use crate::state::{
@@ -60,7 +65,8 @@ use crate::update::UpdateStatus;
 use crate::vault::{
     CredentialMeta, FillChoice, VaultDiag, VaultFillRequest, VaultSavePrompt, VaultStatus,
 };
-use crate::watch::WatchItem;
+use crate::watch::{CloudWatchDefinition, WatchItem};
+use crate::xray::{TabXRay, XRayHost};
 
 /// Path to the generated bindings, relative to the crate root (= CWD under
 /// `cargo test`/`cargo run`).
@@ -143,6 +149,7 @@ pub fn generate_ts() -> String {
         specta::ts::export::<ShellHistHit>(&c),
         specta::ts::export::<FindHit>(&c),
         specta::ts::export::<WatchItem>(&c),
+        specta::ts::export::<CloudWatchDefinition>(&c),
         specta::ts::export::<TrackerNode>(&c),
         specta::ts::export::<TrackerEdge>(&c),
         specta::ts::export::<TrackerGraph>(&c),
@@ -157,7 +164,13 @@ pub fn generate_ts() -> String {
         specta::ts::export::<flux_agent::steps::TargetFacts>(&c),
         specta::ts::export::<flux_agent::steps::PageFacts>(&c),
         specta::ts::export::<flux_agent::steps::StepKind>(&c),
+        specta::ts::export::<flux_agent::steps::ActionCapability>(&c),
         specta::ts::export::<flux_agent::steps::StepGuard>(&c),
+        specta::ts::export::<NetProxyStatus>(&c),
+        specta::ts::export::<LicenseStatus>(&c),
+        specta::ts::export::<HostRecord>(&c),
+        specta::ts::export::<XRayHost>(&c),
+        specta::ts::export::<TabXRay>(&c),
         specta::ts::export::<flux_agent::steps::StepVerdict>(&c),
         specta::ts::export::<crate::agent::StepCheck>(&c),
         specta::ts::export::<flux_agent::cited::Passage>(&c),
@@ -185,6 +198,10 @@ pub fn generate_ts() -> String {
         specta::ts::export::<crate::import::ImportResult>(&c),
         specta::ts::export::<crate::import::SiteSuggestion>(&c),
         specta::ts::export::<HotRule>(&c),
+        specta::ts::export::<HardeningLevel>(&c),
+        specta::ts::export::<SiteHardening>(&c),
+        specta::ts::export::<HardeningStatus>(&c),
+        specta::ts::export::<PoolStats>(&c),
         specta::ts::export::<LeanStatus>(&c),
         specta::ts::export::<HttpsStatus>(&c),
         specta::ts::export::<CookieStatus>(&c),
@@ -211,6 +228,8 @@ pub fn generate_ts() -> String {
         specta::ts::export::<Macro>(&c),
         specta::ts::export::<MacroStatus>(&c),
         specta::ts::export::<Boost>(&c),
+        specta::ts::export::<BoostPackView>(&c),
+        specta::ts::export::<ManagedAiConfig>(&c),
         specta::ts::export::<DownloadItem>(&c),
         specta::ts::export::<FileEntry>(&c),
         specta::ts::export::<DirListing>(&c),
@@ -233,6 +252,8 @@ pub fn generate_ts() -> String {
         specta::ts::export::<SpotifyPlaylist>(&c),
         specta::ts::export::<SyncStatus>(&c),
         specta::ts::export::<SyncReport>(&c),
+        specta::ts::export::<crate::crdt::Hlc>(&c),
+        specta::ts::export::<crate::crdt::CrdtStats>(&c),
         specta::ts::export::<ArchiveEntryWire>(&c),
         // The #12 tail (batch 4): launch intent, reminders, memory/prefetch/
         // hibernation, search config, agent plans, Chrome import.
@@ -249,6 +270,10 @@ pub fn generate_ts() -> String {
         specta::ts::export::<flux_agent::ExtractFormat>(&c),
         specta::ts::export::<flux_agent::NoteAction>(&c),
         specta::ts::export::<crate::notewrite::NoteProposal>(&c),
+        specta::ts::export::<crate::notewrite::DossierCitation>(&c),
+        specta::ts::export::<MemoryCitation>(&c),
+        specta::ts::export::<MemoryComparison>(&c),
+        specta::ts::export::<EmailAlias>(&c),
         specta::ts::export::<flux_agent::FileEdit>(&c),
         specta::ts::export::<flux_agent::EditPlan>(&c),
         specta::ts::export::<flux_agent::NextStep>(&c),

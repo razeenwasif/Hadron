@@ -8,6 +8,7 @@
  * ranked doc navigates this tab there.
  */
 import { For, Show, createMemo, createSignal, onMount, type Component } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 
 import OmniGraph from "./OmniGraph";
 import { visibleInterval } from "./poll";
@@ -16,6 +17,7 @@ import {
   omniIngestStatus,
   omniSites,
   omniStats,
+  type ArchiveMeta,
   type OmniSite,
   type OmniStats,
 } from "./ipc";
@@ -73,6 +75,15 @@ const OmniDashboard: Component<{ onNavigate: (url: string) => void }> = (props) 
   const [error, setError] = createSignal<string | null>(null);
   const [view, setView] = createSignal<"stats" | "graph">("stats");
   const [autoIngest, setAutoIngest] = createSignal(false);
+  const [archQ, setArchQ] = createSignal("");
+  const [archHits, setArchHits] = createSignal<ArchiveMeta[]>([]);
+  let archTimer: number | undefined;
+
+  const searchArchive = (q: string) => {
+    void invoke<ArchiveMeta[]>("omni_archive_search", { query: q, limit: 8 })
+      .then((rows) => setArchHits(rows ?? []))
+      .catch(() => setArchHits([]));
+  };
 
   const toggleIngest = async () => {
     const next = !autoIngest();
@@ -103,6 +114,7 @@ const OmniDashboard: Component<{ onNavigate: (url: string) => void }> = (props) 
     void omniIngestStatus()
       .then(setAutoIngest)
       .catch(() => {});
+    searchArchive("");
     visibleInterval(() => void tick(), REFRESH_MS);
   });
 
@@ -188,6 +200,51 @@ const OmniDashboard: Component<{ onNavigate: (url: string) => void }> = (props) 
       </Show>
 
       <Show when={view() === "stats"}>
+        <section class="omni-panel" style={{ "margin-bottom": "16px" }}>
+          <div class="omni-panel-h" style={{ display: "flex", "align-items": "center", gap: "10px" }}>
+            <span>Local Archive</span>
+            <span class="omni-note">offline semantic hits</span>
+            <input
+              style={{
+                "margin-left": "auto",
+                padding: "4px 10px",
+                "border-radius": "999px",
+                border: "1px solid var(--flux-border)",
+                background: "rgba(255,255,255,0.04)",
+                color: "inherit",
+                "font-size": "12px",
+                width: "220px",
+              }}
+              placeholder="Search local saved pages…"
+              value={archQ()}
+              onInput={(e) => {
+                const v = e.currentTarget.value;
+                setArchQ(v);
+                clearTimeout(archTimer);
+                archTimer = window.setTimeout(() => searchArchive(v), 150);
+              }}
+            />
+          </div>
+          <Show
+            when={archHits().length > 0}
+            fallback={<div class="omni-empty sm">No matching offline archived pages.</div>}
+          >
+            <ol class="omni-toplist">
+              <For each={archHits()}>
+                {(item) => (
+                  <li class="omni-topitem" onClick={() => props.onNavigate("hadron://archive")}>
+                    <span class="omni-top-title">{item.title || item.url}</span>
+                    <span class="omni-top-rank">
+                      {item.score > 0 ? `${item.score}% · ` : ""}Archive · Offline
+                    </span>
+                    <span class="omni-top-url">{item.snippet || item.url}</span>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </Show>
+        </section>
+
         <Show
           when={stats()}
           fallback={

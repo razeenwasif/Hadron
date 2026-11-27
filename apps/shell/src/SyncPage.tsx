@@ -7,6 +7,7 @@
  * leaves your machine, and whatever syncs the folder only ever sees ciphertext.
  */
 import { Show, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 import {
   SYNC_URL,
   onSyncDone,
@@ -21,6 +22,15 @@ import {
   type SyncStatus,
 } from "./ipc";
 import { titleInternalTab } from "./store";
+
+interface CrdtStatsView {
+  site_id: string;
+  clock_ms: number;
+  clock_seq: number;
+  total_records: number;
+  live_records: number;
+  tombstones: number;
+}
 
 /**
  * What actually happened, in words that distinguish the three outcomes.
@@ -57,29 +67,36 @@ const summary = (r: SyncReport) => {
     // First device into an empty folder: nothing to receive, everything to give.
     return `no data from other devices yet — published ${sent}. Set the same folder and passphrase on your other device.`;
   }
+  const crdtN = (r as SyncReport & { crdt_merged?: number }).crdt_merged ?? 0;
+  const crdtNote = crdtN > 0 ? ` · ${crdtN} CRDT updates converged` : "";
   if (got === 0) {
     return r.pushed
-      ? `already up to date — published ${sent}.`
-      : `already up to date — nothing changed, so nothing was rewritten.`;
+      ? `already up to date — published ${sent}.${crdtNote}`
+      : `already up to date — nothing changed, so nothing was rewritten.${crdtNote}`;
   }
-  return `received ${received}; published ${sent}.`;
+  return `received ${received}; published ${sent}.${crdtNote}`;
 };
 
 const SyncPage: Component = () => {
   const [status, setStatus] = createSignal<SyncStatus | null>(null);
+  const [crdt, setCrdt] = createSignal<CrdtStatsView | null>(null);
   const [folder, setFolder] = createSignal("");
   const [pass, setPass] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [msg, setMsg] = createSignal<string | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
 
-  const refresh = () =>
+  const refresh = () => {
     void syncStatus()
       .then((s) => {
         setStatus(s);
         setFolder(s.folder ?? "");
       })
       .catch(() => {});
+    void invoke<CrdtStatsView>("sync_crdt_stats")
+      .then(setCrdt)
+      .catch(() => {});
+  };
   onMount(() => {
     titleInternalTab(SYNC_URL, "Sync");
     refresh();
@@ -160,13 +177,20 @@ const SyncPage: Component = () => {
     <div class="hist-page">
       <header class="hist-head">
         <div class="hist-title">🔄 Sync</div>
+        <Show when={crdt()}>
+          {(c) => (
+            <span class="res-mem">
+              CRDT · site {c().site_id.slice(0, 8)} · {c().live_records} live · {c().tombstones} tombstones
+            </span>
+          )}
+        </Show>
         <span class="res-mem">last sync: {lastSync()}</span>
       </header>
 
       <div class="hist-body sync-body">
         <p class="sync-intro">
-          End-to-end encrypted, no account. Point Flux at a folder your devices already sync (Dropbox,
-          Syncthing, iCloud Drive, a USB stick…). Flux writes one encrypted file there; your passphrase never
+          End-to-end encrypted, no account. Point Hadron at a folder your devices already sync (Dropbox,
+          Syncthing, iCloud Drive, a USB stick…). Hadron writes one encrypted file there; your passphrase never
           leaves this device, and the sync service only ever sees ciphertext.{" "}
           <b>Bookmarks, saved sessions, tasks, calendars and browsing history</b> merge across devices, and
           deletions propagate.
@@ -176,7 +200,7 @@ const SyncPage: Component = () => {
         <div class="sync-row">
           <input
             class="sync-input"
-            placeholder="/path/to/Dropbox/Flux  (or a Windows path)"
+            placeholder="/path/to/Dropbox/Hadron  (or a Windows path)"
             value={folder()}
             onInput={(e) => setFolder(e.currentTarget.value)}
           />

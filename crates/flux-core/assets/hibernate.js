@@ -35,6 +35,21 @@
     return null;
   }
 
+  function cssPath(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id) return "#" + CSS.escape(el.id);
+    var parts = [];
+    var cur = el;
+    for (var depth = 0; cur && cur.nodeType === 1 && cur.tagName !== "BODY" && depth < 5; depth++) {
+      var tag = cur.tagName.toLowerCase();
+      var sib = cur.previousElementSibling, nth = 1;
+      while (sib) { if (sib.tagName === cur.tagName) nth++; sib = sib.previousElementSibling; }
+      parts.unshift(tag + ":nth-of-type(" + nth + ")");
+      cur = cur.parentElement;
+    }
+    return parts.join(">");
+  }
+
   window.__fluxCapture = function () {
     try {
       var skip = { password: 1, hidden: 1, file: 1, submit: 1, button: 1, reset: 1, image: 1 };
@@ -54,11 +69,32 @@
           fields.push(f);
         }
       }
+      var ces = [];
+      var ceNodes = document.querySelectorAll('[contenteditable="true"], [contenteditable=""]');
+      for (var j = 0; j < ceNodes.length && ces.length < 20; j++) {
+        var ce = ceNodes[j];
+        var form = ce.closest && ce.closest("form");
+        if (form && form.querySelector('input[type="password"]')) continue;
+        var txt = (ce.innerText || "").trim();
+        var sel = cssPath(ce);
+        if (txt && sel) ces.push({ sel: sel, text: ce.innerText });
+      }
+      var scs = [];
+      var all = document.body ? document.body.getElementsByTagName("*") : [];
+      for (var k = 0; k < all.length && scs.length < 16; k++) {
+        var box = all[k];
+        if (box.scrollTop > 0 || box.scrollLeft > 0) {
+          var bsel = cssPath(box);
+          if (bsel) scs.push({ sel: bsel, x: box.scrollLeft, y: box.scrollTop });
+        }
+      }
       var state = JSON.stringify({
         u: location.origin + location.pathname,
         x: window.scrollX || 0,
         y: window.scrollY || 0,
         f: fields,
+        ce: ces,
+        sc: scs,
       });
       var inv = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
       if (inv) inv("plugin:fluxtab|hibernate_capture", { tabId: window.__FLUX_TAB_ID__, state: state });
@@ -93,20 +129,43 @@
     return "";
   };
 
+  function applyRestore(s) {
+    if (s.u && location.origin + location.pathname !== s.u) return; // different page now
+    var f = s.f || [];
+    for (var i = 0; i < f.length; i++) {
+      var el = find(f[i]);
+      if (!el) continue;
+      if (f[i].type === "checkbox" || f[i].type === "radio") el.checked = !!f[i].c;
+      else nativeSet(el, f[i].v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    var ces = s.ce || [];
+    for (var j = 0; j < ces.length; j++) {
+      try {
+        var node = document.querySelector(ces[j].sel);
+        if (node && node.isContentEditable && node.innerText !== ces[j].text) {
+          node.innerText = ces[j].text;
+          node.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      } catch (e) {}
+    }
+    var scs = s.sc || [];
+    for (var k = 0; k < scs.length; k++) {
+      try {
+        var box = document.querySelector(scs[k].sel);
+        if (box) { box.scrollLeft = scs[k].x || 0; box.scrollTop = scs[k].y || 0; }
+      } catch (e) {}
+    }
+    if (typeof s.x === "number" || typeof s.y === "number") window.scrollTo(s.x || 0, s.y || 0);
+  }
+
   window.__fluxRestore = function (s) {
     try {
       if (!s) return;
-      if (s.u && location.origin + location.pathname !== s.u) return; // different page now
-      var f = s.f || [];
-      for (var i = 0; i < f.length; i++) {
-        var el = find(f[i]);
-        if (!el) continue;
-        if (f[i].type === "checkbox" || f[i].type === "radio") el.checked = !!f[i].c;
-        else nativeSet(el, f[i].v);
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-      if (typeof s.x === "number" || typeof s.y === "number") window.scrollTo(s.x || 0, s.y || 0);
+      applyRestore(s);
+      requestAnimationFrame(function () { applyRestore(s); });
+      setTimeout(function () { applyRestore(s); }, 150);
     } catch (e) {}
   };
 })();

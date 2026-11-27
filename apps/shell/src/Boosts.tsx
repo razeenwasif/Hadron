@@ -7,6 +7,7 @@
  * every boost across hosts.
  */
 import Icon from "./Icon";
+import { invoke } from "@tauri-apps/api/core";
 import { For, Show, createEffect, createSignal, type Component } from "solid-js";
 
 import { keepSame } from "./keepSame";
@@ -31,11 +32,23 @@ function hostOf(url: string): string | null {
   }
 }
 
+type PackView = {
+  id: string;
+  name: string;
+  host: string;
+  description: string;
+  category: string;
+  version: number;
+  css: string;
+  subscribed: boolean;
+};
+
 const Boosts: Component<{ initialOpen?: boolean }> = (props) => {
   const [open, setOpen] = createSignal(!!props.initialOpen);
   const [list, setList] = createSignal<Boost[]>([]);
   const [allList, setAllList] = createSignal<Boost[]>([]);
-  const [allSites, setAllSites] = createSignal(false);
+  const [packs, setPacks] = createSignal<PackView[]>([]);
+  const [tab, setTab] = createSignal<"site" | "all" | "gallery">("site");
   const [instruction, setInstruction] = createSignal("");
   const [mode, setMode] = createSignal<"ai" | "css">("ai"); // author via the agent or raw CSS
   const [busy, setBusy] = createSignal(false);
@@ -57,19 +70,33 @@ const Boosts: Component<{ initialOpen?: boolean }> = (props) => {
         .then((l) => setList((prev) => keepSame(prev, l)))
         .catch(() => setList([]));
     else setList([]);
-    if (allSites())
+    if (tab() === "all")
       void boostsList()
         .then((l) => setAllList((prev) => keepSame(prev, l)))
         .catch(() => setAllList([]));
+    if (tab() === "gallery")
+      void invoke<PackView[]>("boost_packs_catalog")
+        .then(setPacks)
+        .catch(() => setPacks([]));
   };
   // Reload when the popover opens or the site changes.
   createEffect(() => {
     if (open()) {
       host();
-      allSites();
+      tab();
       refresh();
     }
   });
+  const togglePack = (p: PackView) =>
+    void invoke<PackView[]>("boost_pack_subscribe", {
+      packId: p.id,
+      subscribed: !p.subscribed,
+    })
+      .then((next) => {
+        setPacks(next);
+        refresh();
+      })
+      .catch((e) => setError(String(e)));
   createEffect(() => {
     if (!open()) return;
     visibleInterval(refresh, 2000);
@@ -176,31 +203,70 @@ const Boosts: Component<{ initialOpen?: boolean }> = (props) => {
         <div class="glass popover shields-pop footer-pop">
           <div class="shields-row">
             <span class="shields-label">Boosts</span>
-            <button
-              classList={{ "boost-mode-tab": true, on: allSites() }}
-              title="Manage boosts on every site"
-              onClick={() => setAllSites((v) => !v)}
-            >
-              {allSites() ? "This site" : "All sites"}
-            </button>
+            <div class="boost-mode">
+              <button
+                classList={{ "boost-mode-tab": true, on: tab() === "site" }}
+                onClick={() => setTab("site")}
+              >
+                This site
+              </button>
+              <button
+                classList={{ "boost-mode-tab": true, on: tab() === "all" }}
+                onClick={() => setTab("all")}
+              >
+                All sites
+              </button>
+              <button
+                classList={{ "boost-mode-tab": true, on: tab() === "gallery" }}
+                onClick={() => setTab("gallery")}
+              >
+                Gallery
+              </button>
+            </div>
           </div>
 
-          <Show
-            when={!allSites()}
-            fallback={
-              <Show
-                when={allList().length > 0}
-                fallback={<div class="boost-empty">No boosts saved yet.</div>}
-              >
-                <div class="ctx-label">
-                  {allList().length} boost{allList().length === 1 ? "" : "s"} across{" "}
-                  {new Set(allList().map((b) => b.host)).size} site
-                  {new Set(allList().map((b) => b.host)).size === 1 ? "" : "s"}
-                </div>
-                <For each={allList()}>{(b) => <Row b={b} showHost />}</For>
-              </Show>
-            }
-          >
+          <Show when={tab() === "gallery"}>
+            <div class="ctx-label">Curated Live Boosts (auto-update safely without overwriting tweaks)</div>
+            <Show
+              when={packs().length > 0}
+              fallback={<div class="boost-empty">No curated boost packs available.</div>}
+            >
+              <For each={packs()}>
+                {(p) => (
+                  <div class="boost-row-wrap">
+                    <div class="boost-row">
+                      <span class="boost-name" title={p.description}>
+                        {p.name}
+                        <span class="boost-host-tag"> · {p.host} · {p.category}</span>
+                      </span>
+                      <button
+                        classList={{ "boost-mode-tab": true, on: p.subscribed }}
+                        onClick={() => void togglePack(p)}
+                      >
+                        {p.subscribed ? "Subscribed ✓" : "Subscribe"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </Show>
+
+          <Show when={tab() === "all"}>
+            <Show
+              when={allList().length > 0}
+              fallback={<div class="boost-empty">No boosts saved yet.</div>}
+            >
+              <div class="ctx-label">
+                {allList().length} boost{allList().length === 1 ? "" : "s"} across{" "}
+                {new Set(allList().map((b) => b.host)).size} site
+                {new Set(allList().map((b) => b.host)).size === 1 ? "" : "s"}
+              </div>
+              <For each={allList()}>{(b) => <Row b={b} showHost />}</For>
+            </Show>
+          </Show>
+
+          <Show when={tab() === "site"}>
             <Show when={host()} fallback={<div class="boost-empty">Open a web page to boost it.</div>}>
               <div class="shields-row">
                 <span class="shields-host" title={host()!}>

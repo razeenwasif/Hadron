@@ -911,7 +911,7 @@ const TabModePanel: Component<{
           notes: "Notes",
           time: "Time",
           context: "Context",
-          agent: "Flux Agent",
+          agent: "Hadron Agent",
           terminal: "Terminal",
           settings: "Settings",
           page: sidePageTitle(panePageUrl()),

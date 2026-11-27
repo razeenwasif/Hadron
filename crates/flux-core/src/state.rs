@@ -70,6 +70,11 @@ pub struct TabMeta {
     /// port (tor.rs), with WebRTC switched off so it can't reveal the real address.
     #[serde(default)]
     pub tor: bool,
+    /// Ephemeral 1-tab Burner sandbox: forces `private = true` and `container = 0`,
+    /// uses an in-memory data store, strips referrers, disables WebRTC, and
+    /// destroys every byte of state on tab close.
+    #[serde(default)]
+    pub ephemeral: bool,
     /// Multi-account container (BACKLOG #59). 0 = Default (shared jar).
     #[serde(default)]
     pub container: u32,
@@ -88,6 +93,15 @@ pub struct Workspace {
     pub name: String,
     /// 0xRRGGBB accent.
     pub color: u32,
+    /// Bound Tachyon Mux host ("local" or SSH alias) for this workspace context.
+    #[serde(default)]
+    pub tachyon_host: Option<String>,
+    /// Bound Tachyon Mux session name to focus/create on workspace switch.
+    #[serde(default)]
+    pub tachyon_session: Option<String>,
+    /// Default Neutron file explorer root path (or remote:// URI) for this workspace.
+    #[serde(default)]
+    pub neutron_root: Option<String>,
 }
 
 /// A multi-account container (BACKLOG #59): tabs in a container share an isolated
@@ -241,6 +255,16 @@ pub struct FluxState {
     /// Latest DOM snapshot per tab. Replacing an entry drops the old Arc
     /// only once every consumer has released it — no use-after-free, no copy.
     pub dom_cache: DashMap<TabId, Arc<DomSnapshot>>,
+    /// Per-tab cryptographic nonces minted on webview creation to authenticate
+    /// page-side `plugin:fluxtab|*` calls against page script forgery.
+    pub tab_nonces: DashMap<TabId, String>,
+    /// Pre-warmed hidden standard browser child webview (`0` = none queued).
+    pub warm_tab_id: AtomicU64,
+    /// Warm tab IDs claimed by `create_tab` awaiting `webview_open`.
+    pub claimed_warm: dashmap::DashSet<TabId>,
+    pub pool_hits: AtomicU64,
+    pub pool_misses: AtomicU64,
+    pub last_attach_us: AtomicU64,
     /// Agent status — written by the agent task, read by UI/status commands.
     pub agent: RwLock<AgentStatus>,
     /// Explicit tab display order (BACKLOG #30) — the user can drag-reorder, so
@@ -352,6 +376,12 @@ impl FluxState {
             next_tab_id: AtomicU64::new(1),
             tabs: DashMap::new(),
             dom_cache: DashMap::new(),
+            tab_nonces: DashMap::new(),
+            warm_tab_id: AtomicU64::new(0),
+            claimed_warm: dashmap::DashSet::new(),
+            pool_hits: AtomicU64::new(0),
+            pool_misses: AtomicU64::new(0),
+            last_attach_us: AtomicU64::new(0),
             agent: RwLock::new(AgentStatus::Idle),
             order: RwLock::new(Vec::new()),
             groups: RwLock::new(Vec::new()),
@@ -362,6 +392,9 @@ impl FluxState {
                 id: 1,
                 name: "Personal".into(),
                 color: 0x9d8df1,
+                tachyon_host: None,
+                tachyon_session: None,
+                neutron_root: None,
             }]),
             active_workspace: AtomicU64::new(1),
             next_workspace_id: AtomicU64::new(2),
@@ -386,7 +419,8 @@ impl FluxState {
         let tabs = DashMap::new();
         let mut order = Vec::new();
         let mut max_id = 0;
-        for t in session.tabs {
+        for mut t in session.tabs {
+            t.url = crate::commands::normalize_internal_url(t.url);
             max_id = max_id.max(t.id);
             order.push(t.id); // the saved sequence IS the display order
             tabs.insert(t.id, t);
@@ -407,6 +441,9 @@ impl FluxState {
                 id: 1,
                 name: "Personal".into(),
                 color: 0x9d8df1,
+                tachyon_host: None,
+                tachyon_session: None,
+                neutron_root: None,
             });
         }
         let next_ws = (workspaces.iter().map(|w| w.id).max().unwrap_or(1) as u64 + 1)
@@ -426,6 +463,12 @@ impl FluxState {
             next_tab_id: AtomicU64::new(next),
             tabs,
             dom_cache: DashMap::new(),
+            tab_nonces: DashMap::new(),
+            warm_tab_id: AtomicU64::new(0),
+            claimed_warm: dashmap::DashSet::new(),
+            pool_hits: AtomicU64::new(0),
+            pool_misses: AtomicU64::new(0),
+            last_attach_us: AtomicU64::new(0),
             agent: RwLock::new(AgentStatus::Idle),
             order: RwLock::new(order),
             groups: RwLock::new(session.groups),
@@ -477,6 +520,63 @@ impl FluxState {
         if !o.contains(&id) {
             o.push(id);
         }
+    }
+
+    /// Mint and store a cryptographic 128-bit hex nonce for `tab` so page
+    /// scripts must present it on `plugin:fluxtab|*` calls.
+    pub fn mint_tab_nonce(&self, tab: TabId) -> String {
+        use rand::RngCore;
+        let mut bytes = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let mut hex = String::with_capacity(32);
+        for b in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        self.tab_nonces.insert(tab, hex.clone());
+        hex
+    }
+
+    /// Store the tab id of a newly pre-warmed hidden browser webview.
+    pub fn set_warm_tab_id(&self, tab: TabId) {
+        self.warm_tab_id.store(tab, Ordering::Release);
+    }
+
+    /// Take the pre-warmed tab id (if ready) and mark it as claimed for `webview_open`.
+    pub fn take_warm_tab_id(&self) -> Option<TabId> {
+        let id = self.warm_tab_id.swap(0, Ordering::AcqRel);
+        if id != 0 {
+            self.claimed_warm.insert(id);
+            Some(id)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` if `tab` was allocated from the warm pool and consumes the claim.
+    pub fn take_claimed_warm(&self, tab: TabId) -> bool {
+        self.claimed_warm.remove(&tab).is_some()
+    }
+
+    /// Verify `nonce` against any registered token for `tab`. If a nonce was
+    /// registered for `tab`, only an exact byte match passes.
+    pub fn verify_tab_nonce(&self, tab: TabId, nonce: Option<&str>) -> bool {
+        let Some(expected) = self.tab_nonces.get(&tab) else {
+            return true;
+        };
+        let Some(given) = nonce else {
+            return false;
+        };
+        let exp = expected.as_bytes();
+        let giv = given.as_bytes();
+        if exp.len() != giv.len() {
+            return false;
+        }
+        let mut diff = 0u8;
+        for (a, b) in exp.iter().zip(giv.iter()) {
+            diff |= a ^ b;
+        }
+        diff == 0
     }
 
     /// Drop a closed tab from the order.
@@ -692,8 +792,32 @@ impl FluxState {
 
     pub fn workspace_create(&self, name: String, color: u32) -> u32 {
         let id = self.next_workspace_id.fetch_add(1, Ordering::Relaxed) as u32;
-        self.workspaces.write().push(Workspace { id, name, color });
+        self.workspaces.write().push(Workspace {
+            id,
+            name,
+            color,
+            tachyon_host: None,
+            tachyon_session: None,
+            neutron_root: None,
+        });
         id
+    }
+
+    pub fn workspace_set_context(
+        &self,
+        id: u32,
+        tachyon_host: Option<String>,
+        tachyon_session: Option<String>,
+        neutron_root: Option<String>,
+    ) {
+        let clean = |s: Option<String>| -> Option<String> {
+            s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        };
+        if let Some(w) = self.workspaces.write().iter_mut().find(|w| w.id == id) {
+            w.tachyon_host = clean(tachyon_host);
+            w.tachyon_session = clean(tachyon_session);
+            w.neutron_root = clean(neutron_root);
+        }
     }
 
     pub fn workspace_update(&self, id: u32, name: Option<String>, color: Option<u32>) {
@@ -1031,5 +1155,31 @@ mod tests {
         write_session_if_newer(&path, &written, 1, b"older");
         assert_eq!(std::fs::read(&path).unwrap(), b"newer");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_context_roundtrip_and_serde_compat() {
+        let legacy: Workspace = serde_json::from_str(r#"{"id":1,"name":"Work","color":123}"#).unwrap();
+        assert_eq!(legacy.tachyon_host, None);
+        assert_eq!(legacy.tachyon_session, None);
+        assert_eq!(legacy.neutron_root, None);
+
+        let st = FluxState::new();
+        st.workspace_set_context(
+            1,
+            Some(" mac-mini ".into()),
+            Some("research".into()),
+            Some("~/Github/flux".into()),
+        );
+        let ws = st.workspaces_list();
+        assert_eq!(ws[0].tachyon_host.as_deref(), Some("mac-mini"));
+        assert_eq!(ws[0].tachyon_session.as_deref(), Some("research"));
+        assert_eq!(ws[0].neutron_root.as_deref(), Some("~/Github/flux"));
+
+        st.workspace_set_context(1, Some("".into()), None, None);
+        let cleared = st.workspaces_list();
+        assert_eq!(cleared[0].tachyon_host, None);
+        assert_eq!(cleared[0].tachyon_session, None);
+        assert_eq!(cleared[0].neutron_root, None);
     }
 }

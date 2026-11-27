@@ -94,6 +94,10 @@ struct Saved {
     cert_name: String,
     expires_ms: i64,
     devices: Vec<Device>,
+    #[serde(default)]
+    relay_url: String,
+    #[serde(default)]
+    relay_enabled: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -117,6 +121,8 @@ pub struct PhoneLinkState {
     pub name: String,
     pub problem: String,
     pub devices: Vec<PhoneDevice>,
+    pub relay_enabled: bool,
+    pub relay_url: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -183,6 +189,8 @@ impl PhoneLink {
                     last_seen_ms: d.last_seen_ms,
                 })
                 .collect(),
+            relay_enabled: inner.saved.relay_enabled,
+            relay_url: inner.saved.relay_url.clone(),
         }
     }
 }
@@ -748,7 +756,7 @@ async fn glance(app: &AppHandle, tz: i32) -> serde_json::Value {
         "calendar": { "connected": calendar_connected },
         "events": events,
         "mail": { "connected": mail_connected, "unread": unread, "messages": messages },
-        "fairy": { "installed": fairy.installed, "name": fairy.name.unwrap_or_else(|| "Fairy".into()) },
+        "fairy": { "installed": fairy.installed, "name": fairy.name.unwrap_or_else(|| "Baryon".into()) },
     })
 }
 
@@ -837,6 +845,90 @@ pub fn phonelink_forget(link: State<'_, PhoneLink>, id: String) -> PhoneLinkStat
     PhoneLink::state(&inner)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RelayFrame {
+    pub nonce_b64: String,
+    pub ciphertext_b64: String,
+}
+
+/// Seal a remote Phone-Link relay command (`send_tab`, `tachyon_exec`,
+/// `files_list`) under AES-256-GCM so an external relay over LTE/5G never sees
+/// plaintext commands or URLs.
+pub fn seal_relay_frame(
+    key: &[u8; 32],
+    action: &str,
+    payload: &serde_json::Value,
+) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::Aead;
+    use aes_gcm::{Aes256Gcm, KeyInit};
+    let nonce_bytes: [u8; 12] = rand::random();
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key));
+    let plain = serde_json::to_vec(&serde_json::json!({ "action": action, "payload": payload }))
+        .map_err(|e| e.to_string())?;
+    let ct = cipher
+        .encrypt(GenericArray::from_slice(&nonce_bytes), plain.as_slice())
+        .map_err(|_| "relay seal failed".to_string())?;
+    let frame = RelayFrame {
+        nonce_b64: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce_bytes),
+        ciphertext_b64: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ct),
+    };
+    serde_json::to_vec(&frame).map_err(|e| e.to_string())
+}
+
+pub fn open_relay_frame(
+    key: &[u8; 32],
+    raw: &[u8],
+) -> Result<(String, serde_json::Value), String> {
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::Aead;
+    use aes_gcm::{Aes256Gcm, KeyInit};
+    let frame: RelayFrame =
+        serde_json::from_slice(raw).map_err(|e| format!("invalid relay frame: {e}"))?;
+    let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&frame.nonce_b64)
+        .map_err(|_| "invalid relay nonce".to_string())?;
+    if nonce.len() != 12 {
+        return Err("invalid relay nonce length".into());
+    }
+    let ct = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&frame.ciphertext_b64)
+        .map_err(|_| "invalid relay ciphertext".to_string())?;
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key));
+    let plain = cipher
+        .decrypt(GenericArray::from_slice(&nonce), ct.as_slice())
+        .map_err(|_| "relay frame authentication failed".to_string())?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&plain).map_err(|e| format!("bad relay payload: {e}"))?;
+    let action = v
+        .get("action")
+        .and_then(|s| s.as_str())
+        .ok_or("missing relay action")?
+        .to_string();
+    let payload = v.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+    Ok((action, payload))
+}
+
+#[tauri::command]
+pub fn phonelink_set_relay(
+    link: State<'_, PhoneLink>,
+    enabled: bool,
+    url: String,
+) -> Result<PhoneLinkState, String> {
+    let trimmed = url.trim().to_string();
+    if enabled
+        && !trimmed.starts_with("https://")
+        && !trimmed.starts_with("wss://")
+    {
+        return Err("Phone-Link relay URL must use https:// or wss://".into());
+    }
+    let mut inner = link.0.lock();
+    inner.saved.relay_enabled = enabled;
+    inner.saved.relay_url = trimmed;
+    PhoneLink::save(&mut inner);
+    Ok(PhoneLink::state(&inner))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,5 +982,22 @@ mod tests {
         assert_eq!(req.auth.as_deref(), Some("abc"));
         assert!(!req.origin);
         assert_eq!(req.body, b"hello");
+    }
+
+    #[test]
+    fn relay_frame_seals_actions_and_rejects_tampering() {
+        let key = [0x42u8; 32];
+        let payload = serde_json::json!({ "url": "https://hadron.dev", "cmd": "ls -la" });
+        let sealed = seal_relay_frame(&key, "send_tab", &payload).unwrap();
+        let text = String::from_utf8_lossy(&sealed);
+        assert!(!text.contains("hadron.dev"));
+        assert!(!text.contains("send_tab"));
+
+        let (action, out) = open_relay_frame(&key, &sealed).unwrap();
+        assert_eq!(action, "send_tab");
+        assert_eq!(out["url"], "https://hadron.dev");
+
+        let wrong = [0x43u8; 32];
+        assert!(open_relay_frame(&wrong, &sealed).is_err());
     }
 }

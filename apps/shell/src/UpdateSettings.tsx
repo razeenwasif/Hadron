@@ -46,7 +46,7 @@ const UpdateSettings: Component = () => {
     if (!s) return "";
     if (!s.supported) return "This build doesn't update itself: only release builds of the Mac app do.";
     if (error() || s.error) return `The last check failed: ${error() || s.error}`;
-    if (s.ready) return `Flux ${s.ready} is downloaded. It installs when you restart or quit Flux.`;
+    if (s.ready) return `Hadron ${s.ready} is downloaded. It installs when you restart or quit Hadron.`;
     if (s.checked_at) return `Up to date. Checked ${ago(s.checked_at)}.`;
     return "Not checked yet.";
   };
@@ -55,7 +55,7 @@ const UpdateSettings: Component = () => {
     <Show when={status()}>
       {(s) => (
         <>
-          <Row label={`Flux ${s().current}`} hint={hint()}>
+          <Row label={`Hadron ${s().current}`} hint={hint()}>
             <Show
               when={s().ready}
               fallback={
@@ -75,7 +75,7 @@ const UpdateSettings: Component = () => {
           </Row>
           <Row
             label="Check for updates automatically"
-            hint="A minute after launch and every six hours, from Flux's GitHub releases. Flux asks before restarting."
+            hint="A minute after launch and every six hours, from Hadron's GitHub releases. Hadron asks before restarting."
           >
             <Toggle
               on={s().auto}

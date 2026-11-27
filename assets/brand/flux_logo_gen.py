@@ -105,7 +105,9 @@ svg = f'''<?xml version="1.0" encoding="UTF-8"?>
 </svg>
 '''
 
-with open("/home/amaterasu/Flux/assets/brand/flux-icon.svg", "w") as f:
+from pathlib import Path
+out_svg = Path(__file__).resolve().parent / "flux-icon.svg"
+with open(out_svg, "w") as f:
     f.write(svg)
 
 # HTML wrapper so Chromium rasterizes the SVG at an exact 1024² with transparency

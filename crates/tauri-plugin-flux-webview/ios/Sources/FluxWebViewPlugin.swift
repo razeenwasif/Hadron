@@ -751,7 +751,7 @@ class FluxWebViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     let site = webView.url?.host ?? "This page"
     let alert = UIAlertController(
       title: "Open in another app?",
-      message: "\(site) wants to open a “\(scheme):” link outside Flux.",
+      message: "\(site) wants to open a “\(scheme):” link outside Hadron.",
       preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     alert.addAction(
@@ -1193,7 +1193,7 @@ class FluxWebViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         self.picking = nil
         guard let url = url else { return invoke.resolve() }
         guard let f = Folders.shared.add(url) else {
-          return invoke.reject("iOS didn't give Flux lasting access to that folder")
+          return invoke.reject("iOS didn't give Hadron lasting access to that folder")
         }
         invoke.resolve(f)
       }

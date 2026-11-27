@@ -32,5 +32,26 @@
 }
 .notch-right {
   justify-content: flex-start;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
+}
+.notch-media {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: auto;
+}
+.notch-btn {
+  border: 0;
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--flux-text-dim);
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.notch-btn:hover {
+  color: var(--flux-text);
+  background: rgba(255, 255, 255, 0.16);
 }

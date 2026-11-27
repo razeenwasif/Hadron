@@ -6,14 +6,17 @@ import {
   For,
   Show,
   Suspense,
+  createEffect,
   createMemo,
   createSignal,
   lazy,
+  on,
   onCleanup,
   onMount,
 } from "solid-js";
 
 import { PANE_SESSION } from "./ipc";
+import { activeWorkspace, workspaces } from "./store";
 import {
   type BlockInfo,
   type HostSummary,
@@ -189,6 +192,45 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
       unEvent?.();
     });
   });
+
+  createEffect(
+    on(
+      activeWorkspace,
+      (wsId) => {
+        const ws = workspaces().find((w) => w.id === wsId);
+        if (!ws || (!ws.tachyon_host && !ws.tachyon_session)) return;
+        void (async () => {
+          const targetHost = ws.tachyon_host || host();
+          if (targetHost && targetHost !== host()) {
+            await connectHost(targetHost);
+          }
+          const targetSess = ws.tachyon_session;
+          if (!targetSess) return;
+          let snap = snapshot();
+          let sess = snap?.sessions.find((s) => s.name === targetSess);
+          if (!sess) {
+            try {
+              await tachyonSessionNew({
+                host: targetHost,
+                name: targetSess,
+                cwd: ws.neutron_root || undefined,
+              });
+              await refreshState(targetHost, false);
+              snap = snapshot();
+              sess = snap?.sessions.find((s) => s.name === targetSess);
+            } catch {
+              /* host unreachable or session creation failed */
+            }
+          }
+          if (sess && snap) {
+            setActiveSessionId(sess.id);
+            syncSelectionFromSnapshot(snap);
+          }
+        })();
+      },
+      { defer: true },
+    ),
+  );
 
   const activeWindow = createMemo(() => {
     const snap = snapshot();

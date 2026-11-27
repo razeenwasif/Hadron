@@ -272,6 +272,21 @@ impl TaskManager {
         sys.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
         sys.process(target).map(|p| p.kill()).unwrap_or(false)
     }
+
+    /// Lightweight single-process RSS (MiB) and CPU% lookup for Tab X-Ray.
+    pub fn process_stats(&self, pid: u32) -> (Option<u64>, Option<f32>) {
+        let mut sys = self.sys.lock();
+        let target = Pid::from(pid as usize);
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            true,
+            ProcessRefreshKind::new().with_cpu().with_memory(),
+        );
+        match sys.process(target) {
+            Some(p) => (Some(p.memory() / 1_048_576), Some(p.cpu_usage())),
+            None => (None, None),
+        }
+    }
 }
 
 /// Is this a loopback interface? Named rather than inlined so the platform

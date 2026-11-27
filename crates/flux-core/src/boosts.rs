@@ -25,9 +25,64 @@ pub struct Boost {
     pub enabled: bool,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, specta::Type)]
+pub struct BoostPackView {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub description: String,
+    pub category: String,
+    pub version: u32,
+    pub css: String,
+    pub subscribed: bool,
+}
+
+pub fn curated_catalog() -> Vec<crate::plus::BoostPack> {
+    vec![
+        crate::plus::BoostPack {
+            id: "distraction-free-youtube".into(),
+            name: "Distraction-Free YouTube".into(),
+            host: "youtube.com".into(),
+            description: "Hides algorithmic Shorts shelves and sidebar clutter while keeping Search and Subscriptions.".into(),
+            category: "Focus".into(),
+            version: 1,
+            css: "ytd-reel-shelf-renderer, #related, ytd-merch-shelf-renderer { display: none !important; }\n#primary { max-width: 1100px; margin: 0 auto; }".into(),
+        },
+        crate::plus::BoostPack {
+            id: "stratus-dark-github".into(),
+            name: "Stratus GitHub".into(),
+            host: "github.com".into(),
+            description: "Crisp hairline borders and distraction-free README reading rhythm on GitHub.".into(),
+            category: "Theme".into(),
+            version: 1,
+            css: ".markdown-body { font-size: 15.5px; line-height: 1.68; }\n.Layout-sidebar { opacity: 0.92; }".into(),
+        },
+        crate::plus::BoostPack {
+            id: "clean-hacker-news".into(),
+            name: "Clean Hacker News".into(),
+            host: "news.ycombinator.com".into(),
+            description: "Comfortable reading width, airier row spacing, and softer metadata contrast.".into(),
+            category: "Reading".into(),
+            version: 1,
+            css: "table#hnmain { max-width: 820px !important; width: 92% !important; }\ntr.athing td { padding-top: 6px; padding-bottom: 2px; }\n.subtext { opacity: 0.78; }".into(),
+        },
+        crate::plus::BoostPack {
+            id: "clean-article-reader".into(),
+            name: "Clean Medium Reader".into(),
+            host: "medium.com".into(),
+            description: "Removes sticky bottom upsell banners and centers longform articles cleanly.".into(),
+            category: "Reading".into(),
+            version: 1,
+            css: "article { max-width: 720px; margin: 0 auto; line-height: 1.72; }\nfooter, [data-testid=\"close-button\"] { opacity: 0.75; }".into(),
+        },
+    ]
+}
+
 pub struct BoostStore {
     path: Option<PathBuf>,
+    packs_path: Option<PathBuf>,
     inner: RwLock<Vec<Boost>>,
+    subscribed: RwLock<Vec<crate::plus::BoostPack>>,
     next_id: AtomicU64,
 }
 
@@ -63,9 +118,25 @@ impl Default for BoostStore {
     fn default() -> Self {
         Self {
             path: None,
+            packs_path: None,
             inner: RwLock::new(Vec::new()),
+            subscribed: RwLock::new(Vec::new()),
             next_id: AtomicU64::new(1),
         }
+    }
+}
+
+impl crate::plus::BoostRegistry for BoostStore {
+    fn name(&self) -> &'static str {
+        if self.subscribed.read().is_empty() {
+            "local"
+        } else {
+            "hadron-plus-packs"
+        }
+    }
+
+    fn subscribed_packs(&self) -> Vec<crate::plus::BoostPack> {
+        self.subscribed.read().clone()
     }
 }
 
@@ -119,16 +190,41 @@ impl BoostStore {
                 set_aside(&path, &format!("couldn't be read ({e})")),
             ),
         };
+        let packs_path = path.parent().map(|d| d.join("boost-packs.json"));
+        let packs = packs_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<Vec<crate::plus::BoostPack>>(&b).ok())
+            .unwrap_or_default();
         let next = boosts.iter().map(|b| b.id).max().unwrap_or(0) + 1;
         Self {
             path: saving.then_some(path),
+            packs_path: saving.then_some(packs_path).flatten(),
             inner: RwLock::new(boosts),
+            subscribed: RwLock::new(packs),
             next_id: AtomicU64::new(next),
         }
     }
 
     pub fn list(&self) -> Vec<Boost> {
         self.inner.read().clone()
+    }
+
+    /// Collect CSS from subscribed remote boost packs (empty under OSS default
+    /// `LocalBoostRegistry`; populated by private `hadron-plus` CDN registry).
+    pub fn subscribed_css_for(
+        &self,
+        host: &str,
+        registry: &dyn crate::plus::BoostRegistry,
+    ) -> String {
+        let mut out = String::new();
+        for pack in registry.subscribed_packs() {
+            if host_matches(&pack.host, host) && !pack.css.is_empty() {
+                out.push_str(&pack.css);
+                out.push('\n');
+            }
+        }
+        out
     }
 
     pub fn for_host(&self, host: &str) -> Vec<Boost> {
@@ -140,10 +236,11 @@ impl BoostStore {
             .collect()
     }
 
-    /// Combined CSS + JS to inject for a page host (enabled boosts only).
+    /// Combined CSS + JS to inject for a page host (subscribed live packs first,
+    /// followed by manual user boosts so user tweaks always win).
     pub fn injection_for(&self, host: &str) -> (String, String) {
+        let mut css = self.subscribed_css_for(host, self);
         let g = self.inner.read();
-        let mut css = String::new();
         let mut js = String::new();
         for b in g
             .iter()
@@ -159,6 +256,94 @@ impl BoostStore {
             }
         }
         (css, js)
+    }
+
+    pub fn catalog_views(&self) -> Vec<BoostPackView> {
+        let sub = self.subscribed.read();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for pack in curated_catalog() {
+            let live = sub.iter().find(|p| p.id == pack.id);
+            let chosen = live.unwrap_or(&pack);
+            seen.insert(chosen.id.clone());
+            out.push(BoostPackView {
+                id: chosen.id.clone(),
+                name: chosen.name.clone(),
+                host: chosen.host.clone(),
+                description: chosen.description.clone(),
+                category: chosen.category.clone(),
+                version: chosen.version,
+                css: chosen.css.clone(),
+                subscribed: live.is_some(),
+            });
+        }
+        for pack in sub.iter() {
+            if seen.insert(pack.id.clone()) {
+                out.push(BoostPackView {
+                    id: pack.id.clone(),
+                    name: pack.name.clone(),
+                    host: pack.host.clone(),
+                    description: pack.description.clone(),
+                    category: pack.category.clone(),
+                    version: pack.version,
+                    css: pack.css.clone(),
+                    subscribed: true,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn set_pack_subscribed(
+        &self,
+        pack_id: &str,
+        subscribed: bool,
+    ) -> Result<Vec<BoostPackView>, String> {
+        {
+            let mut sub = self.subscribed.write();
+            if subscribed {
+                let pack = curated_catalog()
+                    .into_iter()
+                    .find(|p| p.id == pack_id)
+                    .ok_or_else(|| format!("unknown curated pack '{pack_id}'"))?;
+                if !flux_agent::css_is_inert(&pack.css) {
+                    return Err("curated pack CSS rejected: non-inert URL or import".into());
+                }
+                sub.retain(|p| p.id != pack_id);
+                sub.push(pack);
+            } else {
+                sub.retain(|p| p.id != pack_id);
+            }
+        }
+        self.persist_packs();
+        Ok(self.catalog_views())
+    }
+
+    pub fn apply_manifest(&self, packs: Vec<crate::plus::BoostPack>) -> Result<usize, String> {
+        let mut clean = Vec::new();
+        for p in packs {
+            if !flux_agent::css_is_inert(&p.css) {
+                return Err(format!("pack '{}' CSS is not inert", p.id));
+            }
+            clean.push(p);
+        }
+        let updated = {
+            let mut sub = self.subscribed.write();
+            let mut count = 0usize;
+            for incoming in clean {
+                if let Some(existing) = sub.iter_mut().find(|p| p.id == incoming.id) {
+                    if incoming.version >= existing.version {
+                        *existing = incoming;
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        if updated > 0 {
+            self.persist_packs();
+        }
+        Ok(updated)
     }
 
     /// Create (`id = None`) or update a boost; returns it.
@@ -218,6 +403,16 @@ impl BoostStore {
             );
         }
     }
+
+    fn persist_packs(&self) {
+        if let Some(path) = &self.packs_path {
+            crate::persist::queue_json_pretty(
+                path,
+                &*self.subscribed.read(),
+                crate::persist::Durability::Barrier,
+            );
+        }
+    }
 }
 
 /// The CSS a page should be showing: its own host's enabled boosts, the same
@@ -262,6 +457,36 @@ fn reinject_active(app: &AppHandle) {
 #[tauri::command]
 pub fn boosts_list(store: State<'_, BoostStore>) -> Vec<Boost> {
     store.list()
+}
+
+#[tauri::command]
+pub fn boost_packs_catalog(store: State<'_, BoostStore>) -> Vec<BoostPackView> {
+    store.catalog_views()
+}
+
+#[tauri::command]
+pub fn boost_pack_subscribe(
+    app: AppHandle,
+    store: State<'_, BoostStore>,
+    pack_id: String,
+    subscribed: bool,
+) -> Result<Vec<BoostPackView>, String> {
+    let views = store.set_pack_subscribed(&pack_id, subscribed)?;
+    reinject_active(&app);
+    Ok(views)
+}
+
+#[tauri::command]
+pub fn boost_packs_apply_manifest(
+    app: AppHandle,
+    store: State<'_, BoostStore>,
+    packs: Vec<crate::plus::BoostPack>,
+) -> Result<usize, String> {
+    let count = store.apply_manifest(packs)?;
+    if count > 0 {
+        reinject_active(&app);
+    }
+    Ok(count)
 }
 
 #[tauri::command]
@@ -606,5 +831,52 @@ mod tests {
         let css = page_css(&s, "https://gist.github.com/someone/123");
         assert!(css.contains("body{dark}") && css.contains("main{wide}"));
         assert!(!css.contains("p{ex}"));
+    }
+
+    #[test]
+    fn curated_packs_are_inert_and_subscribe_merges_without_clobbering_user_rules() {
+        let catalog = curated_catalog();
+        assert!(!catalog.is_empty());
+        for p in &catalog {
+            assert!(
+                flux_agent::css_is_inert(&p.css),
+                "pack '{}' must be inert CSS",
+                p.id
+            );
+        }
+
+        let dir = std::env::temp_dir().join(format!("flux-boosts-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BoostStore::restore(dir.join("boosts.json"));
+
+        // Manual user tweak for github.com
+        store.save(
+            None,
+            "github.com".into(),
+            "user font".into(),
+            "body{font-size:16px}".into(),
+            String::new(),
+            true,
+        );
+        let views = store.set_pack_subscribed("stratus-dark-github", true).unwrap();
+        assert!(views.iter().any(|v| v.id == "stratus-dark-github" && v.subscribed));
+
+        let (css, _) = store.injection_for("github.com");
+        let pack_at = css.find(".markdown-body").expect("pack CSS applied");
+        let user_at = css.find("body{font-size:16px}").expect("user CSS preserved");
+        assert!(pack_at < user_at, "manual user rules override curated pack");
+
+        // Manifest update bumps pack CSS while leaving manual user boost intact.
+        let mut updated_pack = catalog
+            .into_iter()
+            .find(|p| p.id == "stratus-dark-github")
+            .unwrap();
+        updated_pack.version = 2;
+        updated_pack.css = ".markdown-body { font-size: 17px; }".into();
+        assert_eq!(store.apply_manifest(vec![updated_pack]).unwrap(), 1);
+        let (css2, _) = store.injection_for("github.com");
+        assert!(css2.contains("17px") && css2.contains("body{font-size:16px}"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

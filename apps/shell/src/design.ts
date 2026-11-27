@@ -32,7 +32,7 @@ import { createSignal } from "solid-js";
 export type DesignId = "classic" | "velvet-paper" | "liquid-silk";
 
 export const DESIGNS: { id: DesignId; name: string; blurb: string }[] = [
-  { id: "classic", name: "Classic", blurb: "Flux as it has always looked; colours follow the theme" },
+  { id: "classic", name: "Classic", blurb: "Hadron as it has always looked; colours follow the theme" },
   {
     id: "velvet-paper",
     name: "Velvet Paper",

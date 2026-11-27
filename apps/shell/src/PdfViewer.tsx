@@ -1297,7 +1297,7 @@ const PdfViewer: Component<{ tabId: number }> = (props) => {
             classList={{ "pdf-mode": true, active: mode() === "notes" }}
             onClick={() => setMode("notes")}
             disabled={!ready()}
-            title="Bookmarks & comments — kept in Flux, never written into the file"
+            title="Bookmarks & comments — kept in Hadron, never written into the file"
           >
             🔖 Notes
             <Show when={bookmarks().length + comments().length > 0}>
@@ -1409,7 +1409,7 @@ const PdfViewer: Component<{ tabId: number }> = (props) => {
           <Show
             when={canOcr()}
             fallback={
-              <span class="pdf-ocr-hint" title="Flux runs the tesseract binary if it's installed">
+              <span class="pdf-ocr-hint" title="Hadron runs the tesseract binary if it's installed">
                 Install <code>tesseract</code> to read it
               </span>
             }
@@ -1750,7 +1750,7 @@ const PdfViewer: Component<{ tabId: number }> = (props) => {
             {/* Said plainly, because the Edit tools next door behave the other
                 way round and the difference matters when you hit Save. */}
             <div class="pdf-notes-note">
-              Kept in Flux for this file — never written into the PDF, so nothing here changes the document or
+              Kept in Hadron for this file — never written into the PDF, so nothing here changes the document or
               marks it unsaved.
             </div>
           </div>

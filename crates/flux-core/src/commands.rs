@@ -79,6 +79,8 @@ pub fn tab_create(
     background: Option<bool>,
     // A Tor tab (tor.rs): private, through Tor.
     tor: Option<bool>,
+    // An ephemeral Burner tab: forced private, container 0, no-referrer, WebRTC off.
+    ephemeral: Option<bool>,
 ) -> TabMeta {
     create_tab(
         &state,
@@ -88,10 +90,20 @@ pub fn tab_create(
         container,
         background.unwrap_or(false),
         tor.unwrap_or(false),
+        ephemeral.unwrap_or(false),
     )
 }
 
+pub(crate) fn normalize_internal_url(url: String) -> String {
+    if let Some(rest) = url.strip_prefix("flux://") {
+        format!("hadron://{rest}")
+    } else {
+        url
+    }
+}
+
 /// `tab_create` minus the Tauri plumbing, so it can be tested.
+#[allow(clippy::too_many_arguments)]
 fn create_tab(
     state: &FluxState,
     kind: TabKind,
@@ -100,12 +112,22 @@ fn create_tab(
     container: Option<u32>,
     background: bool,
     tor: bool,
+    ephemeral: bool,
 ) -> TabMeta {
-    let id = state.alloc_tab_id();
+    let is_private = private.unwrap_or(false) || tor || ephemeral;
+    let effective_container = if ephemeral { 0 } else { container.unwrap_or(0) };
+    let id = if matches!(kind, TabKind::Browser) && !is_private && effective_container == 0 {
+        state.take_warm_tab_id().unwrap_or_else(|| state.alloc_tab_id())
+    } else {
+        state.alloc_tab_id()
+    };
     let (url, title) = match kind {
-        // No url → the Flux start page (the frontend renders the dashboard and
-        // opens no webview for `flux://start`).
-        TabKind::Browser => (url.unwrap_or_else(|| "flux://start".into()), String::new()),
+        // No url → the Hadron start page (the frontend renders the dashboard and
+        // opens no webview for `hadron://start`).
+        TabKind::Browser => (
+            normalize_internal_url(url.unwrap_or_else(|| "hadron://start".into())),
+            String::new(),
+        ),
         // Terminal tabs carry their cwd in `url` (Files' "Open terminal here",
         // TUI launchers); Downloads only when none was given. Title mirrors
         // the shell.
@@ -135,10 +157,12 @@ fn create_tab(
         folder: None,
         custom_title: None,
         workspace: state.active_workspace(),
-        // A Tor tab is always a private one.
-        private: private.unwrap_or(false) || tor,
+        // A Tor or ephemeral Burner tab is always a private one, and Burner
+        // tabs are locked to container 0 (no shared cookie/session jar).
+        private: is_private,
         tor,
-        container: container.unwrap_or(0),
+        ephemeral,
+        container: effective_container,
     };
     state.tabs.insert(id, meta.clone());
     state.order_push(id);
@@ -175,7 +199,7 @@ pub fn tab_set_pinned(state: State<'_, FluxState>, id: TabId, pinned: bool) -> R
 pub fn tab_set_url(state: State<'_, FluxState>, id: TabId, url: String, title: Option<String>) {
     {
         if let Some(mut meta) = state.tabs.get_mut(&id) {
-            meta.url = url;
+            meta.url = normalize_internal_url(url);
             if let Some(t) = title {
                 meta.title = t;
             }
@@ -231,6 +255,12 @@ pub fn tab_close(app: AppHandle, state: State<'_, FluxState>, id: TabId) {
     state.tabs.remove(&id);
     state.dom_cache.remove(&id);
     state.order_remove(id);
+    #[cfg(desktop)]
+    if state.take_claimed_warm(id) {
+        if let Some(wv) = app.get_webview(&format!("tab-{id}")) {
+            let _ = wv.close();
+        }
+    }
     // Drop the tab's Trail pointer so its id can't seed a stale nav edge
     // (#ADR-0011). On the Trail's writer, after any visit still queued for it.
     crate::trace::write_later(&app, move |app| {
@@ -412,6 +442,18 @@ pub fn workspace_update(
     state.persist();
 }
 
+#[tauri::command]
+pub fn workspace_set_context(
+    state: State<'_, FluxState>,
+    id: u32,
+    tachyon_host: Option<String>,
+    tachyon_session: Option<String>,
+    neutron_root: Option<String>,
+) {
+    state.workspace_set_context(id, tachyon_host, tachyon_session, neutron_root);
+    state.persist();
+}
+
 /// Delete a workspace + its tabs; returns the closed tab ids (so the shell tears
 /// down their webviews).
 #[tauri::command]
@@ -548,6 +590,7 @@ mod tests {
                 None,
                 background,
                 false,
+                false,
             )
         };
         let a = open("https://a.example/", false);
@@ -572,10 +615,54 @@ mod tests {
             None,
             false,
             true,
+            false,
         );
-        assert!(tab.tor && tab.private);
-        let plain = create_tab(&state, TabKind::Browser, None, None, None, false, false);
-        assert!(!plain.tor && !plain.private);
+        assert!(tab.tor && tab.private && !tab.ephemeral);
+        let plain = create_tab(
+            &state,
+            TabKind::Browser,
+            None,
+            None,
+            None,
+            false,
+            false,
+            false,
+        );
+        assert!(!plain.tor && !plain.private && !plain.ephemeral);
+    }
+
+    #[test]
+    fn an_ephemeral_tab_forces_private_and_default_container() {
+        let state = FluxState::new();
+        let tab = create_tab(
+            &state,
+            TabKind::Browser,
+            Some("https://burner.example/".into()),
+            Some(false),
+            Some(3),
+            false,
+            false,
+            true,
+        );
+        assert!(tab.ephemeral && tab.private && !tab.tor);
+        assert_eq!(tab.container, 0);
+    }
+
+    #[test]
+    fn warm_pool_only_serves_standard_default_container_browser_tabs() {
+        let state = FluxState::new();
+        state.set_warm_tab_id(99);
+        // Terminal/Private/Burner/Container tabs never consume the standard warm webview.
+        let p = create_tab(&state, TabKind::Browser, None, Some(true), None, false, false, false);
+        assert_ne!(p.id, 99);
+        let t = create_tab(&state, TabKind::Terminal, None, None, None, false, false, false);
+        assert_ne!(t.id, 99);
+        // Standard default-container browser tab claims it once.
+        let b1 = create_tab(&state, TabKind::Browser, None, None, None, false, false, false);
+        assert_eq!(b1.id, 99);
+        assert!(state.take_claimed_warm(99));
+        let b2 = create_tab(&state, TabKind::Browser, None, None, None, false, false, false);
+        assert_ne!(b2.id, 99);
     }
 
     #[test]
@@ -588,6 +675,7 @@ mod tests {
                 url.map(str::to_string),
                 None,
                 None,
+                false,
                 false,
                 false,
             )
@@ -608,6 +696,7 @@ mod tests {
                 Some("https://x.example/".into()),
                 None,
                 None,
+                false,
                 false,
                 false,
             )

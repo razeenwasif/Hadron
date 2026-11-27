@@ -25,7 +25,7 @@ export const TrafficLights: Component = () => (
 export const TitleBar: Component = () => (
   <header class="titlebar" data-tauri-drag-region="deep">
     <TrafficLights />
-    <span class="titlebar-title">{activeTab()?.title || "Flux"}</span>
+    <span class="titlebar-title">{activeTab()?.title || "Hadron"}</span>
   </header>
 );
 

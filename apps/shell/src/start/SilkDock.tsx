@@ -15,7 +15,7 @@ import { runShellAction, shellActionOpen, type ShellAction } from "../shellActio
 const TOOLS: { action: ShellAction; icon: IconName; label: string; agent?: boolean }[] = [
   { action: "toggle-terminal", icon: "terminal", label: "Terminal" },
   { action: "toggle-editor", icon: "editor", label: "Editor" },
-  { action: "toggle-agent", icon: "agent", label: "Flux Agent", agent: true },
+  { action: "toggle-agent", icon: "agent", label: "Hadron Agent", agent: true },
   { action: "toggle-files", icon: "files", label: "Files" },
   { action: "toggle-notebook", icon: "notebook", label: "Notebook" },
 ];

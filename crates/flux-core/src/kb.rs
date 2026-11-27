@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -201,6 +201,22 @@ pub struct KbRecentItem {
     pub snippet: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct MemoryCitation {
+    pub source: String,
+    pub title: String,
+    pub url: String,
+    pub excerpt: String,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+pub struct MemoryComparison {
+    pub query: String,
+    pub summary: String,
+    pub citations: Vec<MemoryCitation>,
+}
+
 /// Relevance floor for the ambient Connections rail.
 ///
 /// Deliberately lower than a search cutoff: the query here is ~2400 characters
@@ -286,13 +302,8 @@ pub struct KbStore {
     data: Arc<RwLock<KbData>>,
     initialized: Arc<std::sync::Once>,
     indexing: Arc<AtomicBool>,
-    /// One `persist` at a time, snapshot through last rename: interleaved, one
-    /// call's sidecar can land beside the other's JSON, and `hydrate` refuses
-    /// that pair along with the whole corpus.
+    dwell_secs: Arc<AtomicU64>,
     persist_lock: Arc<parking_lot::Mutex<()>>,
-    /// source → doc ids purged by `remove_docs` this session. A build that took
-    /// its corpus before the purge must not merge them back. Web doc ids are
-    /// visit ids, never reused, so this only ever names forgotten pages.
     forgotten: Arc<parking_lot::Mutex<HashMap<String, std::collections::HashSet<String>>>>,
 }
 
@@ -357,6 +368,7 @@ impl Default for KbStore {
             data: Arc::new(RwLock::new(KbData::default())),
             initialized: Arc::new(std::sync::Once::new()),
             indexing: Arc::new(AtomicBool::new(false)),
+            dwell_secs: Arc::new(AtomicU64::new(20)),
             persist_lock: Arc::default(),
             forgotten: Arc::default(),
         }
@@ -364,6 +376,184 @@ impl Default for KbStore {
 }
 
 impl KbStore {
+    pub fn dwell_threshold(&self) -> u64 {
+        self.dwell_secs.load(Ordering::Relaxed)
+    }
+
+    pub fn set_dwell_threshold(&self, secs: u64) {
+        self.dwell_secs.store(secs.clamp(1, 3600), Ordering::Relaxed);
+    }
+
+    /// Record a settled page into local Living Memory once dwell threshold is met.
+    pub fn record_reading_page(&self, url: &str, title: &str, text: &str, dwell_secs: u64) -> bool {
+        if dwell_secs < self.dwell_threshold() || text.trim().len() < 200 {
+            return false;
+        }
+        let clean_url = url.trim();
+        if clean_url.is_empty() {
+            return false;
+        }
+        self.hydrate();
+        let chunks: Vec<String> = chunk_text(text)
+            .into_iter()
+            .filter(|c| !c.trim().is_empty())
+            .collect();
+        if chunks.is_empty() {
+            return false;
+        }
+        let target_embedder = {
+            let d = self.data.read();
+            if d.chunks.is_empty() {
+                Embedder::Hash
+            } else {
+                d.embedder
+            }
+        };
+        let Some(vecs) = embedding::embed_batch(&chunks, target_embedder) else {
+            return false;
+        };
+        if vecs.len() != chunks.len() || vecs.is_empty() {
+            return false;
+        }
+
+        let clean_title = if title.trim().is_empty() {
+            clean_url
+        } else {
+            title.trim()
+        };
+        let mut d = self.data.write();
+        if !d.chunks.is_empty() && d.embedder != target_embedder {
+            return false;
+        }
+        d.embedder = target_embedder;
+        let expected_dim = d.vecs.dim();
+        if expected_dim != 0 && vecs.iter().any(|v| v.len() != expected_dim) {
+            return false;
+        }
+        d.retain_chunks(|c| c.doc_id != clean_url);
+        d.docs.retain(|doc| doc.doc_id != clean_url);
+
+        let indexed_at = now_ms();
+        let mut added = 0usize;
+        for (ord, (chunk, emb)) in chunks.into_iter().zip(vecs.into_iter()).enumerate() {
+            if !d.vecs.push(&emb) {
+                continue;
+            }
+            d.chunks.push(KbChunk {
+                source: "web".into(),
+                doc_id: clean_url.to_string(),
+                title: clean_title.to_string(),
+                path: clean_url.to_string(),
+                ord,
+                text: chunk,
+                legacy_embedding: Vec::new(),
+                embedder: target_embedder,
+            });
+            added += 1;
+        }
+        if added == 0 {
+            return false;
+        }
+        d.docs.push(KbDoc {
+            source: "web".into(),
+            doc_id: clean_url.to_string(),
+            title: clean_title.to_string(),
+            path: clean_url.to_string(),
+            mtime: indexed_at,
+            n_chunks: added,
+            indexed_at,
+        });
+        d.generation += 1;
+        debug_assert!(d.paired());
+        drop(d);
+        self.persist();
+        true
+    }
+
+    /// Multi-source comparative query over Living Memory returning ranked citations
+    /// across distinct documents plus a concise comparative summary.
+    pub fn compare_memory(&self, query: &str, k: usize) -> Result<MemoryComparison, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Err("empty memory query".into());
+        }
+        self.hydrate();
+        let limit = k.clamp(2, 16);
+        let mut hits = self.query(q, limit * 2, None).unwrap_or_default();
+        if hits.is_empty() {
+            let terms: Vec<String> = q
+                .split_whitespace()
+                .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase())
+                .filter(|t| t.len() >= 2)
+                .collect();
+            let d = self.data.read();
+            let mut scored: Vec<(usize, &KbChunk)> = d
+                .chunks
+                .iter()
+                .filter_map(|c| {
+                    let hay = format!("{} {}", c.title, c.text).to_ascii_lowercase();
+                    let matches = terms.iter().filter(|t| hay.contains(t.as_str())).count();
+                    (matches > 0).then_some((matches, c))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0));
+            hits = scored
+                .into_iter()
+                .take(limit * 2)
+                .map(|(m, c)| KbHit {
+                    source: c.source.clone(),
+                    doc_id: c.doc_id.clone(),
+                    title: c.title.clone(),
+                    path: c.path.clone(),
+                    snippet: snippet(&c.text, 240),
+                    score: ((m * 100) / terms.len().max(1)).min(100) as u32,
+                })
+                .collect();
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut citations = Vec::new();
+        for h in hits {
+            let key = if h.path.is_empty() { h.doc_id.clone() } else { h.path.clone() };
+            if seen.insert(key.clone()) {
+                citations.push(MemoryCitation {
+                    source: h.source,
+                    title: h.title,
+                    url: key,
+                    excerpt: h.snippet,
+                    score: (h.score as f32) / 100.0,
+                });
+                if citations.len() >= limit {
+                    break;
+                }
+            }
+        }
+
+        let summary = if citations.is_empty() {
+            format!(
+                "No stored passages matched \"{q}\" yet. Read pages for at least {}s or reindex your notes.",
+                self.dwell_threshold()
+            )
+        } else {
+            let lines: Vec<String> = citations
+                .iter()
+                .enumerate()
+                .map(|(i, c)| format!("[{}] {}: {}", i + 1, c.title, c.excerpt))
+                .collect();
+            format!(
+                "Synthesized {} sources from Living Memory for \"{q}\":\n\n{}",
+                citations.len(),
+                lines.join("\n\n")
+            )
+        };
+
+        Ok(MemoryComparison {
+            query: q.to_string(),
+            summary,
+            citations,
+        })
+    }
+
     pub fn empty(path: PathBuf) -> Self {
         KbStore {
             path: Some(path),
@@ -1786,6 +1976,38 @@ SAVED NOTE:\n{saved}\n\nRELATED NOTES:\n{sources}",
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn kb_record_reading(
+    kb: State<'_, KbStore>,
+    url: String,
+    title: String,
+    text: String,
+    dwell_secs: u64,
+) -> Result<bool, String> {
+    let kb = (*kb).clone();
+    tauri::async_runtime::spawn_blocking(move || kb.record_reading_page(&url, &title, &text, dwell_secs))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn kb_set_dwell_secs(kb: State<'_, KbStore>, secs: u64) -> u64 {
+    kb.set_dwell_threshold(secs);
+    kb.dwell_threshold()
+}
+
+#[tauri::command]
+pub async fn kb_memory_compare(
+    kb: State<'_, KbStore>,
+    query: String,
+    k: Option<usize>,
+) -> Result<MemoryComparison, String> {
+    let kb = (*kb).clone();
+    tauri::async_runtime::spawn_blocking(move || kb.compare_memory(&query, k.unwrap_or(6)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Build the grounded prompt: instructions + numbered source excerpts + question.
 fn build_prompt(query: &str, hits: &[KbHit]) -> String {
     let mut ctx = String::new();
@@ -3097,5 +3319,48 @@ mod tests {
         drop(d);
         assert!(!KbStore::prev_vectors_path(&index).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn living_memory_records_settled_articles_and_compares_with_citations() {
+        let kb = KbStore::default();
+        let body = |topic: &str| {
+            format!(
+                "{topic} — {} Detailed analysis of isolating browser scripting worlds and zero-knowledge storage.",
+                "word ".repeat(55)
+            )
+        };
+        assert!(!kb.record_reading_page(
+            "https://skip.example/",
+            "Skimmed Page",
+            &body("Skimmed quantum notes"),
+            5
+        ));
+        assert!(kb.record_reading_page(
+            "https://webkit.example/worlds",
+            "WebKit Worlds",
+            &body("WKContentWorld isolates extension scripts from page globals."),
+            25
+        ));
+        assert!(kb.record_reading_page(
+            "https://rust.example/sandbox",
+            "Rust Sandboxing",
+            &body("Capabilities broker enforces explicit host permissions."),
+            30
+        ));
+        assert!(kb.record_reading_page(
+            "https://sync.example/crypto",
+            "Encrypted Sync",
+            &body("Argon2id and AES-GCM keep remote storage zero-knowledge."),
+            22
+        ));
+
+        let cmp = kb.compare_memory("isolating browser scripting", 6).unwrap();
+        assert_eq!(cmp.citations.len(), 3);
+        let urls: Vec<&str> = cmp.citations.iter().map(|c| c.url.as_str()).collect();
+        assert!(urls.contains(&"https://webkit.example/worlds"));
+        assert!(urls.contains(&"https://rust.example/sandbox"));
+        assert!(urls.contains(&"https://sync.example/crypto"));
+        assert!(!urls.contains(&"https://skip.example/"));
     }
 }

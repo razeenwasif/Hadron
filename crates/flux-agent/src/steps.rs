@@ -68,6 +68,15 @@ pub struct PageFacts {
     pub target: Option<TargetFacts>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionCapability {
+    #[default]
+    ReadOnly,
+    PageMutate,
+    Sensitive,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum StepKind {
@@ -80,6 +89,8 @@ pub enum StepKind {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, specta::Type)]
 pub struct StepGuard {
     pub kind: StepKind,
+    #[serde(default)]
+    pub capability: ActionCapability,
     /// Why it's that kind, in a few words.
     pub why: String,
     /// What it's for: what a fresh look at the page has to show.
@@ -417,11 +428,41 @@ fn fingerprint(t: Option<&TargetFacts>) -> String {
     }
 }
 
+fn origin_key(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let s = scheme.to_ascii_lowercase();
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let host_port = auth.rsplit('@').next()?.to_ascii_lowercase();
+    if host_port.is_empty() {
+        return None;
+    }
+    let normalized = match s.as_str() {
+        "http" => host_port.strip_suffix(":80").unwrap_or(&host_port).to_string(),
+        "https" => host_port.strip_suffix(":443").unwrap_or(&host_port).to_string(),
+        _ => host_port,
+    };
+    Some((s, normalized))
+}
+
+fn is_cross_origin_or_insecure(page_url: &str, href: &str) -> bool {
+    let Some((hs, ho)) = origin_key(href) else {
+        return false;
+    };
+    if hs == "http" && !ho.starts_with("127.") && ho != "localhost" && !ho.starts_with("[::1]") {
+        return true;
+    }
+    if let Some((ps, po)) = origin_key(page_url) {
+        return ps != hs || po != ho;
+    }
+    false
+}
+
 /// What a planned step is, on a page at `page_url`, given what Flux read about
 /// its target (`None` when it couldn't look: then every click asks).
 pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts>) -> StepGuard {
     let mut g = StepGuard {
         kind: StepKind::Read,
+        capability: ActionCapability::ReadOnly,
         why: String::new(),
         effect: String::new(),
         blocked: None,
@@ -435,6 +476,7 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
         return g;
     }
     if let Some(kind) = sensitive_site(page_url) {
+        g.capability = ActionCapability::Sensitive;
         g.blocked = Some(format!("Flux's agent doesn't act on {kind} sites"));
         return g;
     }
@@ -455,16 +497,19 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
         }
         AgentAction::Type { text, .. } => {
             if let Some(field) = facts.and_then(sensitive_field) {
+                g.capability = ActionCapability::Sensitive;
                 g.blocked = Some(format!("Flux's agent never types into {field}"));
                 return g;
             }
             g.kind = StepKind::Draft;
+            g.capability = ActionCapability::PageMutate;
             g.why = "fills in a field".into();
             g.effect = format!("the field holds “{}”", short(text, 40));
         }
         AgentAction::Click { reason, .. } => {
             let Some(t) = facts else {
                 g.kind = StepKind::Commit;
+                g.capability = ActionCapability::Sensitive;
                 g.why = "Flux couldn't look at what it clicks".into();
                 g.effect = "the page changes".into();
                 g.preview = format!("Click: {}", short(reason, 80));
@@ -472,6 +517,7 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
             };
             if !t.href.is_empty() {
                 if let Some(kind) = sensitive_site(&t.href) {
+                    g.capability = ActionCapability::Sensitive;
                     g.blocked = Some(format!("it leads to a {kind} site"));
                     return g;
                 }
@@ -480,6 +526,7 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
             // (#104: the click script refuses them too, on the live label).
             let lower = t.label.to_lowercase();
             if let Some(term) = crate::DESTRUCTIVE_TERMS.iter().find(|w| lower.contains(*w)) {
+                g.capability = ActionCapability::Sensitive;
                 g.blocked = Some(format!("“{term}” is yours to do: Flux never clicks it"));
                 return g;
             }
@@ -491,6 +538,7 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
             };
             if t.submits || commit_word(&t.label).is_some() {
                 g.kind = StepKind::Commit;
+                g.capability = ActionCapability::Sensitive;
                 g.why = match commit_word(&t.label) {
                     Some(w) => format!("labelled “{w}”"),
                     None => "sends a form".into(),
@@ -514,11 +562,18 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
                         )
                     }
                 );
+            } else if !t.href.is_empty() && is_cross_origin_or_insecure(page_url, &t.href) {
+                g.kind = StepKind::Commit;
+                g.capability = ActionCapability::Sensitive;
+                g.why = "opens a different origin or non-HTTPS link".into();
+                g.effect = format!("the page moves to {}", place(&t.href));
+                g.preview = format!("Open external link “{named}” → {}", place(&t.href));
             } else if !t.href.is_empty() {
                 g.why = "follows a link".into();
                 g.effect = format!("the page moves to {}", place(&t.href));
             } else if benign_control(t) {
                 g.kind = StepKind::Draft;
+                g.capability = ActionCapability::PageMutate;
                 g.why = "a control that sends nothing".into();
                 g.effect = "the page changes".into();
             } else {
@@ -526,6 +581,7 @@ pub fn classify(action: &AgentAction, page_url: &str, facts: Option<&TargetFacts
                 // of commit words can't know every way to say "revoke", and an
                 // icon button may have no words at all.
                 g.kind = StepKind::Commit;
+                g.capability = ActionCapability::Sensitive;
                 g.why = if t.label.is_empty() {
                     "a button with no name Flux can read".into()
                 } else {
@@ -986,6 +1042,21 @@ mod tests {
 
         let blind = PageFacts::default();
         assert!(!verify(&cl, &blind, &blind).verified);
+    }
+
+    #[test]
+    fn cross_origin_and_insecure_clicks_require_sensitive_approval() {
+        let (a, mut t) = click("External");
+        t.tag = "a".into();
+        t.href = "https://other.example/auth".into();
+        let g = classify(&a, "https://app.example/home", Some(&t));
+        assert_eq!(g.kind, StepKind::Commit);
+        assert_eq!(g.capability, ActionCapability::Sensitive);
+
+        t.href = "http://app.example/legacy".into();
+        let g2 = classify(&a, "https://app.example/home", Some(&t));
+        assert_eq!(g2.kind, StepKind::Commit);
+        assert_eq!(g2.capability, ActionCapability::Sensitive);
     }
 
     #[test]

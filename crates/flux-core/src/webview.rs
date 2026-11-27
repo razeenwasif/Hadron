@@ -30,6 +30,14 @@ pub(crate) fn is_app_origin(u: &tauri::Url) -> bool {
             && u.port() == Some(1420))
 }
 
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+pub struct PoolStats {
+    pub ready: bool,
+    pub hits: u64,
+    pub misses: u64,
+    pub last_attach_us: u64,
+}
+
 #[cfg(desktop)]
 mod real {
     use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
@@ -92,6 +100,172 @@ mod real {
     /// vs login forms, offers a vault-generated strong password (saved on submit)
     /// or one-click autofill via the fluxtab vault_* page commands.
     const PASSWORDS_JS: &str = include_str!("../assets/passwords.js");
+
+    /// JS-surface Lockdown hardening script injected when a tab opens under
+    /// `HardeningLevel::Lockdown` (`engine-adaptive-jit`): disables WebAssembly,
+    /// WebGL/WebGPU contexts, and remote FontFace loading.
+    const LOCKDOWN_JS: &str = r#"(function(){
+try{Object.defineProperty(window,"WebAssembly",{value:undefined,configurable:false,writable:false});}catch(_){}
+try{if("gpu" in navigator)Object.defineProperty(navigator,"gpu",{value:undefined,configurable:false});}catch(_){}
+try{window.FontFace=function(){throw new DOMException("Blocked in Lockdown mode","SecurityError");};}catch(_){}
+var blockGl=function(proto){if(!proto||!proto.getContext)return;var orig=proto.getContext;proto.getContext=function(t){var s=String(t||"").toLowerCase();if(s==="webgl"||s==="webgl2"||s==="experimental-webgl"||s==="webgpu")return null;return orig.apply(this,arguments);};};
+blockGl(window.HTMLCanvasElement&&HTMLCanvasElement.prototype);
+blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
+})();"#;
+
+    #[cfg(target_os = "macos")]
+    pub(crate) unsafe fn apply_lockdown(wk: *mut objc::runtime::Object, on: bool) {
+        use objc::runtime::{Object, BOOL, NO, YES};
+        use objc::{msg_send, sel, sel_impl};
+        if wk.is_null() {
+            return;
+        }
+        let config: *mut Object = msg_send![wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut Object = msg_send![config, defaultWebpagePreferences];
+        if prefs.is_null() {
+            return;
+        }
+        let s = sel!(setLockdownModeEnabled:);
+        let can: BOOL = msg_send![prefs, respondsToSelector: s];
+        if can != NO {
+            let flag: BOOL = if on { YES } else { NO };
+            let _: () = msg_send![prefs, setLockdownModeEnabled: flag];
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) unsafe fn configure_web_compat(wk: *mut objc::runtime::Object) {
+        use objc::runtime::{Object, BOOL, NO, YES};
+        use objc::{msg_send, sel, sel_impl};
+        if wk.is_null() {
+            return;
+        }
+        let config: *mut Object = msg_send![wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let pip_sel = sel!(setAllowsPictureInPictureMediaPlayback:);
+        let has_pip: BOOL = msg_send![config, respondsToSelector: pip_sel];
+        if has_pip != NO {
+            let _: () = msg_send![config, setAllowsPictureInPictureMediaPlayback: YES];
+        }
+        let air_sel = sel!(setAllowsAirPlayForMediaPlayback:);
+        let has_air: BOOL = msg_send![config, respondsToSelector: air_sel];
+        if has_air != NO {
+            let _: () = msg_send![config, setAllowsAirPlayForMediaPlayback: YES];
+        }
+        let prefs: *mut Object = msg_send![config, preferences];
+        if !prefs.is_null() {
+            let fs_sel = sel!(setElementFullscreenEnabled:);
+            let has_fs: BOOL = msg_send![prefs, respondsToSelector: fs_sel];
+            if has_fs != NO {
+                let _: () = msg_send![prefs, setElementFullscreenEnabled: YES];
+            }
+            let pref_pip = sel!(_setAllowsPictureInPictureMediaPlayback:);
+            let has_pref_pip: BOOL = msg_send![prefs, respondsToSelector: pref_pip];
+            if has_pref_pip != NO {
+                let _: () = msg_send![prefs, _setAllowsPictureInPictureMediaPlayback: YES];
+            }
+            let wa_sel = sel!(_setWebAuthenticationEnabled:);
+            let has_wa: BOOL = msg_send![prefs, respondsToSelector: wa_sel];
+            if has_wa != NO {
+                let _: () = msg_send![prefs, _setWebAuthenticationEnabled: YES];
+            }
+        }
+    }
+
+    fn trusted_hosts(app: &AppHandle) -> Vec<String> {
+        let mut hosts = Vec::new();
+        if let Some(st) = app.try_state::<crate::state::FluxState>() {
+            for t in st.tabs.iter() {
+                if t.pinned {
+                    if let Ok(u) = Url::parse(&t.url) {
+                        if let Some(h) = u.host_str() {
+                            hosts.push(h.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(bm) = app.try_state::<crate::bookmarks::BookmarkStore>() {
+            for b in bm.list() {
+                if let Ok(u) = Url::parse(&b.url) {
+                    if let Some(h) = u.host_str() {
+                        hosts.push(h.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+        hosts
+    }
+
+    /// Schedule the background warm webview pool +3s after boot so cold start stays unaffected.
+    pub fn schedule_warm_pool(app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            replenish_warm_pool(app);
+        });
+    }
+
+    fn replenish_warm_pool(app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            use std::sync::atomic::Ordering;
+            let Some(st) = app.try_state::<crate::state::FluxState>() else {
+                return;
+            };
+            if st.warm_tab_id.load(Ordering::Acquire) != 0 {
+                return;
+            }
+            if app.get_window(CHROME_WINDOW).is_none() {
+                return;
+            }
+            let warm_id = st.alloc_tab_id();
+            let res = open_tab_webview_inner(
+                &app,
+                warm_id,
+                "about:blank",
+                Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                Opener::Warm,
+            );
+            match res {
+                Ok(true) => {
+                    if st
+                        .warm_tab_id
+                        .compare_exchange(0, warm_id, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        if let Some(wv) = app.get_webview(&label(warm_id)) {
+                            let _ = wv.close();
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(wv) = app.get_webview(&label(warm_id)) {
+                        let _ = wv.close();
+                    }
+                }
+            }
+        });
+    }
+
+    #[tauri::command]
+    pub fn webview_pool_stats(state: tauri::State<'_, crate::state::FluxState>) -> super::PoolStats {
+        use std::sync::atomic::Ordering;
+        super::PoolStats {
+            ready: state.warm_tab_id.load(Ordering::Acquire) != 0,
+            hits: state.pool_hits.load(Ordering::Relaxed),
+            misses: state.pool_misses.load(Ordering::Relaxed),
+            last_attach_us: state.last_attach_us.load(Ordering::Relaxed),
+        }
+    }
 
     /// The live page toggles, for a tab's newly loaded document: through the
     /// setters darkmode.js, nav.js and shortcuts.js define, and the flag
@@ -332,6 +506,8 @@ mod real {
         /// Setup, before the shell exists (boot.rs). Shown only when `visible`,
         /// and kept track of until the shell takes it over ([`early_handoff`]).
         Boot { visible: bool },
+        /// Background pre-warmed `about:blank` child webview ready for instant tab creation.
+        Warm,
     }
 
     /// The page setup opened (boot.rs), from its creation until the shell is
@@ -405,9 +581,21 @@ mod real {
         at: Bounds,
         opener: Opener,
     ) -> Result<bool, String> {
-        if app.get_webview(&label(tab_id)).is_some() {
-            return Ok(false);
-        }
+        open_tab_webview_inner(app, tab_id, url, at, opener)
+    }
+
+    fn open_tab_webview_inner(
+        app: &AppHandle,
+        tab_id: TabId,
+        url: &str,
+        at: Bounds,
+        opener: Opener,
+    ) -> Result<bool, String> {
+        let is_warm_build = matches!(opener, Opener::Warm);
+        let claimed_warm = !is_warm_build
+            && app
+                .try_state::<crate::state::FluxState>()
+                .is_some_and(|s| s.take_claimed_warm(tab_id));
         let Bounds {
             x,
             y,
@@ -418,13 +606,64 @@ mod real {
             .get_window(CHROME_WINDOW)
             .ok_or("chrome window missing")?;
         let target = parse_url(url)?;
-        // A tab waking from a discard opens hidden: the shell paints its
-        // snapshot until the page draws, then shows it (tabsleep.rs).
         let waking = matches!(opener, Opener::Shell) && crate::tabsleep::opens_hidden(tab_id);
         let (visible, early) = match opener {
             Opener::Shell => (!waking, false),
             Opener::Boot { visible } => (visible, true),
+            Opener::Warm => (false, false),
         };
+        let lockdown = !is_warm_build
+            && app
+                .try_state::<crate::shields::ShieldsState>()
+                .is_some_and(|s| {
+                    s.effective_hardening(target.as_str(), &trusted_hosts(app))
+                        == crate::shields::HardeningLevel::Lockdown
+                });
+
+        if claimed_warm {
+            if let Some(child) = app.get_webview(&label(tab_id)) {
+                let t0 = std::time::Instant::now();
+                if let Some(np) = app.try_state::<std::sync::Arc<crate::netproxy::NetProxyState>>() {
+                    np.note_navigation(tab_id, target.as_str());
+                }
+                #[cfg(target_os = "macos")]
+                let _ = child.with_webview(move |p| unsafe {
+                    configure_web_compat(p.inner() as _);
+                    if lockdown {
+                        apply_lockdown(p.inner() as _, true);
+                    }
+                });
+                child.navigate(target).map_err(|e| e.to_string())?;
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let _ = child.set_position(LogicalPosition::new(x, y));
+                let _ = child.set_size(LogicalSize::new(width.max(0.0), height.max(0.0)));
+                round_webview(&child, width, height, scale);
+                if visible {
+                    let _ = child.show();
+                    let _ = child.set_focus();
+                } else {
+                    let _ = child.hide();
+                }
+                if let Some(st) = app.try_state::<crate::state::FluxState>() {
+                    st.pool_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    st.last_attach_us.store(
+                        t0.elapsed().as_micros() as u64,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                }
+                replenish_warm_pool(app.clone());
+                return Ok(true);
+            }
+        }
+
+        if app.get_webview(&label(tab_id)).is_some() {
+            return Ok(false);
+        }
+        if !is_warm_build && matches!(opener, Opener::Shell) {
+            if let Some(st) = app.try_state::<crate::state::FluxState>() {
+                st.pool_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
 
         // Init script runs before page scripts: stamp the tab id, capture.js, the
         // app keyboard-shortcut forwarder (#18), the hibernation state helpers (#45),
@@ -460,7 +699,23 @@ mod real {
             ""
         };
         let keys_flag = keys_flag(app);
-        let mut scripts = ALWAYS.to_vec();
+        let tab_nonce = app
+            .try_state::<crate::state::FluxState>()
+            .map(|s| s.mint_tab_nonce(tab_id))
+            .unwrap_or_default();
+        let nonce_lit = serde_json::to_string(&tab_nonce).unwrap_or_else(|_| "\"\"".into());
+        let capture_js = CAPTURE_JS.replace("\"__FLUX_NONCE__\"", &nonce_lit);
+        let newtab_js = NEWTAB_JS.replace("\"__FLUX_NONCE__\"", &nonce_lit);
+        let mut scripts: Vec<(&str, &str)> = ALWAYS
+            .iter()
+            .copied()
+            .filter(|(name, _)| !cfg!(target_os = "macos") || *name != "darkmode")
+            .map(|(name, src)| match name {
+                "capture" => (name, capture_js.as_str()),
+                "newtab" => (name, newtab_js.as_str()),
+                _ => (name, src),
+            })
+            .collect();
         scripts.extend(optional_scripts(optional_now(app, tab_id)));
         let init = top_frame_only(format!(
             "window.__FLUX_TAB_ID__ = {tab_id};\n{dark_flag}{nav_flag}{macro_flag}{keys_flag}{}",
@@ -469,14 +724,36 @@ mod real {
 
         // Private tabs (#59) use an in-memory session; container tabs (#59) get an
         // isolated cookie/storage jar: a per-container data dir, or on macOS a
-        // per-container data store.
-        let (private, container, tor) = app
+        // per-container data store. Burner (`ephemeral`) tabs force private +
+        // container 0 + no-referrer + WebRTC off.
+        let (private, container, tor, ephemeral) = app
             .try_state::<crate::state::FluxState>()
-            .and_then(|s| s.tabs.get(&tab_id).map(|t| (t.private, t.container, t.tor)))
-            .unwrap_or((false, 0, false));
+            .and_then(|s| {
+                s.tabs.get(&tab_id).map(|t| {
+                    (
+                        t.private || t.tor || t.ephemeral,
+                        if t.ephemeral { 0 } else { t.container },
+                        t.tor,
+                        t.ephemeral,
+                    )
+                })
+            })
+            .unwrap_or((false, 0, false, false));
+        let tor_port = if tor {
+            if !crate::tor::supported() {
+                return Err("Tor tabs need macOS 14 or later".into());
+            }
+            Some(crate::tor::port().ok_or(
+                "Tor isn't running on this Mac: start it (brew services start tor) or open Tor Browser",
+            )?)
+        } else {
+            None
+        };
         let app_for_load = app.clone();
         let app_for_title = app.clone();
         let app_for_nav = app.clone();
+        #[cfg(target_os = "macos")]
+        let app_for_dl = app.clone();
         // A Tor tab is on its way to this site from here on, before its first
         // page commits: the core mustn't contact it meanwhile (net.rs, #209).
         if tor {
@@ -495,12 +772,21 @@ mod real {
                 if super::is_app_origin(u) {
                     return false;
                 }
+                if let Some(port) = tor_port {
+                    if !crate::tor::is_alive_cached(port) {
+                        let _ = app_for_nav.emit("flux://tor-down", (tab_id, u.as_str()));
+                        return false;
+                    }
+                }
                 let blocked = app_for_nav
                     .try_state::<crate::focus::FocusState>()
                     .and_then(|f| f.blocks(u.as_str()));
                 if let Some(site) = blocked {
                     let _ = app_for_nav.emit("flux://focus-blocked", (tab_id, u.as_str(), site));
                     return false;
+                }
+                if let Some(np) = app_for_nav.try_state::<std::sync::Arc<crate::netproxy::NetProxyState>>() {
+                    np.note_navigation(tab_id, u.as_str());
                 }
                 true
             })
@@ -526,6 +812,60 @@ mod real {
                 }
                 let _ = app_for_title.emit("flux://tab-title", (tab_id, url.as_str(), title));
             });
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.on_download(move |_wv, event| {
+                use tauri::webview::DownloadEvent;
+                match event {
+                    DownloadEvent::Requested { url, destination } => {
+                        let dir = app_for_dl
+                            .path()
+                            .download_dir()
+                            .unwrap_or_else(|_| {
+                                let home = std::env::var_os("HOME")
+                                    .map(std::path::PathBuf::from)
+                                    .unwrap_or_else(std::env::temp_dir);
+                                home.join("Downloads")
+                            });
+                        let _ = std::fs::create_dir_all(&dir);
+                        let url_seg = url
+                            .path_segments()
+                            .and_then(|mut s| s.next_back())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("download");
+                        let suggested = destination
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(url_seg);
+                        let final_path = crate::downloads::unique_download_path(&dir, suggested);
+                        let fname = final_path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("download")
+                            .to_string();
+                        let path_str = final_path.to_string_lossy().into_owned();
+                        *destination = final_path;
+                        if let Some(dl) = app_for_dl.try_state::<crate::downloads::DownloadState>() {
+                            let id = dl.add(url.to_string(), fname, path_str, 0);
+                            let _ = app_for_dl.emit("flux://download-updated", id);
+                        }
+                        true
+                    }
+                    DownloadEvent::Finished { url, path, success } => {
+                        if let Some(dl) = app_for_dl.try_state::<crate::downloads::DownloadState>() {
+                            if let Some(id) =
+                                dl.finish_by_path_or_url(path.as_deref(), url.as_str(), success)
+                            {
+                                let _ = app_for_dl.emit("flux://download-updated", id);
+                            }
+                        }
+                        true
+                    }
+                    _ => true,
+                }
+            });
+        }
         if !private && container != 0 {
             if let Some(dir) = container_data_dir(app, container) {
                 builder = builder.data_directory(dir);
@@ -538,19 +878,29 @@ mod real {
         if let Some(user_agent) = crate::browser_identity::user_agent() {
             builder = builder.user_agent(user_agent);
         }
-        if tor {
+        if let Some(port) = tor_port {
             // Through Tor, or not at all: never a Tor tab that connects directly.
-            if !crate::tor::supported() {
-                return Err("Tor tabs need macOS 14 or later".into());
-            }
-            let port = crate::tor::port().ok_or(
-                "Tor isn't running on this Mac: start it (brew services start tor) or open Tor Browser",
-            )?;
             builder = builder
                 .proxy_url(crate::tor::proxy_url(port))
-                .initialization_script_for_all_frames(crate::tor::NO_WEBRTC_JS);
-        } else if let Some(proxy) = crate::proxy::for_webview(app)? {
-            builder = builder.proxy_url(proxy);
+                .initialization_script_for_all_frames(crate::tor::NO_WEBRTC_JS)
+                .initialization_script_for_all_frames(crate::tor::TOR_HARDEN_JS);
+        } else {
+            if private || ephemeral {
+                builder = builder.initialization_script_for_all_frames(crate::tor::NO_WEBRTC_JS);
+            }
+            if let Some(proxy) = crate::proxy::for_webview(app)? {
+                builder = builder.proxy_url(proxy);
+            } else if let Some(local_proxy) = crate::netproxy::proxy_url_for_webview(app) {
+                builder = builder.proxy_url(local_proxy);
+            }
+        }
+        if ephemeral {
+            builder = builder.initialization_script(
+                r#"(function(){var add=function(){try{if(document.querySelector('meta[name="referrer"]'))return;var m=document.createElement("meta");m.name="referrer";m.content="no-referrer";(document.head||document.documentElement).appendChild(m);}catch(_){}};if(document.head||document.documentElement)add();else document.addEventListener("DOMContentLoaded",add,{once:true});})();"#,
+            );
+        }
+        if lockdown {
+            builder = builder.initialization_script_for_all_frames(LOCKDOWN_JS);
         }
         // A page opened hidden must not take the keyboard from the shell.
         builder = builder.focused(visible);
@@ -585,9 +935,12 @@ mod real {
                 if let Some(s) = app_for_load.try_state::<crate::hibernate::HibernateStore>() {
                     s.note_commit(tab_id, payload.url());
                 }
-                // A new document: Shields' tally for the tab starts over.
+                // A new document: Shields' tally and X-Ray host ledger start over.
                 if let Some(s) = app_for_load.try_state::<crate::shields::ShieldsState>() {
                     s.page_reset(tab_id);
+                }
+                if let Some(np) = app_for_load.try_state::<std::sync::Arc<crate::netproxy::NetProxyState>>() {
+                    np.reset_tab(tab_id);
                 }
             }
             let url = payload.url().to_string();
@@ -659,6 +1012,12 @@ mod real {
                 let _ = webview.eval(join_page_scripts(&optional));
             }
             let _ = webview.eval(live_flags_js(dark, hints, gestures, recording, &keys));
+            #[cfg(target_os = "macos")]
+            let _ = crate::pagejs::eval_isolated_wv(
+                &webview,
+                crate::pagejs::HADRON_WORLD,
+                &format!("window.__fluxDark&&window.__fluxDark({dark})"),
+            );
             // Extension content scripts (#93/#94): inject the CSS + JS of every
             // enabled extension whose @match patterns hit this URL, at the right
             // phase (document_start vs document_end/idle). With the broker present
@@ -681,7 +1040,9 @@ mod real {
                 }
             }
             if !inj.js.is_empty() {
-                let _ = webview.eval(&inj.js);
+                if !crate::pagejs::eval_isolated_wv(&webview, crate::pagejs::EXT_WORLD, &inj.js) {
+                    let _ = webview.eval(&inj.js);
+                }
             }
             // Restore scroll/form state for a waking hibernated tab (#45), once,
             // after the page is laid out. `json` is the captured state as a valid
@@ -745,13 +1106,36 @@ mod real {
             // drawn; the shell's webview_show reveals it.
             let _ = child.hide();
         }
-        // A Tor tab's WebRTC is off in the engine too (audit S6): ICE's UDP
-        // doesn't go through the SOCKS proxy, and a frame the init script never
-        // reached would still have it. Set on the main thread right after the
-        // view is made, ahead of the first committed page.
+        // Tor, Private, and Burner tabs disable WebRTC in the engine too (audit S6):
+        // ICE UDP bypasses proxies/mDNS and exposes local interfaces.
         #[cfg(target_os = "macos")]
-        if tor {
+        if tor || private || ephemeral {
             let _ = child.with_webview(|p| crate::tor::disable_webrtc(p.inner() as _));
+        }
+        #[cfg(target_os = "macos")]
+        let _ = child.with_webview(move |p| unsafe {
+            configure_web_compat(p.inner() as _);
+            if lockdown {
+                apply_lockdown(p.inner() as _, true);
+            }
+        });
+        // On macOS, run force-dark inside HADRON_WORLD (`WKContentWorld`) so
+        // remote pages cannot inspect or override `window.__fluxDark`.
+        #[cfg(target_os = "macos")]
+        {
+            let isolated_dark = if dark {
+                format!("window.__FLUX_DARK__ = true;\n{DARKMODE_JS}")
+            } else {
+                DARKMODE_JS.to_string()
+            };
+            let _ = child.with_webview(move |p| {
+                let _ = crate::pagejs::add_isolated_user_script(
+                    p.inner() as _,
+                    crate::pagejs::HADRON_WORLD,
+                    &isolated_dark,
+                    false,
+                );
+            });
         }
         // Drawn while the window is covered, so it shows in Mission Control.
         #[cfg(target_os = "macos")]
@@ -782,6 +1166,13 @@ mod real {
                 .unwrap_or_default()
         };
         tracing::info!(target: "flux::webview", tab_id, %site, x, y, width, height, scale, visible, early, "opened tab webview");
+        if !is_warm_build && matches!(opener, Opener::Shell) {
+            if let Some(st) = app.try_state::<crate::state::FluxState>() {
+                if st.warm_tab_id.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                    replenish_warm_pool(app.clone());
+                }
+            }
+        }
         Ok(true)
     }
 
@@ -1288,6 +1679,9 @@ mod real {
     /// intact so the shell re-creates the webview (reloading the page) on focus.
     #[tauri::command]
     pub async fn webview_hibernate(app: AppHandle, tab_id: TabId) -> Result<(), String> {
+        // Flush latest scroll/form/contenteditable state before tearing down the webview.
+        let _ = eval(&app, tab_id, "window.__fluxCapture&&window.__fluxCapture()");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // WebKit's record of the page and a snapshot, to wake from (tabsleep.rs).
         crate::tabsleep::before_discard(&app, tab_id).await;
         crate::netfilter::forget(tab_id);
@@ -1485,6 +1879,12 @@ mod real {
         crate::vault::forget_tab(&app, tab_id);
         crate::net::forget_tab(tab_id);
         crate::tabsleep::forget(&app, tab_id);
+        if let Some(np) = app.try_state::<std::sync::Arc<crate::netproxy::NetProxyState>>() {
+            np.forget_tab(tab_id);
+        }
+        if let Some(st) = app.try_state::<crate::state::FluxState>() {
+            st.tab_nonces.remove(&tab_id);
+        }
         let label = label(tab_id);
         // Clear-on-close (#58): if this tab's host is flagged, its cookies go from
         // the jar its webview was built on (a sleeping tab's: the one it would
@@ -1530,6 +1930,27 @@ mod real {
     #[tauri::command]
     pub async fn webview_thumbnail(_app: AppHandle, _tab_id: TabId) -> Result<String, String> {
         Ok(String::new())
+    }
+
+    #[tauri::command]
+    pub async fn webview_media_control(
+        app: AppHandle,
+        tab_id: TabId,
+        action: String,
+    ) -> Result<(), String> {
+        let js = match action.as_str() {
+            "toggle" => {
+                "(() => { const els=[...document.querySelectorAll('video,audio')]; const e=els.find(x=>!x.paused&&!x.ended)||els[0]; if(e){ if(e.paused) e.play().catch(()=>{}); else e.pause(); } })()"
+            }
+            "pip" => {
+                "(() => { const v=[...document.querySelectorAll('video')].find(x=>!x.paused&&!x.ended)||document.querySelector('video'); if(!v) return; if(document.pictureInPictureElement){ document.exitPictureInPicture().catch(()=>{}); } else if(v.requestPictureInPicture){ v.requestPictureInPicture().catch(()=>{}); } else if(v.webkitSetPresentationMode){ v.webkitSetPresentationMode(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture'); } })()"
+            }
+            "mute" => {
+                "(() => { const els=[...document.querySelectorAll('video,audio')]; const e=els.find(x=>!x.paused&&!x.ended)||els[0]; if(e) e.muted=!e.muted; })()"
+            }
+            _ => return Err(format!("unknown media action: {action}")),
+        };
+        eval(&app, tab_id, js)
     }
 
     pub(crate) fn eval(app: &AppHandle, tab_id: TabId, js: &str) -> Result<(), String> {
@@ -2096,8 +2517,8 @@ mod real {
     /// cost is that the chrome and the page on screen keep running while Flux is
     /// covered or on another desktop.
     #[cfg(target_os = "macos")]
-    fn stay_awake_when_covered(platform: tauri::webview::PlatformWebview) {
-        use objc::runtime::{Object, NO};
+    fn set_webview_occlusion(platform: tauri::webview::PlatformWebview, enabled: bool) {
+        use objc::runtime::{Object, NO, YES};
         use objc::{msg_send, sel, sel_impl};
 
         let wk = platform.inner() as *mut Object;
@@ -2109,9 +2530,15 @@ mod real {
             let sel = sel!(_setWindowOcclusionDetectionEnabled:);
             let known: bool = msg_send![wk, respondsToSelector: sel];
             if known {
-                let _: () = msg_send![wk, _setWindowOcclusionDetectionEnabled: NO];
+                let flag = if enabled { YES } else { NO };
+                let _: () = msg_send![wk, _setWindowOcclusionDetectionEnabled: flag];
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn stay_awake_when_covered(platform: tauri::webview::PlatformWebview) {
+        set_webview_occlusion(platform, false);
     }
 
     /// [`stay_awake_when_covered`] for the chrome window's own webview.
@@ -2120,6 +2547,58 @@ mod real {
         let _ = window.with_webview(stay_awake_when_covered);
         #[cfg(not(target_os = "macos"))]
         let _ = window;
+    }
+
+    #[cfg(target_os = "macos")]
+    static FOCUS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    #[cfg(target_os = "macos")]
+    const OCCLUSION_IDLE_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+    #[allow(dead_code)]
+    fn should_apply_occlusion(captured_gen: u64, current_gen: u64) -> bool {
+        captured_gen == current_gen
+    }
+
+    /// Enable or disable macOS WebKit window occlusion detection across the
+    /// chrome window and every live tab/panel webview (#221 / audit P3).
+    #[cfg(target_os = "macos")]
+    pub fn set_occlusion_detection(app: &tauri::AppHandle, enabled: bool) {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.with_webview(move |p| set_webview_occlusion(p, enabled));
+        }
+        for wv in app.webviews().values() {
+            let _ = wv.with_webview(move |p| set_webview_occlusion(p, enabled));
+        }
+    }
+
+    /// When the main window loses focus, keep Mission Control live for 30 s, then
+    /// re-enable WebKit occlusion detection so covered/background tabs suspend
+    /// timers & composite passes cleanly; refocusing cancels immediately (#221).
+    #[cfg(target_os = "macos")]
+    pub fn on_main_focus_changed(app: &tauri::AppHandle, focused: bool) {
+        let gen = FOCUS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        if focused {
+            set_occlusion_detection(app, false);
+            return;
+        }
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(OCCLUSION_IDLE_DELAY).await;
+            if should_apply_occlusion(gen, FOCUS_GEN.load(std::sync::atomic::Ordering::Acquire)) {
+                set_occlusion_detection(&app_clone, true);
+            }
+        });
+    }
+
+    #[cfg(test)]
+    mod occlusion_tests {
+        use super::should_apply_occlusion;
+
+        #[test]
+        fn occlusion_generation_cancels_when_refocused() {
+            assert!(should_apply_occlusion(5, 5));
+            assert!(!should_apply_occlusion(5, 6));
+        }
     }
     #[cfg(all(test, target_os = "macos"))]
     mod crash_reload_tests {
@@ -2447,6 +2926,18 @@ mod stub {
         Ok(())
     }
 
+    pub fn schedule_warm_pool(_app: AppHandle) {}
+
+    #[tauri::command]
+    pub fn webview_pool_stats(_state: tauri::State<'_, crate::state::FluxState>) -> super::PoolStats {
+        super::PoolStats {
+            ready: false,
+            hits: 0,
+            misses: 0,
+            last_attach_us: 0,
+        }
+    }
+
     /// Panel/tab badge overlay — no native panel webview on mobile.
     #[tauri::command]
     pub fn panel_badge(_app: AppHandle, _webview: tauri::Webview, _count: i64) {}
@@ -2600,6 +3091,15 @@ mod stub {
         app.flux_webview()
             .thumbnail(tab_id as i32)
             .map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn webview_media_control(
+        _app: AppHandle,
+        _tab_id: TabId,
+        _action: String,
+    ) -> Result<(), String> {
+        Ok(())
     }
 }
 #[cfg(mobile)]

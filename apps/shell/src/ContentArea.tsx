@@ -18,6 +18,7 @@ import {
   SESSIONS_URL,
   SETTINGS_URL,
   SPEEDTEST_URL,
+  START_URL,
   SYNC_URL,
   TASKS_URL,
   TRAIL_URL,
@@ -123,7 +124,7 @@ const ContentArea: Component<{
    *  the title of anything that isn't one (Flux pages, terminals, files). */
   const pageLegend = (): string => {
     const t = activeTab();
-    if (!t) return "Flux";
+    if (!t) return "Hadron";
     try {
       const u = new URL(t.url);
       if (u.protocol === "http:" || u.protocol === "https:")
@@ -131,7 +132,7 @@ const ContentArea: Component<{
     } catch {
       /* not a URL — fall through to the title */
     }
-    return t.title || "Flux";
+    return t.title || "Hadron";
   };
 
   /** Drag the seam between the page and the editor. Sets `splitDragging` for the
@@ -285,7 +286,7 @@ const ContentArea: Component<{
           <Suspense>
             <SentinelBanner
               verdict={v()}
-              onLeave={() => props.onNavigate("flux://start")}
+              onLeave={() => props.onNavigate(START_URL)}
               onDismiss={() => setPhish(activeId() ?? -1, null)}
             />
           </Suspense>
@@ -344,7 +345,7 @@ const ContentArea: Component<{
           // A web page (a native view laid over the card) rather than one of
           // Flux's own DOM pages: rail labels steer clear of it (RailTip).
           data-native-page={
-            activeTab()?.kind === "browser" && !activeTab()!.url.startsWith("flux://") && !readerOpen()
+            activeTab()?.kind === "browser" && !isStartUrl(activeTab()!.url) && !readerOpen()
               ? ""
               : undefined
           }

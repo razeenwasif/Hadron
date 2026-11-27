@@ -160,8 +160,8 @@ describe("capture.js", () => {
     p.flux.deliver!("extract", "csv", "a,b");
     expect(p.sent).toEqual(["plugin:fluxtab|agent_report", "plugin:fluxtab|agent_report"]);
     expect(p.args).toEqual([
-      { kind: "blocked_destructive", detail: "delete", format: "", payload: "" },
-      { kind: "extract", detail: "", format: "csv", payload: "a,b" },
+      { kind: "blocked_destructive", detail: "delete", format: "", payload: "", nonce: "__FLUX_NONCE__" },
+      { kind: "extract", detail: "", format: "csv", payload: "a,b", nonce: "__FLUX_NONCE__" },
     ]);
   });
 });
@@ -321,7 +321,10 @@ describe("newtab.js", () => {
       const page = loadNewtab(active);
       expect(page.open("https://example.org/", "_blank")).not.toBeNull();
       expect(page.opened).toEqual([
-        ["plugin:fluxtab|chrome_open_url", { url: "https://example.org/", background: false }],
+        [
+          "plugin:fluxtab|chrome_open_url",
+          { url: "https://example.org/", background: false, ephemeral: false, nonce: "__FLUX_NONCE__" },
+        ],
       ]);
     }
   });

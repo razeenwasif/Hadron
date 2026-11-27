@@ -137,13 +137,13 @@ pub fn check_core_fetch(url: &str) -> Result<(), String> {
     };
     if host == "onion" || host.ends_with(".onion") {
         return Err(
-            "that's an onion address, which only opens in a Tor tab; Flux doesn't look it up itself"
+            "that's an onion address, which only opens in a Tor tab; Hadron doesn't look it up itself"
                 .into(),
         );
     }
     if TOR_HOSTS.iter().any(|tor| same_site(&host, tor.value())) {
         return Err(format!(
-            "{host} is open in a Tor tab, so Flux won't contact it from your own address"
+            "{host} is open in a Tor tab, so Hadron won't contact it from your own address"
         ));
     }
     Ok(())
@@ -167,6 +167,7 @@ mod tests {
             workspace: 1,
             private,
             tor,
+            ephemeral: false,
             container: 0,
         }
     }

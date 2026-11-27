@@ -16,14 +16,14 @@ export type ClusterTag = { id: number; color: number }
  * Metadata for one open tab. Small (~100 B) and `Clone` — cheap to hand to
  * the frontend wholesale on every mutation.
  */
-export type TabMeta = { id: number; kind: TabKind; url: string; title: string; pinned: boolean; cluster: ClusterTag | null; group?: number | null; folder?: number | null; custom_title?: string | null; workspace?: number; private?: boolean; tor?: boolean; container?: number }
+export type TabMeta = { id: number; kind: TabKind; url: string; title: string; pinned: boolean; cluster: ClusterTag | null; group?: number | null; folder?: number | null; custom_title?: string | null; workspace?: number; private?: boolean; tor?: boolean; ephemeral?: boolean; container?: number }
 export type ShellSnapshot = { tabs: TabMeta[]; active_tab: number | null; groups: TabGroup[]; folders: TabFolder[]; workspaces: Workspace[]; active_workspace: number; panels: WebPanel[]; containers: Container[] }
 /**
  * An Arc-style workspace (BACKLOG #44): a named, colored set of tabs. Only the
  * active workspace's tabs hold live webviews — inactive ones are pure metadata
  * (kilobytes), so switching is cheap.
  */
-export type Workspace = { id: number; name: string; color: number }
+export type Workspace = { id: number; name: string; color: number; tachyon_host?: string | null; tachyon_session?: string | null; neutron_root?: string | null }
 /**
  * A manual, user-controlled tab group (BACKLOG #56) — named, colored,
  * collapsible. Distinct from the auto semantic `cluster`, though "group by
@@ -186,7 +186,7 @@ export type SpeedResult = { ping_ms: number; jitter_ms: number; download_mbps: n
  * List/search row — metadata + a short snippet (the full text stays out of list
  * payloads; fetch it with `archive_get`).
  */
-export type ArchiveMeta = { id: number; url: string; title: string; saved_ms: number; snippet: string; score: number }
+export type ArchiveMeta = { id: number; url: string; title: string; saved_ms: number; snippet: string; score: number; has_html: boolean }
 /**
  * A subscribed calendar (its ICS URL). Only this is persisted.
  */
@@ -213,7 +213,11 @@ export type FindHit = { tab_id: number; title: string; url: string; passage: str
 /**
  * UI-facing view (no baseline text — that can be large).
  */
-export type WatchItem = { id: number; url: string; title: string; interval_secs: number; last_checked_ms: number; last_change_ms: number; added: string[]; removed: string[]; error: string | null; seen: boolean }
+export type WatchItem = { id: number; url: string; title: string; interval_secs: number; last_checked_ms: number; last_change_ms: number; added: string[]; removed: string[]; error: string | null; seen: boolean; selector: string | null; cloud_enabled: boolean; notify_mode: string }
+/**
+ * Wire definition synced to the Hadron+ Cloud Watchers worker.
+ */
+export type CloudWatchDefinition = { id: number; url: string; title: string; selector: string | null; interval_secs: number; notify_mode: string }
 export type TrackerNode = { id: string; kind: string; requests: number; blocked: number; degree: number }
 export type TrackerEdge = { source: number; target: number; requests: number; blocked: number }
 export type TrackerGraph = { nodes: TrackerNode[]; edges: TrackerEdge[] }
@@ -242,10 +246,19 @@ export type TargetFacts = { found: boolean; tag: string; role: string; input_typ
  */
 export type PageFacts = { checked: boolean; url: string; sign_in: boolean; captcha: boolean; text_len: number; text_hash: string; target: TargetFacts | null }
 export type StepKind = "read" | "draft" | "commit"
+export type ActionCapability = "read_only" | "page_mutate" | "sensitive"
 /**
  * What code makes of a planned step.
  */
-export type StepGuard = { kind: StepKind; why: string; effect: string; blocked: string | null; preview: string; fingerprint: string }
+export type StepGuard = { kind: StepKind; capability?: ActionCapability; why: string; effect: string; blocked: string | null; preview: string; fingerprint: string }
+export type NetProxyStatus = { enabled: boolean; port: number; doh_provider: string; lan_shield: boolean; cname_uncloak: boolean; cache_len: number }
+export type LicenseStatus = { tier: string; active: boolean; is_admin: boolean; account_email: string | null; in_grace: boolean; subject: string | null; expires_at: number | null; features: string[]; plus_build: boolean }
+/**
+ * Live per-host telemetry recorded by the proxy for a tab's X-Ray inspector.
+ */
+export type HostRecord = { requests: number; blocked: number; cname: string | null; reason: string | null; is_local: boolean }
+export type XRayHost = { host: string; requests: number; blocked: number; cname: string | null; reason: string | null; is_local: boolean }
+export type TabXRay = { tab_id: number; url: string; host: string | null; scheme: string; mode: string; pid: number | null; mem_mb: number | null; cpu: number | null; doh_provider: string; lan_shield: boolean; total_requests: number; total_blocked: number; hosts: XRayHost[]; permissions: SitePerm[]; clear_on_close: boolean }
 /**
  * Whether the step did what it was for.
  */
@@ -324,6 +337,13 @@ export type ImportResult = { bookmarks: number; history: number; pinned: number;
  */
 export type SiteSuggestion = { url: string; host: string; title: string }
 export type HotRule = { rule: string; hits: number }
+/**
+ * Per-site / default JS engine hardening tier (`engine-adaptive-jit`).
+ */
+export type HardeningLevel = "standard" | "balanced" | "lockdown"
+export type SiteHardening = { host: string; level: HardeningLevel }
+export type HardeningStatus = { default_level: HardeningLevel; sites: SiteHardening[] }
+export type PoolStats = { ready: boolean; hits: number; misses: number; last_attach_us: number }
 export type LeanStatus = { enabled: boolean; sites_on: string[] }
 export type HttpsStatus = { enabled: boolean; sites_allow_http: string[] }
 export type CookieStatus = { clear_on_close: string[] }
@@ -331,7 +351,7 @@ export type CookieStatus = { clear_on_close: string[] }
  * The permission kinds Flux surfaces. Anything else from the engine maps to
  * [`PermKind::Other`].
  */
-export type PermKind = "camera" | "microphone" | "geolocation" | "notifications" | "clipboard_read" | "other"
+export type PermKind = "camera" | "microphone" | "geolocation" | "notifications" | "clipboard_read" | "local_network" | "other"
 /**
  * What the user decided for a (site, kind). `Ask` = no remembered decision, so
  * the engine's own prompt is shown.
@@ -392,7 +412,7 @@ export type AxionSyncReport = { imported_into_flux: number; pushed_to_axion: num
 export type ContentScript = { matches: string[]; js?: string[]; css?: string[]; run_at?: string }
 export type ToolbarButton = { title: string; icon?: string | null }
 export type UiContrib = { toolbar_button?: ToolbarButton | null; panel?: boolean | null }
-export type Manifest = { id: string; name: string; version: string; permissions?: string[]; content_scripts?: ContentScript[]; background?: string | null; ui?: UiContrib | null }
+export type Manifest = { id: string; name: string; version: string; permissions?: string[]; content_scripts?: ContentScript[]; background?: string | null; ui?: UiContrib | null; mv3?: boolean; dnr_rules?: string[] }
 /**
  * One installed extension: its manifest, where it lives on disk, and whether
  * it's enabled.
@@ -401,11 +421,17 @@ export type InstalledExt = { manifest: Manifest; dir: string; enabled: boolean }
 /**
  * One recorded action. Tagged enum → clean JSON for the UI + persistence.
  */
-export type Step = { kind: "navigate"; url: string } | { kind: "click"; selector: string } | { kind: "type"; selector: string; text: string } | { kind: "wait"; ms: number }
-export type Macro = { id: number; name: string; steps: Step[] }
+export type Step = { kind: "navigate"; url: string } | { kind: "click"; selector: string } | { kind: "type"; selector: string; text: string } | { kind: "wait"; ms: number } | { kind: "wait_for"; selector: string; timeout_ms: number }
+export type Macro = { id: number; name: string; steps: Step[]; schedule_mins?: number | null; last_run_ms?: number | null }
 export type MacroStatus = { recording: boolean; step_count: number }
 export type Boost = { id: number; host: string; name: string; css?: string; js?: string; enabled: boolean }
-export type DownloadItem = { id: number; url: string; filename: string; path: string; received: number; total: number; state: string; started_ms: number }
+export type BoostPackView = { id: string; name: string; host: string; description: string; category: string; version: number; css: string; subscribed: boolean }
+/**
+ * Optional Managed Fast AI & Ad-Free Search configuration (`Hadron+`).
+ * Defaults to `"byok"` (free Baryon / local Ollama) with zero cloud calls.
+ */
+export type ManagedAiConfig = { mode: string; gateway_url: string; model: string; adfree_search: boolean }
+export type DownloadItem = { id: number; url: string; filename: string; path: string; received: number; total: number; state: string; started_ms: number; risk: string | null; risk_reasons: string[] }
 /**
  * One directory entry. Compact on purpose — see module docs.
  */
@@ -476,17 +502,15 @@ export type SpotifyState = { playing: boolean; track: string; artist: string; ar
  * One of the user's playlists (for the bubble's playlist menu).
  */
 export type SpotifyPlaylist = { name: string; uri: string; art: string }
-export type SyncStatus = { folder: string | null; unlocked: boolean; last_ms: number; auto: boolean }
-export type SyncReport = { bookmarks_added: number; sessions_added: number; history_added: number; had_remote: boolean; sent_bookmarks: number; sent_sessions: number; sent_history: number; todos_added: number; events_added: number; calendars_added: number; pushed: boolean }
+export type SyncStatus = { folder: string | null; unlocked: boolean; last_ms: number; auto: boolean; relay_url: string | null }
+export type SyncReport = { bookmarks_added: number; sessions_added: number; history_added: number; had_remote: boolean; sent_bookmarks: number; sent_sessions: number; sent_history: number; todos_added: number; events_added: number; calendars_added: number; crdt_merged?: number; pushed: boolean }
+export type Hlc = { ms: number; seq: number; site: string }
+export type CrdtStats = { site_id: string; clock_ms: number; clock_seq: number; total_records: number; live_records: number; tombstones: number }
 /**
  * The wire shape of a full archived page (BACKLOG #12): the reader-facing fields
- * only. The persisted [`ArchiveEntry`] also carries the embedding vector +
- * embedder tag, which are an on-disk concern the frontend never needs — keeping
- * them off the wire is the persist/wire split, and lets this be the
- * specta-generated type (`ArchiveEntry` can't derive `Type` cleanly with the
- * private embedding fields).
+ * only.
  */
-export type ArchiveEntryWire = { id: number; url: string; title: string; saved_ms: number; text: string }
+export type ArchiveEntryWire = { id: number; url: string; title: string; saved_ms: number; text: string; html: string | null }
 /**
  * What the user asked for at launch. Managed into Tauri state; the shell
  * pulls it once on mount (`launch_intent` command) and materializes tabs.
@@ -559,6 +583,13 @@ export type NoteAction = { action: "new_note"; title: string; body: string; fold
  * A proposal, plus everything the confirmation card needs to show it.
  */
 export type NoteProposal = { action: NoteAction; summary: string; body: string | null; writes: boolean }
+/**
+ * Citation included in an exported Markdown Research Dossier.
+ */
+export type DossierCitation = { title: string; url: string; excerpt: string }
+export type MemoryCitation = { source: string; title: string; url: string; excerpt: string; score: number }
+export type MemoryComparison = { query: string; summary: string; citations: MemoryCitation[] }
+export type EmailAlias = { id: string; address: string; domain: string; created_ms: number; muted?: boolean }
 /**
  * One surgical file edit: replace the first occurrence of `search` with `replace`.
  */

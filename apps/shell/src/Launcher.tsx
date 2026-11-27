@@ -445,7 +445,7 @@ const Launcher: Component<{
         key: `page:${p.url}`,
         icon: p.icon,
         label: p.label,
-        meta: "Flux page",
+        meta: "Hadron page",
         marks: true,
         url: p.url,
         run: (how) =>

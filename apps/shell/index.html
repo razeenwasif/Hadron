@@ -15,7 +15,8 @@
          every single launch. Inline and tiny so it can't be the slow thing. -->
     <script>
       try {
-        var t = localStorage.getItem("flux.theme");
+        var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+        var t = localStorage.getItem("flux.theme") || (isIOS ? "graphite" : "velvet");
         if (t && t !== "velvet") document.documentElement.setAttribute("data-theme", t);
         // The design too (design.ts), so its layout is the first frame.
         // Liquid Silk unless another was picked (DEFAULT_DESIGN in design.ts).

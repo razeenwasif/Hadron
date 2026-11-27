@@ -43,7 +43,7 @@ const SentinelAuditPage: Component = () => {
         <div>
           <h1>Agent activity</h1>
           <p class="audit-sub">
-            Every action the Flux agent ran on your behalf. Stored on this device only, sealed at
+            Every action the Hadron agent ran on your behalf. Stored on this device only, sealed at
             rest with the same key as your browsing history.
           </p>
         </div>

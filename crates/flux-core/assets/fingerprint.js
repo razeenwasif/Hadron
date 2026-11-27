@@ -15,6 +15,19 @@
   const CONFIG = __FP_CONFIG__;
   const SECRET = CONFIG.secret;
 
+  // Capture immutable intrinsics at document-start so page prototype
+  // pollution cannot bypass or break farbling/toString protection.
+  const nativeCall = Function.prototype.call;
+  const uncurryThis = nativeCall.bind(nativeCall);
+  const defineProp = Object.defineProperty;
+  const fnApply = uncurryThis(Function.prototype.apply);
+  const fnCall = uncurryThis(nativeCall);
+  const wmHas = uncurryThis(WeakMap.prototype.has);
+  const wmGet = uncurryThis(WeakMap.prototype.get);
+  const wmSet = uncurryThis(WeakMap.prototype.set);
+  const setHas = uncurryThis(Set.prototype.has);
+  const setAdd = uncurryThis(Set.prototype.add);
+
   const topHost = () => {
     try {
       const anc = location.ancestorOrigins;
@@ -24,16 +37,30 @@
       return location.hostname;
     }
   };
-  // The site, roughly its registrable domain: a.b.example.com and example.com
-  // share a key. Not the public suffix list; a two-label suffix (co.uk) gives a
-  // site per subdomain, which only makes the noise vary more.
-  const site = (h) => h.split(".").slice(-2).join(".");
+  // Registrable-domain isolation (#213): handle common 2-label public suffixes
+  // alongside 2-label domains so subdomains cannot cross-correlate noise.
+  const TWO_LABEL = new Set([
+    "co.uk", "org.uk", "ac.uk", "gov.uk",
+    "com.au", "net.au", "org.au", "gov.au",
+    "co.jp", "co.nz", "com.br", "co.in", "com.sg", "co.kr",
+  ]);
+  const site = (h) => {
+    const parts = (h || "").toLowerCase().split(".").filter(Boolean);
+    if (parts.length <= 2) return parts.join(".");
+    const tail2 = parts.slice(-2).join(".");
+    return setHas(TWO_LABEL, tail2) && parts.length >= 3 ? parts.slice(-3).join(".") : tail2;
+  };
 
-  // FNV-1a, then mulberry32 for a stream of noise.
+  // Two-pass keyed hash mix -> mulberry32 PRNG stream.
   const hash = (s) => {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-    return h >>> 0;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b);
+    }
+    return (h1 ^ (h2 >>> 13)) >>> 0;
   };
   if (!CONFIG.on || CONFIG.off.indexOf(topHost()) !== -1) return;
   const KEY = hash(SECRET + "|" + site(topHost()));
@@ -50,20 +77,18 @@
 
   // Patched functions read as native ones.
   const ours = new WeakMap();
-  const nativeToString = Function.prototype.toString;
   const patch = (proto, name, make) => {
     const orig = proto && proto[name];
     if (typeof orig !== "function") return;
     const fn = make(orig);
-    ours.set(fn, orig);
-    Object.defineProperty(proto, name, { value: fn, writable: true, configurable: true, enumerable: false });
+    wmSet(ours, fn, orig);
+    defineProp(proto, name, { value: fn, writable: true, configurable: true, enumerable: false });
   };
   patch(Function.prototype, "toString", (orig) =>
     function toString() {
-      return orig.call(ours.has(this) ? ours.get(this) : this);
+      return fnCall(orig, wmHas(ours, this) ? wmGet(ours, this) : this);
     },
   );
-  void nativeToString;
 
   // ── Canvas: flip the low bit of one channel in about one pixel in 50, at
   // places fixed by the key and the image's size, so the same drawing reads
@@ -83,7 +108,7 @@
   const origGetImageData = C2D && C2D.getImageData;
   patch(C2D, "getImageData", (orig) =>
     function getImageData(sx, sy, sw, sh) {
-      const img = orig.apply(this, arguments);
+      const img = fnApply(orig, this, arguments);
       try {
         farble(img.data, img.width, img.height);
       } catch (_) {}
@@ -102,7 +127,7 @@
     const ctx = copy.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(canvas, 0, 0);
-    const img = origGetImageData.call(ctx, 0, 0, w, h);
+    const img = fnCall(origGetImageData, ctx, 0, 0, w, h);
     farble(img.data, w, h);
     ctx.putImageData(img, 0, 0);
     return copy;
@@ -114,7 +139,7 @@
       try {
         copy = noisyCopy(this);
       } catch (_) {}
-      return orig.apply(copy || this, arguments);
+      return fnApply(orig, copy || this, arguments);
     },
   );
   patch(HC, "toBlob", (orig) =>
@@ -123,13 +148,13 @@
       try {
         copy = noisyCopy(this);
       } catch (_) {}
-      return orig.apply(copy || this, arguments);
+      return fnApply(orig, copy || this, arguments);
     },
   );
   const OC2D = window.OffscreenCanvasRenderingContext2D && OffscreenCanvasRenderingContext2D.prototype;
   patch(OC2D, "getImageData", (orig) =>
     function getImageData() {
-      const img = orig.apply(this, arguments);
+      const img = fnApply(orig, this, arguments);
       try {
         farble(img.data, img.width, img.height);
       } catch (_) {}
@@ -141,7 +166,7 @@
   for (const Ctx of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
     patch(Ctx && Ctx.prototype, "readPixels", (orig) =>
       function readPixels(x, y, width, height, format, type, pixels) {
-        const out = orig.apply(this, arguments);
+        const out = fnApply(orig, this, arguments);
         try {
           if (pixels && pixels.BYTES_PER_ELEMENT === 1) farble(pixels, width, height);
         } catch (_) {}
@@ -160,12 +185,12 @@
   const AB = window.AudioBuffer && AudioBuffer.prototype;
   patch(AB, "getChannelData", (orig) =>
     function getChannelData(channel) {
-      const data = orig.apply(this, arguments);
+      const data = fnApply(orig, this, arguments);
       try {
-        let done = noised.get(this);
-        if (!done) noised.set(this, (done = new Set()));
-        if (!done.has(channel)) {
-          done.add(channel);
+        let done = wmGet(noised, this);
+        if (!done) wmSet(noised, this, (done = new Set()));
+        if (!setHas(done, channel)) {
+          setAdd(done, channel);
           nudge(data, hash("audio" + channel + "|" + this.length));
         }
       } catch (_) {}
@@ -178,17 +203,95 @@
       try {
         this.getChannelData(channel);
       } catch (_) {}
-      return orig.apply(this, arguments);
+      return fnApply(orig, this, arguments);
     },
   );
   const AN = window.AnalyserNode && AnalyserNode.prototype;
   patch(AN, "getFloatFrequencyData", (orig) =>
     function getFloatFrequencyData(array) {
-      const out = orig.apply(this, arguments);
+      const out = fnApply(orig, this, arguments);
       try {
         nudge(array, hash("analyser" + array.length));
       } catch (_) {}
       return out;
     },
   );
+
+  // ── WebRTC local/Tailscale IP leak guard: strip private, CGNAT (100.64/10),
+  // link-local, ULA IPv6 (fd/fc), and .local/.ts.net ICE candidates so pages
+  // cannot probe your LAN or overlay network addresses.
+  const isPrivateCandidate = (line) => {
+    if (!line || typeof line !== "string") return false;
+    if (/(?:^|\s)(?:localhost|[^ \t]*\.(?:local|ts\.net))(?:\s|$)/i.test(line)) return true;
+    const m = /\b((?:\d{1,3}\.){3}\d{1,3}|(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})\b/i.exec(line);
+    if (!m) return false;
+    const addr = m[1].toLowerCase();
+    if (addr.includes(".")) {
+      const p = addr.split(".").map(Number);
+      if (p.length !== 4 || p.some((x) => x > 255)) return false;
+      const [a, b] = p;
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      return false;
+    }
+    return addr === "::1" || addr.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(addr);
+  };
+  const scrubSdp = (sdp) =>
+    typeof sdp === "string"
+      ? sdp
+          .split(/\r?\n/)
+          .filter((l) => !/^a=candidate:/i.test(l) || !isPrivateCandidate(l))
+          .join("\r\n")
+      : sdp;
+  const wrapCandEvent = (ev) => {
+    const c = ev && ev.candidate;
+    if (c && isPrivateCandidate(c.candidate || c.address || "")) {
+      return new Event("icecandidate");
+    }
+    return ev;
+  };
+  const RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+  if (RTC && RTC.prototype) {
+    const proto = RTC.prototype;
+    const oniceDesc = Object.getOwnPropertyDescriptor(proto, "onicecandidate");
+    if (oniceDesc && typeof oniceDesc.set === "function") {
+      defineProp(proto, "onicecandidate", {
+        configurable: true,
+        enumerable: oniceDesc.enumerable,
+        get: oniceDesc.get,
+        set(fn) {
+          if (typeof fn !== "function") return fnCall(oniceDesc.set, this, fn);
+          return fnCall(oniceDesc.set, this, function (ev) {
+            return fnCall(fn, this, wrapCandEvent(ev));
+          });
+        },
+      });
+    }
+    patch(proto, "addEventListener", (orig) =>
+      function addEventListener(type, listener, opts) {
+        if (type === "icecandidate" && typeof listener === "function") {
+          const wrapped = function (ev) {
+            return fnCall(listener, this, wrapCandEvent(ev));
+          };
+          return fnCall(orig, this, type, wrapped, opts);
+        }
+        return fnApply(orig, this, arguments);
+      },
+    );
+    const ldDesc = Object.getOwnPropertyDescriptor(proto, "localDescription");
+    if (ldDesc && typeof ldDesc.get === "function") {
+      defineProp(proto, "localDescription", {
+        configurable: true,
+        enumerable: ldDesc.enumerable,
+        get() {
+          const d = fnCall(ldDesc.get, this);
+          if (!d || !d.sdp) return d;
+          return { type: d.type, sdp: scrubSdp(d.sdp) };
+        },
+      });
+    }
+  }
 })();

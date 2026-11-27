@@ -290,7 +290,7 @@ const tabs: TabMeta[] = [
   {
     id: 7,
     kind: "browser",
-    url: "flux://start",
+    url: "hadron://start",
     title: "New Tab",
     pinned: false,
     cluster: null,
@@ -304,8 +304,8 @@ const tabs: TabMeta[] = [
   {
     id: 8,
     kind: "files",
-    url: "/home/amaterasu",
-    title: "amaterasu",
+    url: "/home/you",
+    title: "you",
     pinned: false,
     cluster: null,
     group: null,
@@ -320,9 +320,16 @@ const tabs: TabMeta[] = [
 let mockGroups: { id: number; name: string; color: number; collapsed: boolean }[] = [];
 let mockFolders: { id: number; name: string; collapsed: boolean }[] = [];
 // Workspaces (BACKLOG #44).
-let mockWorkspaces: { id: number; name: string; color: number }[] = [
-  { id: 1, name: "Personal", color: 0x9d8df1 },
-  { id: 2, name: "Work", color: 0x5bc0eb },
+let mockWorkspaces: {
+  id: number;
+  name: string;
+  color: number;
+  tachyon_host?: string | null;
+  tachyon_session?: string | null;
+  neutron_root?: string | null;
+}[] = [
+  { id: 1, name: "Personal", color: 0x9d8df1, tachyon_host: null, tachyon_session: null, neutron_root: null },
+  { id: 2, name: "Work", color: 0x5bc0eb, tachyon_host: null, tachyon_session: null, neutron_root: null },
 ];
 let mockActiveWs = 1;
 // Multi-account containers (BACKLOG #59).
@@ -641,13 +648,13 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve([
         {
           name: "onyx",
-          path: "/home/amaterasu/OnyxVault",
+          path: "/home/you/OnyxVault",
           what: "the user's Onyx markdown vault — where notes are written",
           folders: ["00 - Optimization", "01 - Convex Analysis", "Inbox", "Papers"],
         },
         {
           name: "downloads",
-          path: "/home/amaterasu/Downloads",
+          path: "/home/you/Downloads",
           what: "where Flux saves downloads and edited PDFs",
           folders: [],
         },
@@ -683,7 +690,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       const tab: TabMeta = {
         id: nextId++,
         kind,
-        url: (args?.url as string) ?? (kind === "terminal" ? "~/Flux" : "flux://start"),
+        url: (args?.url as string) ?? (kind === "terminal" ? "~/Hadron" : "hadron://start"),
         title: kind === "terminal" ? `term #${nextId}` : "New Tab",
         pinned: false,
         cluster: null,
@@ -691,9 +698,10 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         folder: null,
         custom_title: null,
         workspace: mockActiveWs,
-        private: Boolean(args?.private) || Boolean(args?.tor),
+        private: Boolean(args?.private) || Boolean(args?.tor) || Boolean(args?.ephemeral),
         tor: Boolean(args?.tor),
-        container: Number(args?.container ?? 0),
+        ephemeral: Boolean(args?.ephemeral),
+        container: args?.ephemeral ? 0 : Number(args?.container ?? 0),
       };
       tabs.push(tab);
       return Promise.resolve(tab as T);
@@ -845,6 +853,15 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       if (w) {
         if (args?.name != null) w.name = String(args.name);
         if (args?.color != null) w.color = Number(args.color);
+      }
+      return Promise.resolve(undefined as T);
+    }
+    case "workspace_set_context": {
+      const w = mockWorkspaces.find((x) => x.id === args?.id);
+      if (w) {
+        w.tachyon_host = args?.tachyonHost ? String(args.tachyonHost) : null;
+        w.tachyon_session = args?.tachyonSession ? String(args.tachyonSession) : null;
+        w.neutron_root = args?.neutronRoot ? String(args.neutronRoot) : null;
       }
       return Promise.resolve(undefined as T);
     }
@@ -1309,20 +1326,20 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve({ kind: isUrl ? "navigate" : "search", engine: "ddg", url } as T);
     }
     case "fs_home":
-      return Promise.resolve("/home/amaterasu" as T);
+      return Promise.resolve("/home/you" as T);
     case "fs_quick_locations":
       return Promise.resolve([
-        { name: "Home", path: "/home/amaterasu", kind: "home" },
-        { name: "Desktop", path: "/home/amaterasu/Desktop", kind: "folder" },
-        { name: "Documents", path: "/home/amaterasu/Documents", kind: "folder" },
-        { name: "Downloads", path: "/home/amaterasu/Downloads", kind: "folder" },
+        { name: "Home", path: "/home/you", kind: "home" },
+        { name: "Desktop", path: "/home/you/Desktop", kind: "folder" },
+        { name: "Documents", path: "/home/you/Documents", kind: "folder" },
+        { name: "Downloads", path: "/home/you/Downloads", kind: "folder" },
         { name: "Ubuntu-24.04", path: "\\\\wsl.localhost\\Ubuntu-24.04", kind: "linux" },
         { name: "C:", path: "C:\\", kind: "drive" },
       ] as T);
     case "fs_open":
       return Promise.resolve(undefined as T);
     case "fs_list": {
-      const path = String(args?.path ?? "/home/amaterasu");
+      const path = String(args?.path ?? "/home/you");
       return Promise.resolve({
         path,
         parent: "/home",
@@ -1387,7 +1404,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         known: [
           {
             name: "Home",
-            path: "/home/amaterasu",
+            path: "/home/you",
             kind: "known",
             site: null,
             capacity_total: null,
@@ -1396,7 +1413,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
           },
           {
             name: "Downloads",
-            path: "/home/amaterasu/Downloads",
+            path: "/home/you/Downloads",
             kind: "known",
             site: null,
             capacity_total: null,
@@ -1426,15 +1443,17 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
           .slice(0, 6)
           .map((e) => ({
             name: e.name,
-            path: `/home/amaterasu/${e.name}`,
-            parent: "/home/amaterasu",
+            path: `/home/you/${e.name}`,
+            parent: "/home/you",
             at_ms: e.modified,
             exists: true,
             ext: e.name.split(".").pop() ?? "",
           })) as T,
       );
+    case "neutron_remote_volumes":
+      return Promise.resolve([] as T);
     case "neutron_list": {
-      const loc = String(args?.location ?? "/home/amaterasu") || "/home/amaterasu";
+      const loc = String(args?.location ?? "/home/you") || "/home/you";
       return Promise.resolve({
         location: loc,
         display_path: loc,
@@ -1464,11 +1483,11 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve(
         mockEntries.slice(0, 12).map((e) => ({
           name: e.name,
-          path: `/home/amaterasu/${e.name}`,
+          path: `/home/you/${e.name}`,
           is_dir: e.is_dir,
           score: 100,
           positions: [],
-          parent: "/home/amaterasu",
+          parent: "/home/you",
         })) as T,
       );
     case "neutron_preview":
@@ -1492,14 +1511,14 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "neutron_mkdir":
     case "neutron_create_file":
     case "neutron_rename":
-      return Promise.resolve("/home/amaterasu/item" as T);
+      return Promise.resolve("/home/you/item" as T);
     case "neutron_batch_rename":
       return Promise.resolve({ renamed: 0, errors: [] } as T);
     case "neutron_undo":
       return Promise.resolve(null as T);
     case "neutron_archive_extract":
     case "neutron_archive_create":
-      return Promise.resolve({ destination: "/home/amaterasu/Archive.zip", files: 0, bytes: 0, refused: [] } as T);
+      return Promise.resolve({ destination: "/home/you/Archive.zip", files: 0, bytes: 0, refused: [] } as T);
     case "neutron_unwatch":
     case "neutron_copy":
     case "neutron_move":
@@ -1904,6 +1923,48 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "agent_cite_clear":
     case "boost_preview_clear":
       return Promise.resolve(undefined as T);
+    case "boost_packs_catalog":
+      return Promise.resolve([
+        {
+          id: "distraction-free-youtube",
+          name: "Distraction-Free YouTube",
+          host: "youtube.com",
+          description: "Hides algorithmic Shorts shelves and sidebar clutter.",
+          category: "Focus",
+          version: 1,
+          css: "ytd-reel-shelf-renderer, #related { display: none !important; }",
+          subscribed: false,
+        },
+        {
+          id: "stratus-dark-github",
+          name: "Stratus GitHub",
+          host: "github.com",
+          description: "Crisp hairline borders and distraction-free README reading rhythm.",
+          category: "Theme",
+          version: 1,
+          css: ".markdown-body { font-size: 15.5px; line-height: 1.68; }",
+          subscribed: false,
+        },
+      ] as T);
+    case "boost_pack_subscribe":
+      return Promise.resolve([] as T);
+    case "boost_packs_apply_manifest":
+      return Promise.resolve(0 as T);
+    case "managed_ai_status":
+      return Promise.resolve({ mode: "byok", gateway_url: "", model: "hadron-fast-1", adfree_search: false } as T);
+    case "managed_ai_set":
+      return Promise.resolve({
+        mode: String(args?.mode ?? "byok"),
+        gateway_url: String(args?.gatewayUrl ?? ""),
+        model: String(args?.model ?? "hadron-fast-1"),
+        adfree_search: Boolean(args?.adfreeSearch ?? false),
+      } as T);
+    case "watch_update_options":
+      return Promise.resolve(null as T);
+    case "watch_set_cloud_endpoint":
+      return Promise.resolve(undefined as T);
+    case "watch_sync_cloud":
+      return Promise.resolve(0 as T);
     case "agent_tasks_from":
       return Promise.resolve([
         "Read section 3.5 on positional encoding",
@@ -1913,7 +1974,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve({
         tab: Number(args?.tab ?? 1),
         host: "news.ycombinator.com",
-        name: String(args?.name ?? "Fairy restyle").slice(0, 60),
+        name: String(args?.name ?? "Baryon restyle").slice(0, 60),
         css: String(args?.css ?? ""),
         kept: 3,
         dropped: 0,
@@ -1930,7 +1991,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         previewed: true,
       } as T);
     case "fairy_status":
-      return Promise.resolve({ installed: true, running: true, name: "Fairy" } as T);
+      return Promise.resolve({ installed: true, running: true, name: "Baryon" } as T);
     case "fairy_tool_result":
     case "fairy_new":
     case "fairy_stop":
@@ -2121,6 +2182,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve({
         guard: {
           kind: commit ? "commit" : "draft",
+          capability: commit ? "sensitive" : "page_mutate",
           why: commit ? "labelled “send”" : "fills in a field",
           effect: "",
           blocked: null,
@@ -2128,6 +2190,42 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
           fingerprint: sel,
         },
         before,
+      } as T);
+    }
+    case "netproxy_status":
+    case "netproxy_set":
+      return Promise.resolve({
+        enabled: true,
+        port: 0,
+        doh_provider: (args?.dohProvider as string) ?? "cloudflare",
+        lan_shield: (args?.lanShield as boolean) ?? true,
+        cname_uncloak: (args?.cnameUncloak as boolean) ?? true,
+        cache_len: 0,
+      } as T);
+    case "netproxy_allow_lan":
+    case "tab_xray_nuke_site":
+      return Promise.resolve(undefined as T);
+    case "tab_xray_kill_process":
+      return Promise.resolve(false as T);
+    case "tab_xray": {
+      const id = (args?.tabId as number | undefined) ?? tabs[0]?.id ?? 1;
+      const tab = tabs.find((t) => t.id === id);
+      return Promise.resolve({
+        tab_id: id,
+        url: tab?.url ?? "hadron://start",
+        host: null,
+        scheme: "flux",
+        mode: tab?.tor ? "tor" : tab?.ephemeral ? "burner" : tab?.private ? "private" : "standard",
+        pid: null,
+        mem_mb: null,
+        cpu: null,
+        doh_provider: "cloudflare",
+        lan_shield: true,
+        total_requests: 0,
+        total_blocked: 0,
+        hosts: [],
+        permissions: [],
+        clear_on_close: false,
       } as T);
     }
     case "focus_status":
@@ -2598,7 +2696,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "bookmarks_import_gecko":
       return Promise.resolve(247 as T);
     case "mail_config":
-      return Promise.resolve({ email: "razeen@example.com", host: "imap.gmail.com", port: 993 } as T);
+      return Promise.resolve({ email: "you@example.com", host: "imap.gmail.com", port: 993 } as T);
     case "mail_fetch": {
       const ago = (m: number) => Date.now() - m * 60_000;
       return Promise.resolve([
@@ -2773,6 +2871,125 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         semantic: true,
       } as T);
     }
+    case "hardening_status":
+      return Promise.resolve({
+        default_level: "balanced",
+        sites: [],
+        trusted: ["127.0.0.1", "localhost"],
+      } as T);
+    case "hardening_set_default":
+    case "hardening_set_site":
+      return Promise.resolve({
+        default_level: String(args?.level ?? "balanced"),
+        sites: args?.host ? [{ host: String(args.host), level: String(args.level ?? "balanced") }] : [],
+        trusted: ["127.0.0.1", "localhost"],
+      } as T);
+    case "webview_pool_stats":
+      return Promise.resolve({ warm_ready: false, hits: 0, misses: 0, last_attach_us: 0 } as T);
+    case "download_inspect":
+      return Promise.resolve(undefined as T);
+    case "webview_media_control":
+      return Promise.resolve(undefined as T);
+    case "license_status":
+    case "license_clear":
+      return Promise.resolve({
+        tier: "core",
+        active: false,
+        is_admin: false,
+        account_email: null,
+        in_grace: false,
+        subject: null,
+        expires_at: null,
+        features: [],
+        plus_build: false,
+      } as T);
+    case "license_set_account_email": {
+      const email = String(args?.email ?? "").trim() || null;
+      return Promise.resolve({
+        tier: "core",
+        active: false,
+        is_admin: false,
+        account_email: email,
+        in_grace: false,
+        subject: null,
+        expires_at: null,
+        features: [],
+        plus_build: false,
+      } as T);
+    }
+    case "license_activate":
+      return Promise.resolve({
+        tier: "plus",
+        active: true,
+        is_admin: false,
+        account_email: null,
+        in_grace: false,
+        subject: "preview",
+        expires_at: Math.floor(Date.now() / 1000) + 86400 * 30,
+        features: ["cloud-sync", "privacy-relay"],
+        plus_build: false,
+      } as T);
+    case "kb_record_reading":
+      return Promise.resolve(true as T);
+    case "kb_set_dwell_secs":
+      return Promise.resolve(Number(args?.secs ?? 20) as T);
+    case "kb_memory_compare":
+      return Promise.resolve({
+        query: String(args?.query ?? ""),
+        summary: `Synthesized 2 sources for "${String(args?.query ?? "")}"`,
+        citations: [
+          {
+            source: "web",
+            title: "Mock Article 1",
+            url: "https://example.org/1",
+            excerpt: "Relevant excerpt from article 1.",
+            score: 0.92,
+          },
+        ],
+      } as T);
+    case "dossier_export":
+      return Promise.resolve(`/Users/preview/Documents/Hadron Dossiers/${String(args?.title ?? "dossier")}.md` as T);
+    case "sync_set_relay":
+      return Promise.resolve({
+        folder: null,
+        unlocked: false,
+        last_ms: 0,
+        auto: false,
+        relay_url: String(args?.url ?? "") || null,
+      } as T);
+    case "phonelink_set_relay":
+      return Promise.resolve({
+        enabled: true,
+        listening: false,
+        tailscale: false,
+        name: "preview.mac",
+        problem: "",
+        devices: [],
+        relay_enabled: Boolean(args?.enabled),
+        relay_url: String(args?.url ?? ""),
+      } as T);
+    case "netproxy_set_relay":
+      return Promise.resolve({
+        enabled: true,
+        port: 0,
+        doh_provider: "cloudflare",
+        lan_shield: true,
+        cname_uncloak: true,
+        cache_len: 0,
+      } as T);
+    case "alias_list":
+      return Promise.resolve([] as T);
+    case "alias_generate":
+      return Promise.resolve({
+        id: "mock1",
+        address: `${String(args?.domain ?? "site").split(".")[0]}-a1b2c3@hadron.id`,
+        domain: String(args?.domain ?? "site"),
+        created_ms: Date.now(),
+        muted: false,
+      } as T);
+    case "alias_set_muted":
+    case "alias_remove":
+      return Promise.resolve(undefined as T);
     default:
       return Promise.resolve(undefined as T);
   }

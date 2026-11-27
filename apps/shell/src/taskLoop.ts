@@ -165,7 +165,7 @@ export async function runTaskLoop(goal: string, d: TaskDeps): Promise<void> {
     for (const [at, action] of steps.entries()) {
       if (d.stopped()) return d.say("task", "⏹ Task stopped.");
       let check = await agentStepGuard(action, tab).catch(() => null);
-      if (!check) return d.say("error", "Flux couldn't look at the page. Task stopped.");
+      if (!check) return d.say("error", "Hadron couldn't look at the page. Task stopped.");
       const { guard } = check;
       const what = stepWhat(action, check.before.target?.label);
       // The target went (a re-render, or an earlier step moved the page): the plan
@@ -185,10 +185,11 @@ export async function runTaskLoop(goal: string, d: TaskDeps): Promise<void> {
         history.push(`✕ NOT ALLOWED (${guard.blocked}): ${what}`);
         undone++;
         lastOk = false;
-        if (++refused >= 2) return d.say("task", "Task stopped: the next steps aren't ones Flux will take.");
+        if (++refused >= 2) return d.say("task", "Task stopped: the next steps aren't ones Hadron will take.");
         break;
       }
-      if (guard.kind === "commit") {
+      let approved = false;
+      if (guard.kind === "commit" || guard.capability === "sensitive") {
         const before = decided.get(guard.fingerprint);
         if (before) {
           history.push(
@@ -223,12 +224,13 @@ export async function runTaskLoop(goal: string, d: TaskDeps): Promise<void> {
         }
         check = again;
         decided.set(guard.fingerprint, "done");
+        approved = true;
       }
 
       // Run it, let the page settle, then look again.
       if (d.stopped()) return d.say("task", "⏹ Task stopped.");
       d.expectReport(tab, action);
-      await run(agentRunAction(action, tab, d.tabUrl(tab)));
+      await run(agentRunAction(action, tab, d.tabUrl(tab), approved));
       await d.wait(action.action === "type" ? SETTLE_TYPING_MS : SETTLE_MS);
       const failed = d.failure(tab);
       if (failed) {
@@ -244,7 +246,7 @@ export async function runTaskLoop(goal: string, d: TaskDeps): Promise<void> {
       }
       const verdict: StepVerdict = await agentVerifyStep(action, check.before, tab).catch(() => ({
         verified: false,
-        how: "Flux couldn't look at the page afterwards",
+        how: "Hadron couldn't look at the page afterwards",
       }));
       const kind = KIND_LABEL[guard.kind];
       lastOk = verdict.verified;

@@ -19,6 +19,7 @@ const KIND_META: Record<PermKind, { icon: string; label: string }> = {
   geolocation: { icon: "📍", label: "know your location" },
   notifications: { icon: "🔔", label: "send you notifications" },
   clipboard_read: { icon: "📋", label: "read your clipboard" },
+  local_network: { icon: "🏠", label: "access your local network / Tailscale" },
   other: { icon: "🔐", label: "use a device permission" },
 };
 

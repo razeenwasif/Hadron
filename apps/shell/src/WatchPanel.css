@@ -169,3 +169,43 @@
   color: #ffffff;
   border-left: 2px solid #f85149;
 }
+.watch-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--flux-border);
+  color: var(--flux-text-mute);
+}
+.watch-badge.cloud {
+  border-color: rgba(124, 92, 255, 0.45);
+  color: var(--flux-violet);
+}
+.watch-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.watch-cloud-btn,
+.watch-opt-in,
+.watch-opt-sel {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--flux-border);
+  background: var(--flux-surface);
+  color: var(--flux-text);
+}
+.watch-cloud-btn {
+  cursor: pointer;
+}
+.watch-cloud-btn.on {
+  border-color: rgba(124, 92, 255, 0.6);
+  background: rgba(124, 92, 255, 0.16);
+}
+.watch-opt-in {
+  flex: 1;
+  min-width: 130px;
+}

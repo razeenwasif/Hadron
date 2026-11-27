@@ -6,7 +6,7 @@ describe("agentic intent detection", () => {
   it("fires on the request that started this — a folder of PDFs to work through", () => {
     expect(
       looksAgentic(
-        "in /home/amaterasu/Courses/Optimization/material/slides/ you will find a few lecture " +
+        "in /home/you/Courses/Optimization/material/slides/ you will find a few lecture " +
           "slides pdf. I want you to go through all of them and summarize them inside onyx 00 - Optimization",
       ),
     ).toBe(true);

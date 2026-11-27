@@ -463,7 +463,7 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
             <Show when={pane() === "import"}>
               <h3>Import passwords</h3>
               <p class="vault-hint">
-                Takes a <b>Flux export</b> (<code>.fluxvault</code> — give its passphrase below),
+                Takes a <b>Hadron export</b> (<code>.fluxvault</code> — give its passphrase below),
                 <b>Proton Pass</b> (CSV, ZIP, PGP, JSON), <b>Chrome</b> (Settings → Passwords → Export,
                 CSV), or <b>Bitwarden</b> (unencrypted CSV/JSON). Give the file path; the format is
                 detected automatically. No live sync — re-import to refresh.
@@ -517,7 +517,7 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
                     swapExt(f);
                   }}
                 >
-                  <option value="encrypted">Encrypted (.fluxvault) — for another Flux</option>
+                  <option value="encrypted">Encrypted (.fluxvault) — for another Hadron</option>
                   <option value="csv">Plain CSV — for another password manager</option>
                 </select>
               </label>

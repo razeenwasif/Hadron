@@ -817,7 +817,7 @@
     {
       "id": "watches",
       "title": "Watched pages",
-      "detail": "Pages Flux checks for changes",
+      "detail": "Pages Hadron checks for changes",
       "group": "Agent and notes",
       "keys": [],
       "defaults": [],
@@ -836,7 +836,7 @@
       "id": "tasks",
       "title": "Tasks",
       "detail": "Your to-dos",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -845,7 +845,7 @@
       "id": "time-focus",
       "title": "Time and focus",
       "detail": "Where the time went, and focus sessions",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -854,7 +854,7 @@
       "id": "calendar",
       "title": "Calendar",
       "detail": "Today and what's coming",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -862,8 +862,8 @@
     {
       "id": "settings",
       "title": "Settings",
-      "detail": "Everything Flux lets you change",
-      "group": "Flux pages",
+      "detail": "Everything Hadron lets you change",
+      "group": "Hadron pages",
       "keys": [
         "Cmd+,"
       ],
@@ -876,7 +876,7 @@
       "id": "sessions",
       "title": "Sessions",
       "detail": "Sets of tabs you saved",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -885,7 +885,7 @@
       "id": "passwords",
       "title": "Passwords",
       "detail": "The password vault",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -894,7 +894,7 @@
       "id": "omni",
       "title": "Omni index",
       "detail": "Everything you saved to Omni",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -903,7 +903,7 @@
       "id": "trail",
       "title": "Trail",
       "detail": "Your browsing as a graph",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -912,7 +912,7 @@
       "id": "archive",
       "title": "Archive",
       "detail": "Pages you saved for offline",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -921,7 +921,7 @@
       "id": "feeds",
       "title": "Feeds",
       "detail": "Your RSS reader",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -929,8 +929,8 @@
     {
       "id": "resources",
       "title": "Resource monitor",
-      "detail": "What Flux is using",
-      "group": "Flux pages",
+      "detail": "What Hadron is using",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -939,7 +939,7 @@
       "id": "activity",
       "title": "Activity",
       "detail": "Processes and memory",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -948,7 +948,7 @@
       "id": "speedtest",
       "title": "Speed test",
       "detail": "How fast your network is",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -957,7 +957,7 @@
       "id": "permissions",
       "title": "Site permissions",
       "detail": "What each site may use",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -966,7 +966,7 @@
       "id": "sentinel",
       "title": "Agent activity log",
       "detail": "What the agent did, and why",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -975,7 +975,16 @@
       "id": "sync",
       "title": "Sync",
       "detail": "Encrypted, across your devices",
-      "group": "Flux pages",
+      "group": "Hadron pages",
+      "keys": [],
+      "defaults": [],
+      "fixed": null
+    },
+    {
+      "id": "pricing",
+      "title": "Hadron+ Pricing",
+      "detail": "Plans, billing & owner admin access",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -984,7 +993,7 @@
       "id": "apps",
       "title": "Installed apps",
       "detail": "Sites you installed as apps",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -993,7 +1002,7 @@
       "id": "discord",
       "title": "Discord panel",
       "detail": "Discord beside the page",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -1002,7 +1011,7 @@
       "id": "teams",
       "title": "Teams panel",
       "detail": "Teams beside the page",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -1011,16 +1020,16 @@
       "id": "import-browsers",
       "title": "Import from another browser",
       "detail": "Bookmarks, history and pinned sites",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
     },
     {
       "id": "welcome",
-      "title": "Welcome to Flux",
+      "title": "Welcome to Hadron",
       "detail": "The six steps of setup, again",
-      "group": "Flux pages",
+      "group": "Hadron pages",
       "keys": [],
       "defaults": [],
       "fixed": null
@@ -1029,11 +1038,11 @@
   "reserved": [
     {
       "chord": "Cmd+Q",
-      "owner": "Quit Flux"
+      "owner": "Quit Hadron"
     },
     {
       "chord": "Cmd+H",
-      "owner": "Hide Flux"
+      "owner": "Hide Hadron"
     },
     {
       "chord": "Alt+Cmd+H",

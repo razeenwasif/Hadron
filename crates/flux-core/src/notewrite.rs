@@ -91,6 +91,111 @@ pub async fn note_apply(
         .map_err(|e| e.to_string())?
 }
 
+/// Citation included in an exported Markdown Research Dossier.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, specta::Type)]
+pub struct DossierCitation {
+    pub title: String,
+    pub url: String,
+    pub excerpt: String,
+}
+
+/// Export a synthesized comparative answer + cited sources into a YAML-frontmatter
+/// Markdown dossier inside the user's Onyx/Obsidian vault (or `out_dir` / `~/Documents/Hadron Dossiers`).
+pub fn write_research_dossier(
+    vault: Option<&str>,
+    out_dir: Option<&Path>,
+    title: &str,
+    query: &str,
+    summary: &str,
+    citations: &[DossierCitation],
+) -> Result<String, String> {
+    let dir = if let Some(d) = out_dir {
+        d.to_path_buf()
+    } else if let Some(root) = crate::kb::onyx_vault(vault) {
+        root.join("Research Dossiers")
+    } else {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        home.join("Documents").join("Hadron Dossiers")
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+
+    let safe = crate::kb::sanitize_note_name(if title.trim().is_empty() {
+        query
+    } else {
+        title
+    });
+    let mut path = dir.join(format!("{safe}.md"));
+    let mut n = 2u32;
+    while path.exists() {
+        path = dir.join(format!("{safe} ({n}).md"));
+        n += 1;
+    }
+
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let esc = |s: &str| s.replace('"', "\\\"").replace('\n', " ");
+
+    let mut md = String::new();
+    md.push_str("---\n");
+    md.push_str(&format!("title: \"{}\"\n", esc(&safe)));
+    md.push_str(&format!("query: \"{}\"\n", esc(query.trim())));
+    md.push_str(&format!("created_epoch: {now_secs}\n"));
+    md.push_str("tags:\n  - hadron\n  - research-dossier\n");
+    md.push_str("sources:\n");
+    for c in citations {
+        md.push_str(&format!("  - \"{}\"\n", esc(&c.url)));
+    }
+    md.push_str("---\n\n");
+    md.push_str(&format!("# {safe}\n\n"));
+    md.push_str(&format!("**Query:** {}\n\n", query.trim()));
+    md.push_str("## Synthesis\n\n");
+    md.push_str(summary.trim());
+    md.push_str("\n\n## Cited Passages\n\n");
+    for (idx, c) in citations.iter().enumerate() {
+        let t = if c.title.trim().is_empty() {
+            c.url.as_str()
+        } else {
+            c.title.trim()
+        };
+        md.push_str(&format!("{}. **[{}]({})**\n   > {}\n\n", idx + 1, t, c.url.trim(), c.excerpt.trim().replace('\n', " ")));
+    }
+
+    crate::persist::write_atomic_with(&path, md.as_bytes(), crate::persist::Durability::Barrier)
+        .map_err(|e| format!("failed to write dossier: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn dossier_export(
+    kb: State<'_, crate::kb::KbStore>,
+    fresh: State<'_, Arc<KbFreshness>>,
+    title: String,
+    query: String,
+    summary: String,
+    citations: Vec<DossierCitation>,
+) -> Result<String, String> {
+    let vault = kb.source_location("onyx");
+    let fresh = Arc::clone(&fresh);
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = write_research_dossier(
+            vault.as_deref(),
+            None,
+            &title,
+            &query,
+            &summary,
+            &citations,
+        )?;
+        fresh.touch("onyx");
+        Ok(saved)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn apply(vault: Option<&str>, fresh: &KbFreshness, action: NoteAction) -> Result<String, String> {
     match action {
         NoteAction::Nothing { reason } => Err(format!("nothing to write: {reason}")),
@@ -309,5 +414,32 @@ mod tests {
                 "note vocabulary gained a `{forbidden}` capability"
             );
         }
+    }
+
+    #[test]
+    fn dossier_export_writes_clean_yaml_frontmatter_and_sanitizes_title() {
+        let dir = std::env::temp_dir().join(format!("flux-dossier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let saved = write_research_dossier(
+            None,
+            Some(&dir),
+            "../../etc/passwd: Quantum & Rust",
+            "Compare WebKit vs Chromium sandboxes",
+            "WebKit isolates per-origin content worlds cleanly.",
+            &[DossierCitation {
+                title: "WebKit Security".into(),
+                url: "https://example.org/webkit".into(),
+                excerpt: "Content worlds separate extensions from page JS.".into(),
+            }],
+        )
+        .unwrap();
+        let saved_path = std::path::Path::new(&saved);
+        assert!(saved_path.starts_with(&dir));
+        let body = std::fs::read_to_string(saved_path).unwrap();
+        assert!(body.starts_with("---\ntitle:"));
+        assert!(body.contains("tags:\n  - hadron\n  - research-dossier"));
+        assert!(body.contains("https://example.org/webkit"));
+        assert!(body.contains("Content worlds separate extensions from page JS."));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

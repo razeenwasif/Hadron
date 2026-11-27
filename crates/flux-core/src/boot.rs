@@ -259,6 +259,7 @@ mod tests {
             workspace: 1,
             private: false,
             tor: false,
+            ephemeral: false,
             container: 0,
         }
     }
@@ -343,6 +344,7 @@ mod tests {
     fn only_a_web_page_in_view_opens_early() {
         assert!(plan(&FluxState::new(), WINDOW).is_err(), "no tabs at all");
         for url in [
+            "hadron://start",
             "flux://start",
             "file:///Users/me/a.html",
             "about:blank",

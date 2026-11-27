@@ -501,7 +501,7 @@ pub async fn elevenlabs_import_voice(
         };
         let owner = clean_el_path_segment("public owner ID", &owner)?;
         let new_name = if name.trim().is_empty() {
-            format!("Flux {}", voice_id.chars().take(8).collect::<String>())
+            format!("Hadron {}", voice_id.chars().take(8).collect::<String>())
         } else {
             name.trim().to_string()
         };

@@ -68,7 +68,7 @@ const PhoneLinkSettings: Component = () => {
     const v = s();
     if (!v?.enabled) return "Off.";
     if (v.problem) return v.problem;
-    if (!v.tailscale) return "Waiting for Tailscale. Turn it on, with MagicDNS, and Flux starts listening.";
+    if (!v.tailscale) return "Waiting for Tailscale. Turn it on, with MagicDNS, and Hadron starts listening.";
     if (!v.listening) return "Starting…";
     return `Listening on ${v.name}, for your Tailscale devices only.`;
   };
@@ -77,7 +77,7 @@ const PhoneLinkSettings: Component = () => {
     <>
       <Row
         label="Phone link"
-        hint="Flux on your iPhone shows this Mac's Google Calendar and Gmail in its notch island, and can ask Fairy about the page it's on. It reads only: events, and the sender, subject and time of your newest mail (nothing is marked read). It works over Tailscale and nothing else."
+        hint="Hadron on your iPhone shows this Mac's Google Calendar and Gmail in its notch island, and can ask Baryon about the page it's on. It reads only: events, and the sender, subject and time of your newest mail (nothing is marked read). It works over Tailscale and nothing else."
       >
         <Toggle on={!!s()?.enabled} onClick={() => void toggle()} />
       </Row>
@@ -85,7 +85,7 @@ const PhoneLinkSettings: Component = () => {
         <div class="set-status-line">{status()}</div>
         <Row
           label="Pair a phone"
-          hint="Copies a one-time link. It reaches your iPhone through Universal Clipboard: open the island in Flux there, go to Calendar, and tap Paste pairing link. The link works once, for five minutes."
+          hint="Copies a one-time link. It reaches your iPhone through Universal Clipboard: open the island in Hadron there, go to Calendar, and tap Paste pairing link. The link works once, for five minutes."
         >
           <button class="set-link-btn" disabled={!s()?.listening} onClick={() => void copyPair()}>
             {copied() ? "Copied" : "Copy pairing link"}

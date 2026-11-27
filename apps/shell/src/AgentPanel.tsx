@@ -19,6 +19,7 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import { design } from "./design";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   agentChatStream,
@@ -183,6 +184,12 @@ type FeedItem = {
   editBase?: string;
   editDiff?: string;
   citations?: KbHit[];
+  memoryCompare?: {
+    query: string;
+    summary: string;
+    citations: { source: string; title: string; url: string; excerpt: string; score: number }[];
+    savedPath?: string;
+  };
   /** An answer about the page, with its passages and table (CitedAnswer.tsx). */
   cited?: Cited;
   /** A restyle draft previewing on the page (RestyleCard.tsx). Live only. */
@@ -378,7 +385,7 @@ const AgentPanel: Component = () => {
   // whenever she's on this Mac. The other chips answer on this Mac (Ollama).
   const [scope, setScope] = createSignal<"page" | "tabs" | "notes" | "thread" | "fairy">("fairy");
   const [fairy, setFairy] = createSignal<FairyStatus | null>(null);
-  const fairyName = () => fairy()?.name || "Fairy";
+  const fairyName = () => fairy()?.name || "Baryon";
   const fairyHere = () => !!fairy()?.installed;
   const refreshFairy = () =>
     void fairyStatus()
@@ -1113,7 +1120,7 @@ const AgentPanel: Component = () => {
 
   // Gemma's personality, prepended to every chat. Editable in Settings.
   const DEFAULT_PERSONA =
-    "You are Gemma, the user's friendly local AI in the Flux browser. Be upbeat, warm, and energetic — a little playful and encouraging, with the occasional emoji. Keep replies natural and concise; don't overdo the enthusiasm.";
+    "You are Gemma, the user's friendly local AI in the Hadron browser. Be upbeat, warm, and energetic — a little playful and encouraging, with the occasional emoji. Keep replies natural and concise; don't overdo the enthusiasm.";
   const persona = () => (localStorage.getItem("flux.gemma.persona") ?? DEFAULT_PERSONA).trim();
 
   // Conversation memory: prepend persona + capabilities + the recent turns so the
@@ -1618,7 +1625,7 @@ const AgentPanel: Component = () => {
     const r = fluxStateSnapshot();
     addContext("app-state", "app state", r);
     setFeed((f) => [...f, { role: "assistant", text: r }]);
-    return "Here's the current Flux UI state — it's in context if you want to dig in.";
+    return "Here's the current Hadron UI state — it's in context if you want to dig in.";
   };
   const runVars = (name?: string): string => {
     const r = themeVarsDump(name);
@@ -1641,8 +1648,31 @@ const AgentPanel: Component = () => {
       .catch(() => {});
   const REMEMBER_RE =
     /^(?:\/remember|remember|note|make a note|keep in mind|save (?:to memory|this))\b[:,]?\s+(?:that\s+|to\s+)?(.+)/i;
+  const MEM_QUERY_RE = /^(?:\/memory|@memory)\s+(.+)/i;
   const RECALL_RE =
     /^(?:\/memory|what do you remember|show (?:me )?(?:your |the )?memory|what'?s in your memory)\b/i;
+  const runCompareMemory = async (query: string): Promise<string> => {
+    try {
+      const res = await invoke<{
+        query: string;
+        summary: string;
+        citations: { source: string; title: string; url: string; excerpt: string; score: number }[];
+      }>("kb_memory_compare", { query, k: 6 });
+      setFeed((fd) => [
+        ...fd,
+        {
+          role: "assistant",
+          text: res.summary,
+          memoryCompare: res,
+        },
+      ]);
+      return res.summary;
+    } catch (e) {
+      const m = String(e);
+      setFeed((fd) => [...fd, { role: "error", text: m }]);
+      return m;
+    }
+  };
   const runRemember = async (fact: string): Promise<string> => {
     const f = fact.trim().replace(/[?.!]+$/, "");
     if (!f) return "";
@@ -1671,7 +1701,7 @@ const AgentPanel: Component = () => {
     /^(?:\/help|\/capabilities|what can you do\b|what (?:are|r) your (?:capabilities|features|abilities|powers)|show (?:me )?(?:your )?(?:capabilities|features)|list (?:your )?(?:commands|capabilities)|what can i (?:ask|say|tell you)\b)/i;
   const runHelp = (): string => {
     const card =
-      "Here's what I can do in Flux 💫\n" +
+      "Here's what I can do in Hadron 💫\n" +
       "⏰ Reminders — “remind me to … at 3pm” · “what are my reminders”\n" +
       "🧠 Memory — “remember that …” · “what do you remember”\n" +
       "💻 Terminal — “run <cmd>” (or just ask, e.g. “list files in my home dir”); I confirm before running\n" +
@@ -1832,6 +1862,8 @@ const AgentPanel: Component = () => {
     if (vrf?.[1]) return await runReadFile(vrf[1]);
     const rm = stripped.match(REMEMBER_RE);
     if (rm?.[1]) return await runRemember(rm[1]);
+    const mq = stripped.match(MEM_QUERY_RE);
+    if (mq?.[1]) return await runCompareMemory(mq[1]);
     if (RECALL_RE.test(stripped)) return runRecall();
     const rmd = stripped.match(REMIND_RE);
     if (rmd?.[1]) return await runRemind(rmd[1]);
@@ -2146,7 +2178,7 @@ const AgentPanel: Component = () => {
         ...f,
         {
           role: "assistant",
-          text: `I couldn't find a calendar event matching "${q}". (I can only edit events you added in Flux — Google-feed events are read-only.)`,
+          text: `I couldn't find a calendar event matching "${q}". (I can only edit events you added in Hadron — Google-feed events are read-only.)`,
         },
       ]);
       return true;
@@ -2535,6 +2567,11 @@ const AgentPanel: Component = () => {
         await runRemember(rem[1]);
         return;
       }
+      const mqv = pc.match(MEM_QUERY_RE);
+      if (mqv?.[1]) {
+        await runCompareMemory(mqv[1]);
+        return;
+      }
       if (RECALL_RE.test(pc)) {
         runRecall();
         return;
@@ -2747,7 +2784,7 @@ const AgentPanel: Component = () => {
     setBusy(true);
     expectReport(tabId ?? activeId() ?? undefined, action);
     try {
-      await agentRunAction(action, tabId, expectedUrl);
+      await agentRunAction(action, tabId, expectedUrl, true);
       // What the preview named, which a ref alone can't.
       const shown = feed()[idx]?.text ?? describeAction(action);
       setFeed((f) => [...f, { role: "action", text: `✓ ${shown}` }]);
@@ -3264,7 +3301,7 @@ const AgentPanel: Component = () => {
         <header style={{ display: "flex", "align-items": "center", gap: "8px" }}>
           {/* Breathes slowly while the agent works (AgentPanel.css). */}
           <span class="agent-orb" classList={{ working: working() || fairySpeaking() }} aria-hidden="true" />
-          <strong>Flux Agent</strong>
+          <strong>Hadron Agent</strong>
           {/* Who answers: Fairy when she's chosen, otherwise the model on this Mac. */}
           <span class="agent-who">{scope() === "fairy" ? fairyName() : "On this Mac"}</span>
           <button
@@ -3375,7 +3412,7 @@ const AgentPanel: Component = () => {
               >
                 <div class="agent-empty">
                   Ask {fairyName()} about this page, or ask her to do something on it. She reads, clicks and
-                  types through Flux, which asks you before anything that sends, buys, posts or deletes.
+                  types through Hadron, which asks you before anything that sends, buys, posts or deletes.
                   <div class="agent-empty-tips">
                     The buttons beside her answer on this Mac instead: this page, all your tabs, or your
                     notes.
@@ -3437,6 +3474,77 @@ const AgentPanel: Component = () => {
                             )}
                           </For>
                         </div>
+                      </Show>
+                      <Show when={item().memoryCompare}>
+                        {(mc) => (
+                          <div style={{ display: "flex", "flex-direction": "column", gap: "6px", "margin-top": "6px" }}>
+                            <Show when={mc().citations.length > 0}>
+                              <div class="agent-cites">
+                                <For each={mc().citations}>
+                                  {(c, n) => (
+                                    <button
+                                      class="agent-cite"
+                                      title={`[${n() + 1}] ${c.title} — jump & highlight`}
+                                      onClick={() => {
+                                        const cur = activeId();
+                                        if (/^https?:\/\//i.test(c.url)) {
+                                          void openTab("browser", c.url).then((tab) => {
+                                            const tid = tab?.id ?? cur;
+                                            if (tid != null) {
+                                              setTimeout(() => {
+                                                void invoke("agent_cite_show_many", {
+                                                  tab: tid,
+                                                  url: c.url,
+                                                  callouts: [{ n: n() + 1, text: c.excerpt.slice(0, 120) }],
+                                                }).catch(() => {});
+                                              }, 900);
+                                            }
+                                          });
+                                        }
+                                      }}
+                                    >
+                                      <span class="agent-cite-n">{n() + 1}</span>
+                                      <span class="agent-cite-title">{c.title}</span>
+                                    </button>
+                                  )}
+                                </For>
+                              </div>
+                            </Show>
+                            <Show
+                              when={!mc().savedPath}
+                              fallback={<div class="ext-ver">Saved dossier: {mc().savedPath}</div>}
+                            >
+                              <button
+                                class="set-link-btn"
+                                onClick={() => {
+                                  const d = mc();
+                                  void invoke<string>("dossier_export", {
+                                    title: `Research - ${d.query}`,
+                                    query: d.query,
+                                    summary: d.summary,
+                                    citations: d.citations.map((c) => ({
+                                      title: c.title,
+                                      url: c.url,
+                                      excerpt: c.excerpt,
+                                    })),
+                                  })
+                                    .then((savedPath) => {
+                                      setFeed((fd) =>
+                                        fd.map((it, idx) =>
+                                          idx === i && it.memoryCompare
+                                            ? { ...it, memoryCompare: { ...it.memoryCompare, savedPath } }
+                                            : it,
+                                        ),
+                                      );
+                                    })
+                                    .catch(() => {});
+                                }}
+                              >
+                                Export Research Dossier (.md)
+                              </button>
+                            </Show>
+                          </div>
+                        )}
                       </Show>
                       <Show when={item().role === "plan" && item().pending && item().action}>
                         <div class="agent-approve">
@@ -3640,7 +3748,7 @@ const AgentPanel: Component = () => {
             </Show>
           </div>
           <Show when={scope() === "fairy" && fairyHere()}>
-            <div class="agent-seg" role="group" aria-label="Fairy model and effort">
+            <div class="agent-seg" role="group" aria-label="Baryon model and effort">
               <button
                 ref={modelBtn}
                 class="agent-tool"

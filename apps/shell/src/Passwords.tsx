@@ -7,6 +7,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, untrack, type Component } from "solid-js";
 
 import { visibleInterval } from "./poll";
+import { invoke } from "@tauri-apps/api/core";
 import {
   VAULT_URL,
   axionOpen,
@@ -41,6 +42,9 @@ const Passwords: Component<{ initialOpen?: boolean }> = (props) => {
   const [status, setStatus] = createSignal<VaultStatus | null>(null);
   const [axion, setAxion] = createSignal<AxionStatus | null>(null);
   const [matches, setMatches] = createSignal<CredentialMeta[]>([]);
+  const [aliases, setAliases] = createSignal<
+    { id: string; address: string; domain: string; created_ms: number; muted: boolean }[]
+  >([]);
   const [unlockPw, setUnlockPw] = createSignal("");
   const [msg, setMsg] = createSignal<string | null>(null);
 
@@ -57,6 +61,9 @@ const Passwords: Component<{ initialOpen?: boolean }> = (props) => {
     void axionStatus()
       .then(setAxion)
       .catch(() => setAxion(null));
+    void invoke<{ id: string; address: string; domain: string; created_ms: number; muted: boolean }[]>("alias_list")
+      .then(setAliases)
+      .catch(() => {});
     const h = host();
     if (h && !locked())
       void vaultForHost(h, activeId())
@@ -287,6 +294,48 @@ const Passwords: Component<{ initialOpen?: boolean }> = (props) => {
             </Show>
 
             <div class="shields-sep" />
+            <button
+              class="shields-update"
+              title="Generate a burner @hadron.id email alias for this site"
+              onClick={() => {
+                const dom = host() || "hadron.id";
+                void invoke<{ address: string }>("alias_generate", {
+                  domain: dom,
+                  saveToVault: !locked(),
+                })
+                  .then((a) => {
+                    void navigator.clipboard?.writeText(a.address).catch(() => {});
+                    setMsg(`Copied ${a.address}`);
+                    refresh();
+                  })
+                  .catch((e) => setMsg(String(e)));
+              }}
+            >
+              ✉ Mask email (@hadron.id)
+            </button>
+            <Show when={aliases().length > 0}>
+              <div style={{ display: "flex", "flex-direction": "column", gap: "4px", padding: "2px 4px" }}>
+                <For each={aliases().slice(0, 3)}>
+                  {(a) => (
+                    <div class="ext-head">
+                      <span class="ext-name" title={`${a.domain} · ${a.muted ? "muted" : "active"}`}>
+                        {a.address}
+                      </span>
+                      <button
+                        class="vault-copy"
+                        onClick={() => {
+                          void invoke("alias_set_muted", { id: a.id, muted: !a.muted })
+                            .then(refresh)
+                            .catch(() => {});
+                        }}
+                      >
+                        {a.muted ? "Unmute" : "Mute"}
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
             <button
               class="shields-update"
               title="Find out which stage stopped the fill offer on this page"

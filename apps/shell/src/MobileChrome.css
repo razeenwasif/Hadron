@@ -536,3 +536,18 @@ html.ios .mc-status {
 html.native-page .mc-pill {
   background: rgba(255, 255, 255, 0.12);
 }
+
+/* Graphite mobile chrome overrides (zero purple velvet tint) */
+:root[data-theme="graphite"] .mc-bar {
+  background: rgba(17, 17, 20, 0.84);
+}
+:root[data-theme="graphite"] .mc-status {
+  background: #000000;
+}
+:root[data-theme="graphite"] .mc-tabs-bar {
+  background: #0a0a0d;
+}
+:root[data-theme="graphite"].mobile .files-panel,
+:root[data-theme="graphite"].mobile .kb-panel {
+  background: #000000;
+}

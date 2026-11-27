@@ -1,4 +1,4 @@
-// Reminders / to-dos Gemma surfaces proactively ("Hey Razeen, just a reminder …").
+// Reminders / to-dos Gemma surfaces proactively ("Hey there, just a reminder …").
 // Persisted + scheduled by the Rust backend (survives restarts; fires via an OS
 // notification + event even with the panel closed). This module is a thin wrapper
 // plus the natural-language time parsing.

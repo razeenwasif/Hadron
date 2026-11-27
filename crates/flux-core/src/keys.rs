@@ -63,7 +63,7 @@ const PAGE: &str = "Page";
 const PANELS: &str = "Panels";
 const TAB_BAR: &str = "Tab bar";
 const AGENT: &str = "Agent and notes";
-const PAGES: &str = "Flux pages";
+const PAGES: &str = "Hadron pages";
 
 #[rustfmt::skip]
 pub const COMMANDS: &[Command] = &[
@@ -136,36 +136,37 @@ pub const COMMANDS: &[Command] = &[
     c("indexer-listen", "Ask out loud", "From anywhere, even in another app: the answer floats over the page", AGENT, &["Alt+Shift+Space"]),
     c("notebook", "Notebook", "Ask your knowledge base", AGENT, &[]),
     c("shell-history", "Shell history", "Search commands you've run, by meaning", AGENT, &["Shift+Mod+R"]),
-    c("watches", "Watched pages", "Pages Flux checks for changes", AGENT, &[]),
+    c("watches", "Watched pages", "Pages Hadron checks for changes", AGENT, &[]),
     c("tracker-graph", "Tracker graph", "The trackers on your pages", AGENT, &[]),
     c("tasks", "Tasks", "Your to-dos", PAGES, &[]),
     menu(c("time-focus", "Time and focus", "Where the time went, and focus sessions", PAGES, &[]), "Time and Focus"),
     c("calendar", "Calendar", "Today and what's coming", PAGES, &[]),
-    menu(c("settings", "Settings", "Everything Flux lets you change", PAGES, &["Mod+,"]), "Settings…"),
+    menu(c("settings", "Settings", "Everything Hadron lets you change", PAGES, &["Mod+,"]), "Settings…"),
     c("sessions", "Sessions", "Sets of tabs you saved", PAGES, &[]),
     c("passwords", "Passwords", "The password vault", PAGES, &[]),
     c("omni", "Omni index", "Everything you saved to Omni", PAGES, &[]),
     c("trail", "Trail", "Your browsing as a graph", PAGES, &[]),
     c("archive", "Archive", "Pages you saved for offline", PAGES, &[]),
     c("feeds", "Feeds", "Your RSS reader", PAGES, &[]),
-    c("resources", "Resource monitor", "What Flux is using", PAGES, &[]),
+    c("resources", "Resource monitor", "What Hadron is using", PAGES, &[]),
     c("activity", "Activity", "Processes and memory", PAGES, &[]),
     c("speedtest", "Speed test", "How fast your network is", PAGES, &[]),
     c("permissions", "Site permissions", "What each site may use", PAGES, &[]),
     c("sentinel", "Agent activity log", "What the agent did, and why", PAGES, &[]),
     c("sync", "Sync", "Encrypted, across your devices", PAGES, &[]),
+    c("pricing", "Hadron+ Pricing", "Plans, billing & owner admin access", PAGES, &[]),
     c("apps", "Installed apps", "Sites you installed as apps", PAGES, &[]),
     c("discord", "Discord panel", "Discord beside the page", PAGES, &[]),
     c("teams", "Teams panel", "Teams beside the page", PAGES, &[]),
     menu(c("import-browsers", "Import from another browser", "Bookmarks, history and pinned sites", PAGES, &[]), "Import from Another Browser…"),
-    menu(c("welcome", "Welcome to Flux", "The six steps of setup, again", PAGES, &[]), "Welcome to Flux…"),
+    menu(c("welcome", "Welcome to Hadron", "The six steps of setup, again", PAGES, &[]), "Welcome to Hadron…"),
 ];
 
 /// Chords the system or the Edit menu owns, for telling a clash apart from a
 /// rebind. Written for macOS; elsewhere only the Edit ones apply, on Ctrl.
 const RESERVED: &[(&str, &str, bool)] = &[
-    ("Cmd+Q", "Quit Flux", false),
-    ("Cmd+H", "Hide Flux", false),
+    ("Cmd+Q", "Quit Hadron", false),
+    ("Cmd+H", "Hide Hadron", false),
     ("Alt+Cmd+H", "Hide others", false),
     ("Cmd+M", "Minimize", false),
     ("Cmd+Z", "Undo", true),
@@ -492,7 +493,7 @@ impl KeyStore {
             None => Vec::new(),
             Some(raw) => {
                 let k = canonical_for(raw, self.mac)
-                    .ok_or_else(|| format!("{raw} isn't a shortcut Flux can use"))?;
+                    .ok_or_else(|| format!("{raw} isn't a shortcut Hadron can use"))?;
                 if let Some(r) = self.reserved().into_iter().find(|r| r.chord == k) {
                     return Err(format!(
                         "{} is {}, which the system owns",
@@ -984,7 +985,7 @@ mod tests {
         let s = store(true);
         assert!(s.set("close-tab", Some("Cmd+J")).is_err());
         let e = s.set("tasks", Some("Cmd+Q")).unwrap_err();
-        assert!(e.contains("Quit Flux"), "{e}");
+        assert!(e.contains("Quit Hadron"), "{e}");
         let e = s.set("tasks", Some("Cmd+W")).unwrap_err();
         assert!(e.contains("Close tab"), "{e}");
         assert!(s.set("tasks", Some("K")).is_err());

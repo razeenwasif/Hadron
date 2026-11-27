@@ -65,6 +65,28 @@ const CB_STAMP_FILE: &str = "webkit-cb.stamp";
 /// stay well under it — the hot ~10% of EasyList does the real blocking anyway.
 const CB_MAX_RULES: usize = 75_000;
 
+/// Per-site / default JS engine hardening tier (`engine-adaptive-jit`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HardeningLevel {
+    #[default]
+    Standard,
+    Balanced,
+    Lockdown,
+}
+
+#[derive(Serialize, Clone, Debug, specta::Type, PartialEq, Eq)]
+pub struct SiteHardening {
+    pub host: String,
+    pub level: HardeningLevel,
+}
+
+#[derive(Serialize, Clone, Debug, specta::Type)]
+pub struct HardeningStatus {
+    pub default_level: HardeningLevel,
+    pub sites: Vec<SiteHardening>,
+}
+
 /// The user's shields choices, as saved to `shields.json`.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +95,8 @@ struct ShieldsPrefs {
     sites_off: Vec<String>,
     /// Elements hidden with the picker: host → CSS selectors.
     hidden: BTreeMap<String, Vec<String>>,
+    hardening_default: HardeningLevel,
+    hardening_sites: BTreeMap<String, HardeningLevel>,
 }
 
 impl Default for ShieldsPrefs {
@@ -81,6 +105,8 @@ impl Default for ShieldsPrefs {
             enabled: true,
             sites_off: Vec::new(),
             hidden: BTreeMap::new(),
+            hardening_default: HardeningLevel::Standard,
+            hardening_sites: BTreeMap::new(),
         }
     }
 }
@@ -132,6 +158,9 @@ pub struct ShieldsState {
     /// refresh (download + full rebuild) runs; `again` marks a forced request
     /// that arrived meanwhile and still needs a pass of its own.
     refresh_run: Mutex<Option<bool>>,
+    hardening_default: RwLock<HardeningLevel>,
+    hardening_sites: DashMap<String, HardeningLevel>,
+    ext_rules: RwLock<Vec<String>>,
 }
 
 impl Default for ShieldsState {
@@ -157,6 +186,9 @@ impl ShieldsState {
             filters_dir,
             prefs: None,
             refresh_run: Mutex::new(None),
+            hardening_default: RwLock::new(HardeningLevel::Standard),
+            hardening_sites: DashMap::new(),
+            ext_rules: RwLock::new(Vec::new()),
         };
         // Seed the content-blocker JSON from the bundled list so the native
         // layer (WebKitGTK) has rules before the first background refresh
@@ -179,6 +211,8 @@ impl ShieldsState {
         *self.enabled.get_mut() = saved.enabled;
         self.off_for = saved.sites_off.into_iter().map(|h| (h, ())).collect();
         self.hidden = saved.hidden.into_iter().collect();
+        *self.hardening_default.get_mut() = saved.hardening_default;
+        self.hardening_sites = saved.hardening_sites.into_iter().collect();
         self.prefs = Some(path);
         self
     }
@@ -193,15 +227,103 @@ impl ShieldsState {
             .iter()
             .map(|e| (e.key().clone(), e.value().clone()))
             .collect();
+        let hardening_default = *self.hardening_default.read();
+        let hardening_sites = self
+            .hardening_sites
+            .iter()
+            .map(|e| (e.key().clone(), *e.value()))
+            .collect();
         crate::persist::queue_json_pretty(
             path,
             &ShieldsPrefs {
                 enabled,
                 sites_off,
                 hidden,
+                hardening_default,
+                hardening_sites,
             },
             crate::persist::Durability::Barrier,
         );
+    }
+
+    pub fn hardening_status(&self) -> HardeningStatus {
+        let mut sites: Vec<SiteHardening> = self
+            .hardening_sites
+            .iter()
+            .map(|e| SiteHardening {
+                host: e.key().clone(),
+                level: *e.value(),
+            })
+            .collect();
+        sites.sort_by(|a, b| a.host.cmp(&b.host));
+        HardeningStatus {
+            default_level: *self.hardening_default.read(),
+            sites,
+        }
+    }
+
+    pub fn set_hardening_default(&self, level: HardeningLevel) {
+        *self.hardening_default.write() = level;
+        self.save_prefs();
+    }
+
+    pub fn set_hardening_site(&self, host: String, level: Option<HardeningLevel>) {
+        let h = host.to_ascii_lowercase();
+        match level {
+            Some(l) => {
+                self.hardening_sites.insert(h, l);
+            }
+            None => {
+                self.hardening_sites.remove(&h);
+            }
+        }
+        self.save_prefs();
+    }
+
+    /// Resolve the active hardening tier for `url` given the set of trusted
+    /// hosts (pinned tabs / bookmarks). Internal & loopback URLs stay Standard.
+    pub fn effective_hardening(&self, url: &str, trusted_hosts: &[String]) -> HardeningLevel {
+        if url.starts_with("hadron://")
+            || url.starts_with("flux://")
+            || url.starts_with("tauri://")
+            || url.starts_with("about:")
+        {
+            return HardeningLevel::Standard;
+        }
+        let Some(host) = host_of(url).map(|h| h.to_ascii_lowercase()) else {
+            return HardeningLevel::Standard;
+        };
+        let bare = host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(&host);
+        if bare == "localhost"
+            || bare.ends_with(".localhost")
+            || bare.starts_with("127.")
+            || bare == "::1"
+        {
+            return HardeningLevel::Standard;
+        }
+        if let Some(level) = self.hardening_sites.get(&host) {
+            return *level;
+        }
+        match *self.hardening_default.read() {
+            HardeningLevel::Standard => HardeningLevel::Standard,
+            HardeningLevel::Lockdown => HardeningLevel::Lockdown,
+            HardeningLevel::Balanced => {
+                let norm = host.trim_start_matches("www.");
+                let trusted = trusted_hosts.iter().any(|t| {
+                    let tn = t.to_ascii_lowercase();
+                    let tn = tn.trim_start_matches("www.");
+                    norm == tn || host == t.to_ascii_lowercase()
+                });
+                if trusted {
+                    HardeningLevel::Standard
+                } else {
+                    HardeningLevel::Lockdown
+                }
+            }
+        }
     }
 
     /// Fetch any stale/missing upstream lists, then rebuild the filter from the
@@ -259,15 +381,39 @@ impl ShieldsState {
                 }
             }
         }
-        let mut text = String::from(DEFAULT_FILTERS);
-        for (name, _) in LISTS {
-            if let Ok(s) = std::fs::read_to_string(dir.join(name)) {
-                text.push('\n');
-                text.push_str(&s);
-            }
-        }
+        let ext = self.ext_rules.read().clone();
+        let text = Self::build_filter_text(Some(dir), &ext);
         self.install_filter(Filter::from_list(&text));
         tracing::info!(target: "flux::shields", "content-filter lists refreshed ({} bytes of rules)", text.len());
+        self.write_content_blocker(&text);
+    }
+
+    fn build_filter_text(dir: Option<&Path>, ext_rules: &[String]) -> String {
+        let mut text = String::from(DEFAULT_FILTERS);
+        if let Some(d) = dir {
+            for (name, _) in LISTS {
+                if let Ok(s) = std::fs::read_to_string(d.join(name)) {
+                    text.push('\n');
+                    text.push_str(&s);
+                }
+            }
+        }
+        for rule in ext_rules {
+            if !rule.trim().is_empty() {
+                text.push('\n');
+                text.push_str(rule.trim());
+            }
+        }
+        text
+    }
+
+    /// Apply MV3 declarativeNetRequest extension filter rules on top of core
+    /// filter lists and clear cached verdicts immediately.
+    pub fn set_extension_rules(&self, rules: Vec<String>) {
+        *self.ext_rules.write() = rules;
+        let ext = self.ext_rules.read().clone();
+        let text = Self::build_filter_text(self.filters_dir.as_deref(), &ext);
+        self.install_filter(Filter::from_list(&text));
         self.write_content_blocker(&text);
     }
 
@@ -764,6 +910,53 @@ pub fn shields_hot_rules(state: State<'_, ShieldsState>, limit: usize) -> Vec<Ho
     state.hot_rules(limit)
 }
 
+#[tauri::command]
+pub fn hardening_status(state: State<'_, ShieldsState>) -> HardeningStatus {
+    state.hardening_status()
+}
+
+#[tauri::command]
+pub fn hardening_set_default(state: State<'_, ShieldsState>, level: HardeningLevel) {
+    state.set_hardening_default(level);
+}
+
+#[tauri::command]
+pub fn hardening_set_site(
+    app: AppHandle,
+    state: State<'_, ShieldsState>,
+    host: String,
+    level: Option<HardeningLevel>,
+) {
+    state.set_hardening_site(host.clone(), level);
+    #[cfg(target_os = "macos")]
+    {
+        let h_lc = host.to_ascii_lowercase();
+        let lockdown = matches!(level, Some(HardeningLevel::Lockdown));
+        if let Some(fs) = app.try_state::<crate::state::FluxState>() {
+            let matching: Vec<crate::state::TabId> = fs
+                .tabs
+                .iter()
+                .filter(|t| {
+                    host_of(&t.url)
+                        .is_some_and(|th| th.eq_ignore_ascii_case(&h_lc))
+                })
+                .map(|t| t.id)
+                .collect();
+            for tid in matching {
+                if let Some(wv) = app.get_webview(&format!("tab-{tid}")) {
+                    tauri::async_runtime::spawn(async move {
+                        let _ = wv.with_webview(move |p| unsafe {
+                            crate::webview::apply_lockdown(p.inner() as _, lockdown);
+                        });
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -987,5 +1180,62 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).expect("valid JSON");
         assert!(rules.iter().any(|r| r["action"]["type"] == "block"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adaptive_hardening_policy_persists_and_respects_trust_and_loopback() {
+        let dir = std::env::temp_dir().join(format!("flux-shields-jit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("shields.json");
+        let s = ShieldsState::new(None).with_prefs(path.clone());
+        let trusted = vec!["docs.google.com".to_string()];
+
+        assert_eq!(
+            s.effective_hardening("https://untrusted.example/", &trusted),
+            HardeningLevel::Standard
+        );
+        s.set_hardening_default(HardeningLevel::Balanced);
+        assert_eq!(
+            s.effective_hardening("https://untrusted.example/", &trusted),
+            HardeningLevel::Lockdown
+        );
+        assert_eq!(
+            s.effective_hardening("https://docs.google.com/document/d/1", &trusted),
+            HardeningLevel::Standard
+        );
+        assert_eq!(
+            s.effective_hardening("http://127.0.0.1:3000/", &trusted),
+            HardeningLevel::Standard
+        );
+
+        s.set_hardening_site("untrusted.example".into(), Some(HardeningLevel::Standard));
+        assert_eq!(
+            s.effective_hardening("https://untrusted.example/", &trusted),
+            HardeningLevel::Standard
+        );
+
+        let back = ShieldsState::new(None).with_prefs(path);
+        assert_eq!(back.hardening_status().default_level, HardeningLevel::Balanced);
+        assert_eq!(
+            back.effective_hardening("https://untrusted.example/", &trusted),
+            HardeningLevel::Standard
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extension_dnr_rules_block_and_clear_cache() {
+        let s = ShieldsState::new(None);
+        assert!(!s.should_block(
+            "https://tracker.example/pixel.js",
+            "https://news.example/",
+            "script"
+        ));
+        s.set_extension_rules(vec!["||tracker.example^".into()]);
+        assert!(s.should_block(
+            "https://tracker.example/pixel.js",
+            "https://news.example/",
+            "script"
+        ));
     }
 }

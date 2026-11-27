@@ -22,6 +22,7 @@ pub mod cli;
 pub mod commands;
 pub mod committed;
 pub mod cookies;
+pub mod crdt;
 #[cfg(feature = "crsync")]
 pub mod crsync;
 pub mod currency;
@@ -53,6 +54,7 @@ pub mod keys;
 pub mod kbfresh;
 pub mod leanmode;
 pub mod lens;
+pub mod license;
 pub mod macros;
 pub mod mail;
 pub mod mem;
@@ -66,6 +68,7 @@ pub mod neutron;
 pub mod phonelink;
 pub mod net;
 pub mod netfilter;
+pub mod netproxy;
 pub mod netspeed;
 pub mod mdnotes;
 pub mod notes;
@@ -80,6 +83,7 @@ pub mod places;
 pub mod peek;
 pub mod permissions;
 pub mod persist;
+pub mod plus;
 pub mod porcupine;
 pub mod prefetch;
 pub mod proxy;
@@ -120,6 +124,7 @@ pub mod voice;
 pub mod watch;
 mod browser_identity;
 pub mod webview;
+pub mod xray;
 
 use tauri::{Emitter, Manager};
 
@@ -312,13 +317,15 @@ fn restore_window_geometry(app: &tauri::App) {
 /// ingest, and the files tab's watchers/undo stack.
 fn init_core_state(app: &tauri::App, intent: cli::LaunchIntent, boot_started: std::time::Instant) {
     // Background reminder scheduler — fires due reminders even with the
-    // agent panel closed (event + OS toast).
+    // agent panel closed (event + OS toast). Desktop only (lean mobile boot #221).
+    #[cfg(desktop)]
     reminders::start_scheduler(app.handle().clone());
     // Fairy's browser tools: a socket her asks from the agent panel may use (fairy.rs).
     #[cfg(target_os = "macos")]
     fairy::tools::start(app.handle());
     // The phone link: the iPhone's notch island reads the calendar and inbox
     // here, over Tailscale (phonelink.rs). Listens only once it's turned on.
+    #[cfg(desktop)]
     phonelink::start(app.handle());
     // Single source of truth, injected into every command. Restored
     // from the persisted session so tabs survive a restart (#19).
@@ -336,6 +343,9 @@ fn init_core_state(app: &tauri::App, intent: cli::LaunchIntent, boot_started: st
     app.manage(tachyon::TachyonManager::new());
     // Headless Neutron file explorer backend.
     app.manage(neutron::NeutronManager::new());
+    // Hadron+ offline Ed25519 entitlement state (core runs free without a key).
+    app.manage(license::LicenseState::load(app.path().app_data_dir().ok()));
+    app.manage(agent_bridge::ManagedAiState::load(app.handle()));
     // Pluggable search config (persisted to the app config dir).
     app.manage(boot_phase("search.load", boot_started, || {
         search::SearchState::load(app.handle())
@@ -380,17 +390,26 @@ fn init_privacy(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(sitetime::SiteTime::load(
         data_dir.as_ref().map(|d| d.join("sitetime.json")),
     ));
+    #[cfg(desktop)]
     sitetime::start(app.handle().clone());
     app.manage(keys::KeyStore::load(
         data_dir.as_ref().map(|d| d.join("keys.json")),
     ));
+    #[cfg(desktop)]
     keys::install_menu(app.handle());
+    #[cfg(desktop)]
     hud::bind(app.handle());
     app.manage(formhelp::FormHelpState::load(
         app.path()
             .app_data_dir()
             .ok()
             .map(|d| d.join("formhelp.json")),
+    ));
+    app.manage(formhelp::AliasStore::load(
+        app.path()
+            .app_data_dir()
+            .ok()
+            .map(|d| d.join("aliases.json")),
     ));
     app.manage(boot_phase("shields.init", boot_started, || {
         let shields = shields::ShieldsState::new(filters_dir);
@@ -426,6 +445,21 @@ fn init_privacy(app: &tauri::App, boot_started: std::time::Instant) {
             None => https::HttpsState::new(),
         },
     );
+    // Local non-MITM filtering proxy, DoH resolver, CNAME uncloaker & LAN Shield.
+    let netproxy_state = std::sync::Arc::new(
+        match app
+            .path()
+            .app_data_dir()
+            .ok()
+            .map(|d| d.join("netproxy.json"))
+        {
+            Some(p) => netproxy::NetProxyState::restore(p),
+            None => netproxy::NetProxyState::new(),
+        },
+    );
+    #[cfg(desktop)]
+    netproxy_state.start(app.handle().clone());
+    app.manage(netproxy_state);
     // Tracking prevention (#58) — native WebView2 3rd-party blocking.
     app.manage(
         match app.path().app_data_dir().ok().map(|d| d.join("tracking.txt")) {
@@ -464,9 +498,16 @@ fn init_extensions(app: &tauri::App, boot_started: std::time::Instant) {
         .app_data_dir()
         .map(|d| d.join("extensions").join("registry.json"))
         .unwrap_or_else(|_| std::path::PathBuf::from("flux-extensions.json"));
-    app.manage(boot_phase("extensions.restore", boot_started, || {
+    let reg = boot_phase("extensions.restore", boot_started, || {
         extensions::ExtRegistry::restore(ext_path)
-    }));
+    });
+    if let Some(sh) = app.try_state::<shields::ShieldsState>() {
+        let rules = reg.dnr_rules();
+        if !rules.is_empty() {
+            sh.set_extension_rules(rules);
+        }
+    }
+    app.manage(reg);
     // Extension broker (#94) — capability tokens + grant-checked flux.*
     // API + per-extension persisted storage.
     let storage_path = app
@@ -558,6 +599,7 @@ fn init_knowledge(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(indexer::IndexerState::new(
         app.path().app_data_dir().ok().map(|d| d.join("indexer")),
     ));
+    #[cfg(desktop)]
     {
         let handle = app.handle().clone();
         std::thread::spawn(move || {
@@ -566,18 +608,15 @@ fn init_knowledge(app: &tauri::App, boot_started: std::time::Instant) {
             }
         });
     }
-    // Keep the index current with what you've just written (#108). Indexing was
-    // manual before this - the Notebook's reindex button was the only caller -
-    // so the agent answered "My notes" from whatever that button last captured,
-    // silently. The worker is started after the stores exist; it debounces, so
-    // it costs nothing until something is edited.
+    // Keep the index current with what you've just written (#108).
     app.manage(std::sync::Arc::new(kbfresh::KbFreshness::default()));
+    #[cfg(desktop)]
     {
         let handle = app.handle().clone();
         std::thread::spawn(move || kbfresh::start(&handle));
     }
-    // Auto-start the user's local services (Omni / Scroll) if they're down,
-    // off-thread so a slow probe never delays boot. Opt out: FLUX_NO_AUTOSTART=1.
+    // Auto-start the user's local services (Omni / Scroll) on desktop only (#221).
+    #[cfg(desktop)]
     std::thread::spawn(services::autostart_down_services);
 }
 
@@ -604,6 +643,8 @@ fn init_user_content(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(boot_phase("macros.restore", boot_started, || {
         macros::MacroState::restore(macros_path)
     }));
+    #[cfg(all(desktop, not(feature = "native-smoke")))]
+    macros::start_scheduler(app.handle().clone());
     // E2E sync (#62) — encrypted bookmarks/sessions via a BYO folder.
     let sync_path = app
         .path()
@@ -672,6 +713,7 @@ fn init_user_content(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(boot_phase("watch.restore", boot_started, || {
         watch::WatchStore::restore(watch_path)
     }));
+    #[cfg(desktop)]
     watch::start_scheduler(app.handle().clone());
     // Tracker graph (#129) — live first-party→third-party request map.
     app.manage(trackers::TrackerStore::default());
@@ -721,6 +763,7 @@ fn init_sessions_history(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(boot_phase("snapshots.restore", boot_started, || {
         sessions::SnapshotStore::restore(snaps_path)
     }));
+    #[cfg(desktop)]
     {
         let handle = app.handle().clone();
         std::thread::spawn(move || loop {
@@ -756,14 +799,14 @@ fn init_sessions_history(app: &tauri::App, boot_started: std::time::Instant) {
             None => nav::NavState::new(),
         },
     );
-    // Updates from GitHub Releases (#26): whether to look by itself, then the
-    // looking, which waits a minute so it doesn't compete with the launch.
+    // Updates from GitHub Releases (#26) — desktop only (App Store / sideload handles mobile).
     app.manage(update::Updates::restore(
         app.path()
             .app_data_dir()
             .ok()
             .map(|d| d.join("updates.txt")),
     ));
+    #[cfg(desktop)]
     update::start(app.handle());
     // Per-page notes (#53).
     let notes_path = app
@@ -864,6 +907,7 @@ fn init_sessions_history(app: &tauri::App, boot_started: std::time::Instant) {
         .map(|d| d.join("sentinel").join("audit.json"))
         .unwrap_or_else(|_| std::path::PathBuf::from("flux-sentinel-audit.json"));
     app.manage(sentinel::SentinelAudit::empty(audit_path));
+    #[cfg(desktop)]
     {
         let handle = app.handle().clone();
         std::thread::spawn(move || {
@@ -1204,9 +1248,18 @@ pub fn run(intent: cli::LaunchIntent) {
     // (ADR 0012, Milestone 2); driven by webview.rs's mobile arm.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_flux_webview::init());
-    // macOS: reload a page whose WebKit process died, rather than leave it blank.
+    // macOS: reload a page whose WebKit process died, rather than leave it blank,
+    // and re-enable WebKit occlusion detection 30 s after the window blurs (#221).
     #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(webview::on_content_process_died);
+    let builder = builder
+        .on_web_content_process_terminate(webview::on_content_process_died)
+        .on_window_event(|win, event| {
+            if win.label() == "main" {
+                if let tauri::WindowEvent::Focused(focused) = event {
+                    webview::on_main_focus_changed(win.app_handle(), *focused);
+                }
+            }
+        });
     let app = builder
         // OS notifications (used by the reminder scheduler).
         .plugin(tauri_plugin_notification::init())
@@ -1234,6 +1287,8 @@ pub fn run(intent: cli::LaunchIntent) {
                 boot::open_early_webview(app.handle())
             });
             finish_boot(app, boot_started);
+            #[cfg(desktop)]
+            webview::schedule_warm_pool(app.handle().clone());
             boot::mark("setup.done");
             Ok(())
         })
@@ -1310,6 +1365,7 @@ pub fn run(intent: cli::LaunchIntent) {
             commands::workspace_switch,
             commands::workspace_create,
             commands::workspace_update,
+            commands::workspace_set_context,
             commands::workspace_delete,
             commands::panels_list,
             commands::panel_add,
@@ -1339,6 +1395,13 @@ pub fn run(intent: cli::LaunchIntent) {
             agent::agent_plan_steps,
             proxy::proxy_get,
             proxy::proxy_set,
+            netproxy::netproxy_status,
+            netproxy::netproxy_set,
+            netproxy::netproxy_allow_lan,
+            netproxy::netproxy_set_relay,
+            xray::tab_xray,
+            xray::tab_xray_kill_process,
+            xray::tab_xray_nuke_site,
             fingerprint::fingerprint_get,
             fingerprint::fingerprint_set,
             tor::tor_status,
@@ -1384,6 +1447,8 @@ pub fn run(intent: cli::LaunchIntent) {
             webview::webview_hibernate,
             webview::webview_memory_low,
             webview::webview_capture_state,
+            webview::webview_pool_stats,
+            webview::webview_media_control,
             webview::webview_thumbnail,
             sentinel::sentinel_audit_list,
             sentinel::sentinel_audit_clear,
@@ -1430,6 +1495,7 @@ pub fn run(intent: cli::LaunchIntent) {
             phonelink::phonelink_set_enabled,
             phonelink::phonelink_pair,
             phonelink::phonelink_forget,
+            phonelink::phonelink_set_relay,
             storage::storage_usage,
             storage::storage_clear,
             storage::storage_clear_cancel,
@@ -1454,6 +1520,9 @@ pub fn run(intent: cli::LaunchIntent) {
             watch::watch_list,
             watch::watch_is_watched,
             watch::watch_add,
+            watch::watch_update_options,
+            watch::watch_set_cloud_endpoint,
+            watch::watch_sync_cloud,
             watch::watch_remove,
             watch::watch_mark_seen,
             watch::watch_check_now,
@@ -1498,6 +1567,10 @@ pub fn run(intent: cli::LaunchIntent) {
             trace::trace_drafts_set,
             formhelp::formhelp_settings,
             formhelp::formhelp_set_settings,
+            formhelp::alias_list,
+            formhelp::alias_generate,
+            formhelp::alias_set_muted,
+            formhelp::alias_remove,
             sitetime::time_report,
             sitetime::time_forget,
             sitetime::today_strip,
@@ -1538,6 +1611,7 @@ pub fn run(intent: cli::LaunchIntent) {
             downloads::downloads_list,
             downloads::downloads_clear,
             downloads::download_open,
+            downloads::download_inspect,
             downloads::download_reveal,
             downloads::download_cancel,
             downloads::download_pause,
@@ -1582,6 +1656,7 @@ pub fn run(intent: cli::LaunchIntent) {
             omni::omni_ingest_status,
             omni::omni_ingest_set_auto,
             omni::omni_ingest_active,
+            omni::omni_archive_search,
             shields::shields_status,
             shields::shields_set_enabled,
             shields::shields_set_site,
@@ -1590,12 +1665,16 @@ pub fn run(intent: cli::LaunchIntent) {
             shields::shields_unhide_site,
             shields::shields_refresh,
             shields::shields_hot_rules,
+            shields::hardening_status,
+            shields::hardening_set_default,
+            shields::hardening_set_site,
             prefetch::prefetch_record,
             prefetch::prefetch_hints,
             prefetch::prefetch_set_pressure,
             pdf::pdf_fetch,
             pdf::pdf_save,
             archive::archive_save,
+            archive::archive_save_html,
             archive::archive_list,
             archive::archive_get,
             archive::archive_delete,
@@ -1609,6 +1688,11 @@ pub fn run(intent: cli::LaunchIntent) {
             boosts::boost_draft,
             boosts::boost_preview_css,
             boosts::boost_preview_clear,
+            boosts::boost_packs_catalog,
+            boosts::boost_pack_subscribe,
+            boosts::boost_packs_apply_manifest,
+            agent_bridge::managed_ai_status,
+            agent_bridge::managed_ai_set,
             macros::macros_list,
             macros::macros_status,
             macros::macro_start_record,
@@ -1617,12 +1701,17 @@ pub fn run(intent: cli::LaunchIntent) {
             macros::macro_delete,
             macros::macro_rename,
             macros::macro_run,
+            macros::macro_create,
+            macros::macro_set_schedule,
+            macros::macro_author_from_prompt,
             sync::sync_status,
             sync::sync_set_folder,
             sync::sync_unlock,
             sync::sync_lock,
+            sync::sync_set_relay,
             sync::sync_now,
             sync::sync_set_auto,
+            sync::sync_crdt_stats,
             lens::agent_lens,
             lens::agent_vision,
             voice::voice_transcribe,
@@ -1737,6 +1826,10 @@ pub fn run(intent: cli::LaunchIntent) {
             extensions::ext_list,
             extensions::ext_set_enabled,
             extensions::ext_remove,
+            license::license_status,
+            license::license_activate,
+            license::license_clear,
+            license::license_set_account_email,
             vault::vault_why,
             vault::vault_status,
             vault::vault_list,
@@ -1777,6 +1870,7 @@ pub fn run(intent: cli::LaunchIntent) {
             kb::kb_reindex,
             notewrite::note_plan,
             notewrite::note_apply,
+            notewrite::dossier_export,
             places::agent_places,
             kb::kb_set_source,
             kb::kb_query,
@@ -1786,6 +1880,9 @@ pub fn run(intent: cli::LaunchIntent) {
             kb::onyx_new_note,
             kb::onyx_capture_page,
             kb::kb_check,
+            kb::kb_record_reading,
+            kb::kb_set_dwell_secs,
+            kb::kb_memory_compare,
             specialists::agent_specialists,
             services::services_status,
             services::services_start,
@@ -1811,6 +1908,7 @@ pub fn run(intent: cli::LaunchIntent) {
             files::fs_unwatch,
             neutron::neutron_places,
             neutron::neutron_recent,
+            neutron::neutron_remote_volumes,
             neutron::neutron_pin_toggle,
             neutron::neutron_list,
             neutron::neutron_fuzzy,

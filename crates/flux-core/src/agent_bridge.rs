@@ -12,9 +12,125 @@
 //! Trail summaries and the agent panel's local chips. Nothing here sends a
 //! prompt off this machine.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use flux_agent::{AgentPlanner, Inference, MockBackend};
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+/// Optional Managed Fast AI & Ad-Free Search configuration (`Hadron+`).
+/// Defaults to `"byok"` (free Baryon / local Ollama) with zero cloud calls.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ManagedAiConfig {
+    /// `"byok"` (free Baryon / Ollama / Claude) or `"hadron-plus"` (managed fast cloud).
+    pub mode: String,
+    pub gateway_url: String,
+    pub model: String,
+    pub adfree_search: bool,
+}
+
+impl Default for ManagedAiConfig {
+    fn default() -> Self {
+        Self {
+            mode: "byok".into(),
+            gateway_url: String::new(),
+            model: "hadron-fast-1".into(),
+            adfree_search: false,
+        }
+    }
+}
+
+pub struct ManagedAiState {
+    config: RwLock<ManagedAiConfig>,
+    path: Option<PathBuf>,
+}
+
+impl ManagedAiState {
+    pub fn load(app: &AppHandle) -> Self {
+        let path = app
+            .path()
+            .app_config_dir()
+            .ok()
+            .map(|d| d.join("managed-ai.json"));
+        Self::restore(path)
+    }
+
+    pub fn restore(path: Option<PathBuf>) -> Self {
+        let cfg = path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<ManagedAiConfig>(&b).ok())
+            .unwrap_or_default();
+        Self {
+            config: RwLock::new(cfg),
+            path,
+        }
+    }
+
+    pub fn get(&self) -> ManagedAiConfig {
+        self.config.read().clone()
+    }
+
+    pub fn update(
+        &self,
+        mode: String,
+        gateway_url: Option<String>,
+        model: Option<String>,
+        adfree_search: Option<bool>,
+    ) -> Result<ManagedAiConfig, String> {
+        let mode_clean = mode.trim().to_ascii_lowercase();
+        if !matches!(mode_clean.as_str(), "byok" | "hadron-plus") {
+            return Err("AI mode must be 'byok' or 'hadron-plus'".into());
+        }
+        let next = {
+            let mut cfg = self.config.write();
+            cfg.mode = mode_clean;
+            if let Some(gw) = gateway_url {
+                let clean = gw.trim().trim_end_matches('/').to_string();
+                if !clean.is_empty() && !clean.starts_with("https://") {
+                    return Err("Hadron+ AI gateway URL must start with https://".into());
+                }
+                cfg.gateway_url = clean;
+            }
+            if let Some(m) = model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                cfg.model = m;
+            }
+            if let Some(af) = adfree_search {
+                cfg.adfree_search = af;
+            }
+            cfg.clone()
+        };
+        if let Some(ref p) = self.path {
+            let json = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+            crate::persist::write_atomic_with(p, &json, crate::persist::Durability::Barrier)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(next)
+    }
+}
+
+#[tauri::command]
+pub fn managed_ai_status(state: State<'_, ManagedAiState>) -> ManagedAiConfig {
+    state.get()
+}
+
+#[tauri::command]
+pub fn managed_ai_set(
+    state: State<'_, ManagedAiState>,
+    search: State<'_, crate::search::SearchState>,
+    mode: String,
+    gateway_url: Option<String>,
+    model: Option<String>,
+    adfree_search: Option<bool>,
+) -> Result<ManagedAiConfig, String> {
+    let next = state.update(mode, gateway_url, model, adfree_search)?;
+    if adfree_search.is_some() {
+        search.set_adfree_enabled(next.adfree_search, &next.gateway_url)?;
+    }
+    Ok(next)
+}
 
 fn make_backend() -> Box<dyn Inference> {
     match std::env::var("FLUX_AGENT_BACKEND").as_deref() {
@@ -40,4 +156,43 @@ fn make_backend() -> Box<dyn Inference> {
 pub fn planner() -> &'static AgentPlanner {
     static PLANNER: OnceLock<AgentPlanner> = OnceLock::new();
     PLANNER.get_or_init(|| AgentPlanner::new(make_backend()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_ai_defaults_to_byok_and_persists_valid_updates() {
+        let dir = std::env::temp_dir().join(format!("flux-managed-ai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("managed-ai.json");
+
+        let s = ManagedAiState::restore(Some(path.clone()));
+        let def = s.get();
+        assert_eq!(def.mode, "byok");
+        assert!(!def.adfree_search);
+
+        assert!(s.update("invalid".into(), None, None, None).is_err());
+        assert!(s
+            .update("hadron-plus".into(), Some("http://insecure.test".into()), None, None)
+            .is_err());
+
+        let updated = s
+            .update(
+                "hadron-plus".into(),
+                Some("https://ai.hadron.example".into()),
+                Some("hadron-reasoning-1".into()),
+                Some(true),
+            )
+            .unwrap();
+        assert_eq!(updated.mode, "hadron-plus");
+        assert_eq!(updated.model, "hadron-reasoning-1");
+        assert!(updated.adfree_search);
+
+        let reloaded = ManagedAiState::restore(Some(path));
+        assert_eq!(reloaded.get(), updated);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

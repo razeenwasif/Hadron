@@ -126,7 +126,7 @@ export const setCustomWallpaper = async (file: Blob): Promise<void> => {
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error("That file isn't an image Flux can read.");
+    throw new Error("That file isn't an image Hadron can read.");
   }
   const scale = Math.min(1, CUSTOM_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");

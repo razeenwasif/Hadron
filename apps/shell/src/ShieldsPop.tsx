@@ -4,7 +4,8 @@
  * status, top blocked domains, and quick actions, while tucking extra &
  * platform-specific controls into "More controls".
  */
-import { For, Show, createEffect, createSignal, on, onMount, type Component } from "solid-js";
+import { For, Show, createEffect, createSignal, lazy, on, onMount, type Component } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 
 import { visibleInterval } from "./poll";
 import {
@@ -39,6 +40,8 @@ import { protectionStatus, protectionMetrics, requestControlsHint } from "./prot
 import { isWindows } from "./platform";
 import { activeId, activeTab } from "./store";
 import "./ShieldsPop.css";
+
+const TabXRay = lazy(() => import("./TabXRay"));
 
 function hostOf(url: string): string | null {
   try {
@@ -75,7 +78,12 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
   const [cookies, setCookies] = createSignal<CookieStatus | null>(null);
   const [blockPerms, setBlockPerms] = createSignal(false);
   const [lean, setLean] = createSignal<LeanStatus | null>(null);
+  const [hardening, setHardening] = createSignal<{
+    default_level: "standard" | "balanced" | "lockdown";
+    sites: { host: string; level: "standard" | "balanced" | "lockdown" }[];
+  } | null>(null);
   const [showAllDomains, setShowAllDomains] = createSignal(false);
+  const [xray, setXray] = createSignal(false);
 
   const writer = settingsWriter();
   const [loadError, setLoadError] = createSignal(false);
@@ -93,8 +101,12 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
       cookiesStatus(),
       permissionsStatus(),
       leanStatus(),
+      invoke<{
+        default_level: "standard" | "balanced" | "lockdown";
+        sites: { host: string; level: "standard" | "balanced" | "lockdown" }[];
+      }>("hardening_status").catch(() => null),
     ])
-      .then(([shields, https, tracking, cookies, permissions, lean]) => {
+      .then(([shields, https, tracking, cookies, permissions, lean, hard]) => {
         if (request !== version || tabId !== activeId() || writer.pending()) return;
         setStatus(shields);
         setHttps(https);
@@ -102,6 +114,7 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
         setCookies(cookies);
         setBlockPerms(permissions);
         setLean(lean);
+        if (hard) setHardening(hard);
         setLoadError(false);
       })
       .catch(() => {
@@ -189,6 +202,19 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
     const value = !leanOn();
     if (h) void save("Lean mode", () => leanSetSite(h, value));
   };
+  const lockdownOn = () => {
+    const h = host();
+    const hd = hardening();
+    if (!h || !hd) return false;
+    const site = hd.sites.find((s) => s.host.toLowerCase() === h.toLowerCase());
+    return site ? site.level === "lockdown" : hd.default_level === "lockdown";
+  };
+  const toggleLockdown = () => {
+    const h = host();
+    if (!h) return;
+    const next = lockdownOn() ? "standard" : "lockdown";
+    void save("Lockdown mode", () => invoke("hardening_set_site", { host: h, level: next })).then(reloadPage);
+  };
   const clearOnClose = () => {
     const h = host();
     const c = cookies();
@@ -208,15 +234,19 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
     <>
       <div class="shield-backdrop" onClick={() => props.onClose()} />
       <div class="glass popover shields-pop footer-pop">
+        <Show
+          when={!xray()}
+          fallback={<TabXRay onBack={() => setXray(false)} />}
+        >
         <Show when={loadError()}>
           <div role="alert" class="settings-feedback">
-            Couldn't load Shields.<button onClick={poll}>Retry</button>
+            Couldn't load Shields.<button type="button" onClick={poll}>Retry</button>
           </div>
         </Show>
         <Show when={writer.error()}>
           <div role="alert" class="settings-feedback">
             {writer.error()}
-            <button onClick={() => void Promise.resolve(writer.retry()).then(poll)}>Retry</button>
+            <button type="button" onClick={() => void Promise.resolve(writer.retry()).then(poll)}>Retry</button>
           </div>
         </Show>
 
@@ -280,9 +310,14 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
             </div>
           </Show>
 
-          <Show when={host()}>
+          <Show when={host() || activeId() != null}>
             <div class="sp-actions">
-              <Show when={status()?.element_picker}>
+              <Show when={activeId() != null}>
+                <button type="button" class="sp-pill-btn" onClick={() => setXray(true)}>
+                  X-Ray…
+                </button>
+              </Show>
+              <Show when={host() && status()?.element_picker}>
                 <button type="button" class="sp-pill-btn" onClick={pickElement}>
                   Hide element…
                 </button>
@@ -292,16 +327,18 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
                   </button>
                 </Show>
               </Show>
-              <button
-                type="button"
-                class="sp-pill-btn"
-                onClick={() => {
-                  const h = host();
-                  if (h) void save("site cookie cleanup", () => cookiesClearSite(h));
-                }}
-              >
-                Clear cookies
-              </button>
+              <Show when={host()}>
+                <button
+                  type="button"
+                  class="sp-pill-btn"
+                  onClick={() => {
+                    const h = host();
+                    if (h) void save("site cookie cleanup", () => cookiesClearSite(h));
+                  }}
+                >
+                  Clear cookies
+                </button>
+              </Show>
             </div>
           </Show>
 
@@ -358,6 +395,10 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
                     <span class="sp-row-label">Lean mode here</span>
                     <Switch label="Lean mode for this site" checked={leanOn()} onToggle={toggleLean} />
                   </div>
+                  <div class="sp-row">
+                    <span class="sp-row-label">Lockdown (JIT Off)</span>
+                    <Switch label="Lockdown JIT off for this site" checked={lockdownOn()} onToggle={toggleLockdown} />
+                  </div>
                 </Show>
               </Show>
               <Show when={isWindows}>
@@ -389,7 +430,7 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
                       await shieldsRefresh();
                       setNotice(
                         status()?.backend === "webkit"
-                          ? "Update requested — restart Flux to refresh rules."
+                          ? "Update requested — restart Hadron to refresh rules."
                           : "Filter update requested.",
                       );
                     })
@@ -413,6 +454,7 @@ const ShieldsPop: Component<{ onNavigate: (url: string) => void; onClose: () => 
             </div>
           </details>
         </fieldset>
+        </Show>
       </div>
     </>
   );

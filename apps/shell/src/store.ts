@@ -91,7 +91,7 @@ export const activeWorkspaceName = (): string | undefined =>
   workspaces().find((w) => w.id === activeWorkspace())?.name;
 export const workspaceColor = (w: Workspace): string =>
   `#${(w.color >>> 0).toString(16).padStart(6, "0").slice(-6)}`;
-async function refreshWorkspaces(): Promise<void> {
+export async function refreshWorkspaces(): Promise<void> {
   const [ws, act] = await Promise.all([workspacesList().catch(() => []), workspaceActive().catch(() => 1)]);
   setWorkspaces((prev) => keepSame(prev, ws));
   setActiveWorkspaceSig(act);
@@ -1436,12 +1436,26 @@ export async function openTab(
   return tab;
 }
 
-/** A tab a page or a peek opened: it takes its opener's private, Tor and
- *  container mode, so a Tor or private page can't open a clearnet tab from the
- *  real address (audit S1). */
-export async function openTabFrom(url: string, background: boolean, opener: number | null): Promise<void> {
+/** A tab a page or a peek opened: it takes its opener's private, Tor,
+ *  ephemeral Burner, and container mode, so a Tor, private, or Burner page
+ *  cannot open a clearnet tab from the real address (audit S1). */
+export async function openTabFrom(
+  url: string,
+  background: boolean,
+  opener: number | null,
+  ephemeral = false,
+): Promise<void> {
   const from = opener == null ? undefined : tabs().find((t) => t.id === opener);
-  const tab = await tabCreate("browser", url, from?.private, from?.container, background, from?.tor);
+  const burner = ephemeral || Boolean(from?.ephemeral);
+  const tab = await tabCreate(
+    "browser",
+    url,
+    burner ? true : from?.private,
+    burner ? 0 : from?.container,
+    background,
+    burner ? false : from?.tor,
+    burner,
+  );
   if (!background) setActiveId(tab.id);
   await refreshTabs();
 }
@@ -1862,5 +1876,5 @@ export function fluxStateSnapshot(): string {
     `Appearance: dark=${darkMode()}, liquidBg=${liquidBg()}, bookmarkBar=${bookmarkBarOpen()}, pagesBar=${pagesBarOpen()}`,
     `Agent model: ${agentModelName() || "(default)"}`,
   ];
-  return `Flux UI state:\n${lines.join("\n")}`;
+  return `Hadron UI state:\n${lines.join("\n")}`;
 }

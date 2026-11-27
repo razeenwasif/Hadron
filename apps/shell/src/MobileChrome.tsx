@@ -38,6 +38,7 @@ import {
   historySearch,
   START_URL,
   isStartUrl,
+  normalizeInternalUrl,
   searchResolve,
   webviewReload,
   webviewStop,
@@ -86,6 +87,7 @@ const hex = (r: number, g: number, b: number) =>
 /** The colour along the top of Flux's own background: the wallpaper's top edge
  *  (Liquid Silk paints it on body::before), else the body's colour. */
 async function topColor(): Promise<string> {
+  if (document.documentElement.dataset.theme === "graphite") return "#000000";
   const before = getComputedStyle(document.body, "::before").backgroundImage;
   const url = /url\("?([^")]+)"?\)/.exec(before)?.[1];
   if (url) {
@@ -128,15 +130,17 @@ const MobileChrome: Component<{
     return t && t.kind === "browser" && !isStartUrl(t.url) ? t.url : "";
   };
   const browserTabs = () => tabs().filter((t) => t.kind === "browser");
-  /** On one of Flux's own pages (Settings, Notebook, Trail…), not home: its
+  /** On one of Hadron's own pages (Settings, Notebook, Trail…), not home: its
    *  name, from its address, for the pill. Such a page has no web history to swipe back through,
    *  so the island shows Home beside it. */
   const fluxPage = () => {
     const t = cur();
-    if (!t || t.kind !== "browser" || !t.url.startsWith("flux://") || t.url === START_URL) return "";
-    // From the address, not the tab's title: moving between Flux's pages in
+    if (!t || t.kind !== "browser") return "";
+    const u = normalizeInternalUrl(t.url);
+    if (!isStartUrl(u) || u === START_URL) return "";
+    // From the address, not the tab's title: moving between Hadron's pages in
     // one tab leaves the title of the first.
-    const name = t.url.slice(7).split(/[/?#]/)[0] ?? "";
+    const name = u.replace(/^(hadron|flux):\/\//, "").split(/[/?#]/)[0] ?? "";
     return name.charAt(0).toUpperCase() + name.slice(1);
   };
 
@@ -197,7 +201,7 @@ const MobileChrome: Component<{
     const mo = new MutationObserver(() => void sampleFill());
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-wallpaper", "data-design"],
+      attributeFilter: ["data-wallpaper", "data-design", "data-theme"],
     });
     void sampleFill();
     onCleanup(() => {
@@ -353,7 +357,7 @@ const MobileChrome: Component<{
     const v = draft().trim();
     closeSearch();
     if (!v) return;
-    if (v.startsWith("flux://")) return props.go(v);
+    if (isStartUrl(v)) return props.go(normalizeInternalUrl(v));
     const r = await searchResolve(v);
     props.go(r.url);
   };
@@ -441,7 +445,7 @@ const MobileChrome: Component<{
               <Show when={curUrl().startsWith("https:")}>
                 <Icon name="lock" size={11} />
               </Show>
-              <span>{hostOf(curUrl()) || "Flux"}</span>
+              <span>{hostOf(curUrl()) || "Hadron"}</span>
             </button>
           }
         >

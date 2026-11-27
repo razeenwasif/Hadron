@@ -42,6 +42,7 @@ import {
   calEventDelete,
   feedItems,
   historyRecent,
+  isStartUrl,
   omniStats,
   type OmniStats,
   noteGet,
@@ -476,7 +477,7 @@ const StartPage: Component<{
         .then((rows) => {
           const byHost = new Map<string, TopSite>();
           for (const h of rows ?? []) {
-            if (h.url.startsWith("flux://")) continue;
+            if (isStartUrl(h.url)) continue;
             const host = hostOf(h.url);
             if (!byHost.has(host)) byHost.set(host, { url: h.url, title: h.title || host, host });
           }
@@ -1240,7 +1241,7 @@ const StartPage: Component<{
 
   const recent = () =>
     tabs().filter(
-      (t) => t.kind === "browser" && !t.pinned && t.id !== activeId() && !t.url.startsWith("flux://"),
+      (t) => t.kind === "browser" && !t.pinned && t.id !== activeId() && !isStartUrl(t.url),
     );
 
   /** The search pill and its hint — the same element in either design's hero. */
@@ -1592,7 +1593,7 @@ const StartPage: Component<{
                     </span>
                     <button
                       class="start-card-link"
-                      title="Copy this calendar's events into Flux as editable events. Recurring events stay one series; safe to run twice."
+                      title="Copy this calendar's events into Hadron as editable events. Recurring events stay one series; safe to run twice."
                       disabled={calBusy() === f.id}
                       onClick={() => void makeEditable(f)}
                     >
@@ -1850,7 +1851,7 @@ const StartPage: Component<{
             <span class="start-action-icon" style={{ color: "var(--flux-violet)" }}>
               ✦
             </span>{" "}
-            Ask Flux Agent
+            Ask Hadron Agent
           </button>
           <button class="start-action" onClick={() => props.onNavigate(OMNI_URL)}>
             <span class="start-action-icon" style={{ color: "var(--flux-teal)" }}>
@@ -2052,7 +2053,7 @@ const StartPage: Component<{
           fallback={
             <header class="start-hero">
               <div class="start-brand">
-                <span class="start-spark">✦</span> Flux
+                <span class="start-spark">✦</span> Hadron
               </div>
               <div class="start-greeting">{greeting()}</div>
 
@@ -2322,7 +2323,7 @@ const StartPage: Component<{
                       <span class="start-action-icon" style={{ color: "var(--flux-violet)" }}>
                         ✦
                       </span>{" "}
-                      Ask Flux Agent
+                      Ask Hadron Agent
                     </button>
                     <button
                       class="start-action"

@@ -74,9 +74,14 @@
       if (!recording() || !e.target) return;
       var el = e.target;
       if (!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
-      if (el.type === "password") return; // never record passwords
+      var ac = (el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
+      if (el.type === "password" || /(password|webauthn|one-time-code|cc-)/.test(ac)) return;
+      var val = el.value || "";
+      var compact = val.replace(/[\s-]+/g, "");
+      // Never record OTP codes (6-8 digits) or payment card numbers (#214 / S28).
+      if (/^\d{6,8}$/.test(compact) || /^\d{13,19}$/.test(compact)) return;
       var s = sel(el);
-      if (s) send("type", s, el.value || "");
+      if (s) send("type", s, val);
     },
     true,
   );

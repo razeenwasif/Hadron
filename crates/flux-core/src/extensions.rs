@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use tauri::{State, Url};
+use tauri::{AppHandle, Manager, State, Url};
 
 /// The set of permissions an extension may request (ADR 0008 §4). `net:<host>`
 /// is checked by prefix; everything else must match exactly.
@@ -67,6 +67,27 @@ pub struct Manifest {
     pub background: Option<String>,
     #[serde(default)]
     pub ui: Option<UiContrib>,
+    /// True when loaded from a Chromium Manifest V3 `manifest.json`.
+    #[serde(default)]
+    pub mv3: bool,
+    /// EasyList/uBO lines synthesized from MV3 `declarative_net_request` rule sets.
+    #[serde(default)]
+    pub dnr_rules: Vec<String>,
+}
+
+fn is_valid_net_grant(pat: &str) -> bool {
+    let p = pat.trim();
+    if p.is_empty()
+        || p == "*"
+        || p.contains("://")
+        || p.contains(['/', ' ', '\t', '\r', '\n', '@'])
+    {
+        return false;
+    }
+    if let Some(rest) = p.strip_prefix("*.") {
+        return !rest.is_empty() && rest.contains('.') && !rest.contains('*');
+    }
+    !p.contains('*')
 }
 
 impl Manifest {
@@ -86,9 +107,22 @@ impl Manifest {
             return Err("extension version is required".into());
         }
         for p in &m.permissions {
-            let ok = KNOWN_PERMISSIONS.contains(&p.as_str()) || p.starts_with("net:");
+            let ok = if let Some(host_pat) = p.strip_prefix("net:") {
+                is_valid_net_grant(host_pat)
+            } else {
+                KNOWN_PERMISSIONS.contains(&p.as_str())
+            };
             if !ok {
-                return Err(format!("unknown permission {p:?}"));
+                return Err(format!("unknown or invalid permission {p:?}"));
+            }
+        }
+        if let Some(bg) = &m.background {
+            if bg.is_empty()
+                || bg.starts_with(['/', '\\'])
+                || bg.contains("..")
+                || bg.contains('\0')
+            {
+                return Err(format!("invalid background path {bg:?}"));
             }
         }
         for cs in &m.content_scripts {
@@ -97,6 +131,172 @@ impl Manifest {
             }
         }
         Ok(m)
+    }
+
+    /// Parse a Chromium Manifest V3 `manifest.json` into a validated [`Manifest`],
+    /// translating `permissions`, `host_permissions`, `content_scripts`, and any
+    /// bundled `declarative_net_request` JSON rule sets inside `dir`.
+    pub fn parse_mv3(json: &str, dir: Option<&Path>) -> Result<Manifest, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| format!("invalid manifest.json: {e}"))?;
+        if v.get("manifest_version").and_then(|n| n.as_u64()) != Some(3) {
+            return Err("expected MV3 manifest_version: 3".into());
+        }
+        let name = v
+            .get("name")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("MV3 extension name is required")?
+            .to_string();
+        let version = v
+            .get("version")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("MV3 extension version is required")?
+            .to_string();
+
+        let id = v
+            .get("id")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains(['/', '\\', ' ']))
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let slug: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                            c.to_ascii_lowercase()
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let trimmed = slug.trim_matches('-');
+                format!("mv3.{}", if trimmed.is_empty() { "ext" } else { trimmed })
+            });
+
+        let mut permissions: Vec<String> = Vec::new();
+        let mut push_perm = |p: String| {
+            if !permissions.contains(&p) {
+                permissions.push(p);
+            }
+        };
+        if let Some(arr) = v.get("permissions").and_then(|p| p.as_array()) {
+            for item in arr.iter().filter_map(|x| x.as_str()) {
+                match item {
+                    "storage" => push_perm("storage".into()),
+                    "tabs" | "activeTab" => push_perm("tabs".into()),
+                    "scripting" => push_perm("dom:write".into()),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(arr) = v.get("host_permissions").and_then(|p| p.as_array()) {
+            for pat in arr.iter().filter_map(|x| x.as_str()) {
+                if let Some((_, rest)) = pat.split_once("://") {
+                    let host = rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+                    if is_valid_net_grant(host) {
+                        push_perm(format!("net:{}", host.to_ascii_lowercase()));
+                    }
+                }
+            }
+        }
+
+        let content_scripts: Vec<ContentScript> = match v.get("content_scripts") {
+            Some(val) => serde_json::from_value(val.clone())
+                .map_err(|e| format!("invalid MV3 content_scripts: {e}"))?,
+            None => Vec::new(),
+        };
+        for cs in &content_scripts {
+            if cs.matches.is_empty() {
+                return Err("an MV3 content_script has no `matches`".into());
+            }
+        }
+
+        let ui = v
+            .get("action")
+            .and_then(|a| a.get("default_title"))
+            .and_then(|t| t.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .map(|title| UiContrib {
+                toolbar_button: Some(ToolbarButton {
+                    title: title.to_string(),
+                    icon: None,
+                }),
+                panel: None,
+            });
+
+        let mut dnr_rules = Vec::new();
+        if let (Some(d), Some(resources)) = (
+            dir,
+            v.get("declarative_net_request")
+                .and_then(|dnr| dnr.get("rule_resources"))
+                .and_then(|rr| rr.as_array()),
+        ) {
+            for res in resources {
+                if res.get("enabled").and_then(|b| b.as_bool()) == Some(false) {
+                    continue;
+                }
+                let Some(rel_path) = res.get("path").and_then(|p| p.as_str()) else {
+                    continue;
+                };
+                let Some(full) = bundle_file(d, rel_path) else {
+                    return Err(format!("MV3 rule_resource escapes bundle: {rel_path}"));
+                };
+                let raw = std::fs::read_to_string(&full)
+                    .map_err(|e| format!("failed to read DNR ruleset {rel_path}: {e}"))?;
+                let rules: Vec<serde_json::Value> = serde_json::from_str(&raw)
+                    .map_err(|e| format!("invalid DNR ruleset {rel_path}: {e}"))?;
+                for r in &rules {
+                    if let Some(line) = mv3_dnr_to_adblock(r) {
+                        dnr_rules.push(line);
+                    }
+                }
+            }
+        }
+
+        Ok(Manifest {
+            id,
+            name,
+            version,
+            permissions,
+            content_scripts,
+            background: None,
+            ui,
+            mv3: true,
+            dnr_rules,
+        })
+    }
+}
+
+fn mv3_dnr_to_adblock(rule: &serde_json::Value) -> Option<String> {
+    let kind = rule.get("action")?.get("type")?.as_str()?;
+    if kind != "block" {
+        return None;
+    }
+    let cond = rule.get("condition")?;
+    let filter = cond.get("urlFilter")?.as_str()?.trim();
+    if filter.is_empty() || filter.contains(['\n', '\r']) {
+        return None;
+    }
+    let domains: Vec<&str> = cond
+        .get("initiatorDomains")
+        .or_else(|| cond.get("domains"))
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .filter(|d| !d.is_empty() && !d.contains(['|', ',', '\n', '\r']))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !domains.is_empty() && !filter.contains('$') {
+        Some(format!("{filter}$domain={}", domains.join("|")))
+    } else {
+        Some(filter.to_string())
     }
 }
 
@@ -143,12 +343,25 @@ impl ExtRegistry {
         );
     }
 
-    /// Install the extension whose folder is `dir` (must hold `flux.extension.json`).
-    /// Re-installing the same id replaces it (keeping it enabled).
+    /// Install the extension whose folder is `dir` (`flux.extension.json`, or a
+    /// Chromium MV3 `manifest.json`). Re-installing the same id replaces it.
     pub fn install(&self, dir: &Path) -> Result<Manifest, String> {
-        let json = std::fs::read_to_string(dir.join(MANIFEST_FILE))
-            .map_err(|e| format!("no {MANIFEST_FILE} in {}: {e}", dir.display()))?;
-        let manifest = Manifest::parse(&json)?;
+        let flux_path = dir.join(MANIFEST_FILE);
+        let mv3_path = dir.join("manifest.json");
+        let manifest = if flux_path.exists() {
+            let json = std::fs::read_to_string(&flux_path)
+                .map_err(|e| format!("no {MANIFEST_FILE} in {}: {e}", dir.display()))?;
+            Manifest::parse(&json)?
+        } else if mv3_path.exists() {
+            let json = std::fs::read_to_string(&mv3_path)
+                .map_err(|e| format!("cannot read manifest.json in {}: {e}", dir.display()))?;
+            Manifest::parse_mv3(&json, Some(dir))?
+        } else {
+            return Err(format!(
+                "no {MANIFEST_FILE} or MV3 manifest.json in {}",
+                dir.display()
+            ));
+        };
         // Content-script files must exist (catch typos at install) inside the
         // bundle: they're read into every matching page, so a path out of it
         // would hand pages any local file (ADR 0008 §6).
@@ -192,6 +405,15 @@ impl ExtRegistry {
 
     pub fn list(&self) -> Vec<InstalledExt> {
         self.entries.read().clone()
+    }
+
+    pub fn dnr_rules(&self) -> Vec<String> {
+        self.entries
+            .read()
+            .iter()
+            .filter(|e| e.enabled)
+            .flat_map(|e| e.manifest.dnr_rules.iter().cloned())
+            .collect()
     }
 
     /// Whether enabled extension `ext_id` has a content script whose `@match`
@@ -245,6 +467,7 @@ impl ExtRegistry {
                     permissions: ext.manifest.permissions.clone(),
                     css,
                     js,
+                    mv3: ext.manifest.mv3,
                 });
             }
         }
@@ -284,6 +507,7 @@ pub struct ExtPiece {
     pub permissions: Vec<String>,
     pub css: String,
     pub js: String,
+    pub mv3: bool,
 }
 
 /// The CSS + JS to inject into a page for one load phase.
@@ -373,9 +597,21 @@ fn glob_match(pat: &str, text: &str) -> bool {
 
 // ─── Commands ────────────────────────────────────────────────────────────────
 
+fn sync_dnr_shields(app: &AppHandle, registry: &ExtRegistry) {
+    if let Some(sh) = app.try_state::<crate::shields::ShieldsState>() {
+        sh.set_extension_rules(registry.dnr_rules());
+    }
+}
+
 #[tauri::command]
-pub fn ext_install(registry: State<'_, ExtRegistry>, dir: String) -> Result<Manifest, String> {
-    registry.install(Path::new(&dir))
+pub fn ext_install(
+    app: AppHandle,
+    registry: State<'_, ExtRegistry>,
+    dir: String,
+) -> Result<Manifest, String> {
+    let m = registry.install(Path::new(&dir))?;
+    sync_dnr_shields(&app, &registry);
+    Ok(m)
 }
 
 #[tauri::command]
@@ -384,13 +620,20 @@ pub fn ext_list(registry: State<'_, ExtRegistry>) -> Vec<InstalledExt> {
 }
 
 #[tauri::command]
-pub fn ext_set_enabled(registry: State<'_, ExtRegistry>, id: String, on: bool) {
+pub fn ext_set_enabled(
+    app: AppHandle,
+    registry: State<'_, ExtRegistry>,
+    id: String,
+    on: bool,
+) {
     registry.set_enabled(&id, on);
+    sync_dnr_shields(&app, &registry);
 }
 
 #[tauri::command]
-pub fn ext_remove(registry: State<'_, ExtRegistry>, id: String) {
+pub fn ext_remove(app: AppHandle, registry: State<'_, ExtRegistry>, id: String) {
     registry.remove(&id);
+    sync_dnr_shields(&app, &registry);
 }
 
 #[cfg(test)]
@@ -582,5 +825,64 @@ mod tests {
         assert!(css.contains("body{}"));
         assert!(!css.contains("TOP SECRET"));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn net_grant_and_background_validation_rejects_wildcards_and_traversal() {
+        let base = |perm: &str, bg: &str| {
+            format!(
+                r#"{{"id":"com.example.net","name":"Net","version":"1",
+                "permissions":["{perm}"],"background":"{bg}"}}"#
+            )
+        };
+        assert!(Manifest::parse(&base("net:api.example.com", "bg.js")).is_ok());
+        assert!(Manifest::parse(&base("net:*.example.com", "bg.js")).is_ok());
+        assert!(Manifest::parse(&base("net:*", "bg.js")).is_err());
+        assert!(Manifest::parse(&base("net:https://evil.com", "bg.js")).is_err());
+        assert!(Manifest::parse(&base("net:api.example.com", "../escape.js")).is_err());
+    }
+
+    #[test]
+    fn mv3_manifest_and_dnr_install_safely() {
+        let dir = std::env::temp_dir().join(format!("flux-mv3-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cs.js"), "chrome.storage.local.set({k:1});").unwrap();
+        std::fs::write(
+            dir.join("rules.json"),
+            r#"[{"id":1,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||tracker.example^"}}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{
+              "manifest_version": 3,
+              "name": "Privacy Demo",
+              "version": "1.2.0",
+              "permissions": ["storage", "tabs"],
+              "host_permissions": ["<all_urls>", "https://api.example.com/*"],
+              "content_scripts": [{"matches": ["https://example.com/*"], "js": ["cs.js"]}],
+              "declarative_net_request": {"rule_resources": [{"id": "r1", "enabled": true, "path": "rules.json"}]}
+            }"#,
+        )
+        .unwrap();
+
+        let reg = ExtRegistry::new();
+        let m = reg.install(&dir).unwrap();
+        assert!(m.mv3);
+        assert!(m.permissions.contains(&"storage".to_string()));
+        assert!(m.permissions.contains(&"net:api.example.com".to_string()));
+        assert!(!m.permissions.iter().any(|p| p.contains("<all_urls>")));
+        assert_eq!(reg.dnr_rules(), vec!["||tracker.example^"]);
+
+        let pieces = reg.pieces_for("https://example.com/page", false);
+        assert_eq!(pieces.len(), 1);
+        assert!(pieces[0].mv3);
+
+        let broker = crate::broker::BrokerState::new();
+        let inj = broker.build_injection(&reg, "https://example.com/page", false);
+        assert!(inj.js.contains("storageLocal"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

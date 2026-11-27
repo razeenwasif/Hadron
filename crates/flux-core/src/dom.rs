@@ -174,10 +174,14 @@ pub fn dom_publish(
     html: String,
     text: String,
     title: Option<String>,
+    nonce: Option<String>,
 ) -> Result<(), String> {
     let caller = caller_tab(&webview)?;
     if caller != tab_id {
         return Err("that isn't this tab".to_string());
+    }
+    if !state.verify_tab_nonce(tab_id, nonce.as_deref()) {
+        return Err("invalid tab nonce".to_string());
     }
     if url.len() > MAX_SNAPSHOT_URL {
         return Err("reported URL too long".into());
@@ -372,8 +376,11 @@ pub fn chrome_key(app: AppHandle, webview: tauri::Webview, action: String) -> Re
 pub fn chrome_open_url(
     app: AppHandle,
     webview: tauri::Webview,
+    state: State<'_, FluxState>,
     url: String,
     background: bool,
+    ephemeral: Option<bool>,
+    nonce: Option<String>,
 ) -> Result<(), String> {
     let label = webview.label();
     let opener = label
@@ -382,12 +389,17 @@ pub fn chrome_open_url(
     if opener.is_none() && !label.starts_with("panel-") {
         return Err("only a page can open a tab".into());
     }
+    if let Some(tid) = opener {
+        if !state.verify_tab_nonce(tid, nonce.as_deref()) {
+            return Err("invalid tab nonce".into());
+        }
+    }
     // `newtab.js` only forwards web URLs, but a page can call this directly.
     let url = page_openable_url(&url)?;
     if !claim_open(&OPEN_CLAIMS, label, now_ms()) {
         return Err("too many new tabs at once".into());
     }
-    app.emit("flux://open-url", (url, background, opener))
+    app.emit("flux://open-url", (url, background, opener, ephemeral.unwrap_or(false)))
         .map_err(|e| e.to_string())
 }
 
@@ -470,12 +482,17 @@ const MAX_AGENT_PAYLOAD: usize = 1024 * 1024;
 pub fn agent_report(
     app: AppHandle,
     webview: tauri::Webview,
+    state: State<'_, FluxState>,
     kind: String,
     detail: String,
     format: String,
     payload: String,
+    nonce: Option<String>,
 ) -> Result<(), String> {
     let tab = caller_tab(&webview)?;
+    if !state.verify_tab_nonce(tab, nonce.as_deref()) {
+        return Err("invalid tab nonce".into());
+    }
     emit_agent_report(&app, tab, kind, detail, format, payload)
 }
 
@@ -715,6 +732,7 @@ mod tests {
                 workspace: 1,
                 private: false,
                 tor: false,
+                ephemeral: false,
                 container: 0,
             },
         );
@@ -780,5 +798,18 @@ mod tests {
 
         assert!(validate_reported_url(&actual, "https://attacker.com/steal").is_err());
         assert!(validate_reported_url(&actual, "http://login.example.com/oauth").is_err());
+    }
+
+    #[test]
+    fn nonce_rejects_missing_or_forged_tokens() {
+        let state = FluxState::default();
+        assert!(state.verify_tab_nonce(1, None), "unregistered tab skips nonce");
+        let tok = state.mint_tab_nonce(1);
+        assert_eq!(tok.len(), 32);
+        assert!(state.verify_tab_nonce(1, Some(&tok)));
+        assert!(!state.verify_tab_nonce(1, None));
+        assert!(!state.verify_tab_nonce(1, Some("forged-token")));
+        state.tab_nonces.remove(&1);
+        assert!(state.verify_tab_nonce(1, None));
     }
 }

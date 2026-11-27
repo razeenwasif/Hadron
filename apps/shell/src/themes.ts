@@ -15,6 +15,7 @@
  * localStorage all render identically.
  */
 import { createSignal } from "solid-js";
+import { isIOS } from "./platform";
 
 export type ThemeId = "velvet" | "velvet-paper" | "gruvbox" | "ember" | "graphite";
 
@@ -55,13 +56,15 @@ const KEY = "flux.theme";
 
 const isTheme = (v: string | null): v is ThemeId => THEMES.some((t) => t.id === v);
 
-/** What's stored, defaulting to Velvet for anything unrecognised. */
+export const DEFAULT_THEME: ThemeId = isIOS ? "graphite" : "velvet";
+
+/** What's stored, defaulting to Graphite on iOS and Velvet on desktop. */
 export const storedTheme = (): ThemeId => {
   try {
     const v = localStorage.getItem(KEY);
-    return isTheme(v) ? v : "velvet";
+    return isTheme(v) ? v : DEFAULT_THEME;
   } catch {
-    return "velvet";
+    return DEFAULT_THEME;
   }
 };
 

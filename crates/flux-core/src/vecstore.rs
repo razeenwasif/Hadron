@@ -28,6 +28,10 @@
 //! document, which is why loading verifies the counts agree and refuses the
 //! sidecar rather than trusting it.
 
+use std::io::{Read as _, Seek as _, SeekFrom};
+use std::path::Path;
+use std::sync::Arc;
+
 use rayon::prelude::*;
 
 /// int8 range. 127 rather than 128 keeps quantization symmetric, so a vector
@@ -40,6 +44,128 @@ const MAGIC: &[u8; 8] = b"FLUXVEC1";
 /// magic + dim + count.
 const HEADER: usize = 8 + 4 + 8;
 
+#[cfg(unix)]
+struct MmapSlice {
+    base: *mut libc::c_void,
+    map_len: usize,
+    offset: usize,
+    len: usize,
+}
+
+#[cfg(unix)]
+// SAFETY: `base..base+map_len` is a read-only `PROT_READ | MAP_PRIVATE` file
+// mapping owned exclusively by this `Arc<MmapSlice>` until all clones drop and
+// `munmap` runs. No interior mutation ever occurs.
+unsafe impl Send for MmapSlice {}
+#[cfg(unix)]
+unsafe impl Sync for MmapSlice {}
+
+#[cfg(unix)]
+impl MmapSlice {
+    fn as_slice(&self) -> &[i8] {
+        // SAFETY: `map_len >= offset + len`, `base` was validated against
+        // `MAP_FAILED`, and `i8` has alignment 1 with all bit patterns valid.
+        unsafe {
+            let ptr = (self.base as *const u8).add(self.offset) as *const i8;
+            std::slice::from_raw_parts(ptr, self.len)
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for MmapSlice {
+    fn drop(&mut self) {
+        if self.map_len > 0 {
+            // SAFETY: `self.base` and `self.map_len` come directly from the
+            // matching `libc::mmap` call.
+            unsafe {
+                libc::munmap(self.base, self.map_len);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum VecData {
+    Owned(Vec<i8>),
+    #[cfg(unix)]
+    Mmap(Arc<MmapSlice>),
+}
+
+impl Default for VecData {
+    fn default() -> Self {
+        Self::Owned(Vec::new())
+    }
+}
+
+impl PartialEq for VecData {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl std::fmt::Debug for VecData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VecData")
+            .field("len", &self.len())
+            .field("mmap", &self.is_mmap())
+            .finish()
+    }
+}
+
+impl VecData {
+    fn as_slice(&self) -> &[i8] {
+        match self {
+            Self::Owned(v) => v.as_slice(),
+            #[cfg(unix)]
+            Self::Mmap(m) => m.as_slice(),
+        }
+    }
+
+    fn as_mut_vec(&mut self) -> &mut Vec<i8> {
+        if let Self::Owned(ref mut v) = self {
+            return v;
+        }
+        let copied = self.as_slice().to_vec();
+        *self = Self::Owned(copied);
+        match self {
+            Self::Owned(v) => v,
+            #[cfg(unix)]
+            Self::Mmap(_) => unreachable!(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn shrink_to_fit(&mut self) {
+        if let Self::Owned(v) = self {
+            v.shrink_to_fit();
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::Owned(Vec::new());
+    }
+
+    fn is_mmap(&self) -> bool {
+        match self {
+            Self::Owned(_) => false,
+            #[cfg(unix)]
+            Self::Mmap(_) => true,
+        }
+    }
+
+    fn owned_bytes(&self) -> usize {
+        match self {
+            Self::Owned(v) => v.capacity(),
+            #[cfg(unix)]
+            Self::Mmap(_) => 0,
+        }
+    }
+}
+
 /// A contiguous `i8` matrix of embeddings, one row per chunk.
 #[derive(Default, Clone)]
 pub struct VecStore {
@@ -48,8 +174,8 @@ pub struct VecStore {
     dim: usize,
     /// Per-row `max|x|`, the dequantization factor.
     scales: Vec<f32>,
-    /// `len() * dim` values, row-major.
-    data: Vec<i8>,
+    /// `len() * dim` values, row-major (heap-owned or zero-copy mmap-backed).
+    data: VecData,
 }
 
 impl VecStore {
@@ -63,6 +189,15 @@ impl VecStore {
 
     pub fn dim(&self) -> usize {
         self.dim
+    }
+
+    pub fn is_mmap(&self) -> bool {
+        self.data.is_mmap()
+    }
+
+    /// Bytes held on the Rust heap by this vector store (zero for mmap-backed rows).
+    pub fn resident_heap_bytes(&self) -> usize {
+        self.scales.len() * std::mem::size_of::<f32>() + self.data.owned_bytes()
     }
 
     pub fn clear(&mut self) {
@@ -84,7 +219,7 @@ impl VecStore {
             return false;
         }
         let (row, scale) = quantize(v);
-        self.data.extend_from_slice(&row);
+        self.data.as_mut_vec().extend_from_slice(&row);
         self.scales.push(scale);
         true
     }
@@ -101,7 +236,7 @@ impl VecStore {
         } else if row.len() != self.dim {
             return false;
         }
-        self.data.extend_from_slice(row);
+        self.data.as_mut_vec().extend_from_slice(row);
         self.scales.push(scale);
         true
     }
@@ -123,7 +258,7 @@ impl VecStore {
         } else if other.dim != self.dim {
             return false;
         }
-        self.data.extend_from_slice(&other.data);
+        self.data.as_mut_vec().extend_from_slice(other.data.as_slice());
         self.scales.extend_from_slice(&other.scales);
         true
     }
@@ -135,18 +270,19 @@ impl VecStore {
             return;
         }
         let dim = self.dim;
+        let data = self.data.as_mut_vec();
         let mut w = 0usize;
         for r in 0..self.scales.len() {
             if keep(r) {
                 if w != r {
                     self.scales[w] = self.scales[r];
-                    self.data.copy_within(r * dim..(r + 1) * dim, w * dim);
+                    data.copy_within(r * dim..(r + 1) * dim, w * dim);
                 }
                 w += 1;
             }
         }
         self.scales.truncate(w);
-        self.data.truncate(w * dim);
+        data.truncate(w * dim);
         if w == 0 {
             self.dim = 0;
         }
@@ -155,6 +291,7 @@ impl VecStore {
     /// Rows in order, for a serial scan.
     pub fn rows(&self) -> impl Iterator<Item = (&[i8], f32)> + '_ {
         self.data
+            .as_slice()
             .chunks_exact(self.dim.max(1))
             .zip(self.scales.iter().copied())
     }
@@ -163,6 +300,7 @@ impl VecStore {
     /// list positionally.
     pub fn par_rows(&self) -> impl IndexedParallelIterator<Item = (&[i8], f32)> + '_ {
         self.data
+            .as_slice()
             .par_chunks_exact(self.dim.max(1))
             .zip(self.scales.par_iter().copied())
     }
@@ -173,14 +311,15 @@ impl VecStore {
     /// builds for; the magic carries a version so a future layout change is a
     /// rejected load rather than a misread one.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER + self.scales.len() * 4 + self.data.len());
+        let slice = self.data.as_slice();
+        let mut out = Vec::with_capacity(HEADER + self.scales.len() * 4 + slice.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&(self.dim as u32).to_le_bytes());
         out.extend_from_slice(&(self.len() as u64).to_le_bytes());
         for s in &self.scales {
             out.extend_from_slice(&s.to_le_bytes());
         }
-        out.extend_from_slice(bytemuck_cast(&self.data));
+        out.extend_from_slice(bytemuck_cast(slice));
         out
     }
 
@@ -210,8 +349,108 @@ impl VecStore {
             return None;
         }
         let data = b[scales_end..data_end].iter().map(|&x| x as i8).collect();
-        Some(VecStore { dim, scales, data })
+        Some(VecStore {
+            dim,
+            scales,
+            data: VecData::Owned(data),
+        })
     }
+
+    /// Open a `FLUXVEC1` store directly from a file slice, memory-mapping the
+    /// quantized `i8` matrix read-only on Unix instead of allocating it on the heap.
+    pub fn from_file_slice(path: &Path, offset: u64, byte_len: usize) -> Option<Self> {
+        if byte_len < HEADER {
+            return None;
+        }
+        let mut f = std::fs::File::open(path).ok()?;
+        let file_len = f.metadata().ok()?.len();
+        if offset.checked_add(byte_len as u64)? > file_len {
+            return None;
+        }
+        f.seek(SeekFrom::Start(offset)).ok()?;
+        let mut hdr = [0u8; HEADER];
+        f.read_exact(&mut hdr).ok()?;
+        if &hdr[..8] != MAGIC {
+            return None;
+        }
+        let dim = u32::from_le_bytes(hdr[8..12].try_into().ok()?) as usize;
+        let count = u64::from_le_bytes(hdr[12..20].try_into().ok()?) as usize;
+        if dim == 0 && count != 0 {
+            return None;
+        }
+        let scales_bytes = count.checked_mul(4)?;
+        let data_len = count.checked_mul(dim)?;
+        let expected_len = HEADER.checked_add(scales_bytes)?.checked_add(data_len)?;
+        if expected_len != byte_len {
+            return None;
+        }
+        let mut scales_buf = vec![0u8; scales_bytes];
+        f.read_exact(&mut scales_buf).ok()?;
+        let scales = scales_buf
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect::<Vec<f32>>();
+        if scales.iter().any(|s| !s.is_finite() || *s < 0.0) {
+            return None;
+        }
+        if data_len == 0 {
+            return Some(VecStore {
+                dim,
+                scales,
+                data: VecData::Owned(Vec::new()),
+            });
+        }
+        let data_offset = offset + (HEADER + scales_bytes) as u64;
+        #[cfg(unix)]
+        if let Some(mapped) = mmap_read_only(&f, data_offset, data_len) {
+            return Some(VecStore {
+                dim,
+                scales,
+                data: VecData::Mmap(Arc::new(mapped)),
+            });
+        }
+        let mut raw = vec![0u8; data_len];
+        f.read_exact(&mut raw).ok()?;
+        let owned = raw.into_iter().map(|b| b as i8).collect();
+        Some(VecStore {
+            dim,
+            scales,
+            data: VecData::Owned(owned),
+        })
+    }
+}
+
+#[cfg(unix)]
+fn mmap_read_only(file: &std::fs::File, offset: u64, len: usize) -> Option<MmapSlice> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: `_SC_PAGESIZE` is a standard POSIX query with no pointer arguments.
+    let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let page_size = if ps > 0 { ps as u64 } else { 4096 };
+    let aligned = offset - (offset % page_size);
+    let delta = usize::try_from(offset - aligned).ok()?;
+    let map_len = delta.checked_add(len)?;
+    let off = libc::off_t::try_from(aligned).ok()?;
+    // SAFETY: `file` is open for reading, `map_len > 0`, `aligned` is page-aligned,
+    // and we verify `ptr != MAP_FAILED` before exposing any slice.
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            map_len,
+            libc::PROT_READ,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            off,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        return None;
+    }
+    Some(MmapSlice {
+        base: ptr,
+        map_len,
+        offset: delta,
+        len,
+    })
 }
 
 /// Quantize a vector, returning its rows and the scale that restores them.
@@ -455,5 +694,49 @@ mod tests {
         let serial: Vec<f32> = s.rows().map(|(r, sc)| score(r, sc, &q, qs)).collect();
         let parallel: Vec<f32> = s.par_rows().map(|(r, sc)| score(r, sc, &q, qs)).collect();
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn mmap_from_file_slice_matches_owned_scores_and_cow_mutates() {
+        let dir = std::env::temp_dir().join(format!("flux-vec-mmap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sliced.seg");
+
+        let mut owned = VecStore::default();
+        for i in 0..48 {
+            assert!(owned.push(&unit(i + 500, 64)));
+        }
+        let vec_bytes = owned.to_bytes();
+        // Deliberately non-page-aligned offset (73 bytes) inside a container file.
+        let prefix = vec![0xA5u8; 73];
+        let mut file_bytes = prefix.clone();
+        file_bytes.extend_from_slice(&vec_bytes);
+        file_bytes.extend_from_slice(b"TRAILING_TEXT");
+        std::fs::write(&path, &file_bytes).unwrap();
+
+        let mapped = VecStore::from_file_slice(&path, prefix.len() as u64, vec_bytes.len())
+            .expect("mmap slice opens cleanly");
+        assert_eq!(mapped.len(), owned.len());
+        assert_eq!(mapped.dim(), owned.dim());
+        #[cfg(unix)]
+        {
+            assert!(mapped.is_mmap());
+            assert_eq!(mapped.resident_heap_bytes(), owned.len() * std::mem::size_of::<f32>());
+        }
+
+        let (q, qs) = quantize_query(&unit(999, 64));
+        let scores_owned: Vec<f32> = owned.rows().map(|(r, sc)| score(r, sc, &q, qs)).collect();
+        let scores_mapped: Vec<f32> = mapped.rows().map(|(r, sc)| score(r, sc, &q, qs)).collect();
+        assert_eq!(scores_mapped, scores_owned);
+
+        // Mutating an mmap store transparently copy-on-writes onto the heap.
+        let mut cow = mapped.clone();
+        assert!(cow.push(&unit(1234, 64)));
+        assert!(!cow.is_mmap());
+        assert_eq!(cow.len(), 49);
+        assert_eq!(mapped.len(), 48);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

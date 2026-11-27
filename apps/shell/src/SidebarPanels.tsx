@@ -446,7 +446,7 @@ const SidebarPanels: Component<{
         </div>
         <Show when={mem()}>
           <div class="shields-stat" style={{ padding: "2px 8px 4px" }}>
-            Flux {mem()!.process_mb} MB · {(mem()!.available_mb / 1024).toFixed(1)} GB free (
+            Hadron {mem()!.process_mb} MB · {(mem()!.available_mb / 1024).toFixed(1)} GB free (
             {mem()!.available_pct}%)
           </div>
         </Show>

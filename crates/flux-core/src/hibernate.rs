@@ -124,6 +124,24 @@ pub struct FormFieldState {
     pub c: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentEditableState {
+    #[serde(default)]
+    pub sel: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScrollBoxState {
+    #[serde(default)]
+    pub sel: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+}
+
 /// Bounded typed structure for captured scroll/form state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HibernateState {
@@ -135,12 +153,22 @@ pub struct HibernateState {
     pub y: Option<f64>,
     #[serde(default)]
     pub f: Vec<FormFieldState>,
+    #[serde(default)]
+    pub ce: Vec<ContentEditableState>,
+    #[serde(default)]
+    pub sc: Vec<ScrollBoxState>,
 }
 
 impl HibernateState {
     pub fn validate_limits(&mut self) -> Result<(), String> {
         if self.f.len() > 300 {
             return Err("too many form fields in hibernate state".into());
+        }
+        if self.ce.len() > 20 {
+            return Err("too many contenteditable blocks in hibernate state".into());
+        }
+        if self.sc.len() > 16 {
+            return Err("too many scroll boxes in hibernate state".into());
         }
         if let Some(u) = &self.u {
             if u.len() > 4096 {
@@ -157,6 +185,13 @@ impl HibernateState {
             if let Some(v) = field.v.take() {
                 field.v = Some(cap_utf8(v, 65536));
             }
+        }
+        for ce in &mut self.ce {
+            ce.sel = cap_utf8(std::mem::take(&mut ce.sel), 256);
+            ce.text = cap_utf8(std::mem::take(&mut ce.text), 65536);
+        }
+        for sc in &mut self.sc {
+            sc.sel = cap_utf8(std::mem::take(&mut sc.sel), 256);
         }
         Ok(())
     }
@@ -395,6 +430,15 @@ mod tests {
             x: None,
             y: None,
             f: vec![field],
+            ce: vec![ContentEditableState {
+                sel: format!("{}é", "s".repeat(255)),
+                text: format!("{}é", "d".repeat(65535)),
+            }],
+            sc: vec![ScrollBoxState {
+                sel: format!("{}é", "c".repeat(255)),
+                x: 10.0,
+                y: 420.0,
+            }],
         };
         st.validate_limits().unwrap();
         let f = &st.f[0];
@@ -402,5 +446,8 @@ mod tests {
         assert_eq!(f.name.len(), 255);
         assert_eq!(f.field_type.len(), 63);
         assert_eq!(f.v.as_deref().map(str::len), Some(65535));
+        assert_eq!(st.ce[0].sel.len(), 255);
+        assert_eq!(st.ce[0].text.len(), 65535);
+        assert_eq!(st.sc[0].sel.len(), 255);
     }
 }

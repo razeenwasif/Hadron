@@ -9,6 +9,7 @@ import { For, Show, createMemo, createSignal, onMount, type Component } from "so
 import {
   RESOURCES_URL,
   SETTINGS_URL,
+  isStartUrl,
   memStatus,
   storageUsage,
   tabDomSizes,
@@ -58,7 +59,7 @@ const ResourcesPage: Component<{ onNavigate: (url: string) => void; onSleepBackg
   const rows = createMemo(() =>
     tabs()
       .filter(
-        (t) => t.kind === "browser" && t.workspace === activeWorkspace() && !t.url.startsWith("flux://"),
+        (t) => t.kind === "browser" && t.workspace === activeWorkspace() && !isStartUrl(t.url),
       )
       .map((t) => ({ tab: t, size: sizes()[t.id] ?? 0 }))
       .sort((a, b) => b.size - a.size),
@@ -72,7 +73,7 @@ const ResourcesPage: Component<{ onNavigate: (url: string) => void; onSleepBackg
         <Show when={mem()}>
           {(m) => (
             <span class="res-mem">
-              Flux {Math.round(m().process_mb)} MB · {Math.round(m().available_mb)} MB free (
+              Hadron {Math.round(m().process_mb)} MB · {Math.round(m().available_mb)} MB free (
               {m().available_pct}%)
             </span>
           )}

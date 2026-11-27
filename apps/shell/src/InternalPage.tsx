@@ -14,6 +14,7 @@ import { Match, Show, Switch, createEffect, lazy, onCleanup, onMount, type Compo
 
 import {
   isStartUrl,
+  normalizeInternalUrl,
   APPS_URL,
   ARCHIVE_URL,
   BOOKMARKS_URL,
@@ -23,6 +24,7 @@ import {
   OMNI_URL,
   PDF_URL,
   PERMISSIONS_URL,
+  PRICING_URL,
   RESOURCES_URL,
   SENTINEL_URL,
   SESSIONS_URL,
@@ -52,6 +54,7 @@ const NotebookPage = lazy(() => import("./NotebookPage"));
 const OmniDashboard = lazy(() => import("./OmniDashboard"));
 const PdfViewer = lazy(() => import("./PdfViewer"));
 const PermissionsPage = lazy(() => import("./PermissionsPage"));
+const PricingPage = lazy(() => import("./PricingPage"));
 const ResourcesPage = lazy(() => import("./ResourcesPage"));
 const SentinelAuditPage = lazy(() => import("./SentinelAuditPage"));
 const SessionsPage = lazy(() => import("./SessionsPage"));
@@ -90,6 +93,7 @@ const MIN_INTERVAL_MS = 5_000;
 
 const InternalPage: Component<InternalPageProps> = (props) => {
   const tab = () => props.tab();
+  const pageUrl = () => normalizeInternalUrl(tab()?.url ?? "");
 
   // ── make Flux's own pages readable by the agent (#108 follow-up) ──
   //
@@ -182,7 +186,7 @@ const InternalPage: Component<InternalPageProps> = (props) => {
                 aria-hidden={tab()?.kind === "browser" && /^https?:/i.test(tab()?.url ?? "")}
                 style={{ "text-align": "center", "line-height": 1.8 }}
               >
-                <strong style={{ color: "var(--flux-text)" }}>{tab()?.title || "Flux"}</strong>
+                <strong style={{ color: "var(--flux-text)" }}>{tab()?.title || "Hadron"}</strong>
                 <br />
                 loading…
               </span>
@@ -226,49 +230,49 @@ const InternalPage: Component<InternalPageProps> = (props) => {
             )}
           </Show>
         </Match>
-        <Match when={tab()?.url === OMNI_URL}>
+        <Match when={pageUrl() === OMNI_URL}>
           <OmniDashboard onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === NOTEBOOK_URL}>
+        <Match when={pageUrl() === NOTEBOOK_URL}>
           <NotebookPage />
         </Match>
-        <Match when={tab()?.url === TRAIL_URL}>
+        <Match when={pageUrl() === TRAIL_URL}>
           <TrailPage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === VAULT_URL}>
+        <Match when={pageUrl() === VAULT_URL}>
           <VaultPage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === HISTORY_URL}>
+        <Match when={pageUrl() === HISTORY_URL}>
           <HistoryPage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === BOOKMARKS_URL}>
+        <Match when={pageUrl() === BOOKMARKS_URL}>
           <BookmarksPage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === SESSIONS_URL}>
+        <Match when={pageUrl() === SESSIONS_URL}>
           <SessionsPage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === RESOURCES_URL}>
+        <Match when={pageUrl() === RESOURCES_URL}>
           <ResourcesPage onNavigate={props.onNavigate} onSleepBackground={props.onSleepBackground} />
         </Match>
-        <Match when={tab()?.url === TASKS_URL}>
+        <Match when={pageUrl() === TASKS_URL}>
           <TodosPage />
         </Match>
-        <Match when={tab()?.url === TIME_URL}>
+        <Match when={pageUrl() === TIME_URL}>
           <TimePage />
         </Match>
-        <Match when={tab()?.url === ACTIVITY_URL}>
+        <Match when={pageUrl() === ACTIVITY_URL}>
           <TasksPage />
         </Match>
-        <Match when={tab()?.url === SPEEDTEST_URL}>
+        <Match when={pageUrl() === SPEEDTEST_URL}>
           <SpeedtestPage />
         </Match>
-        <Match when={tab()?.url === PERMISSIONS_URL}>
+        <Match when={pageUrl() === PERMISSIONS_URL}>
           <PermissionsPage />
         </Match>
-        <Match when={tab()?.url === SENTINEL_URL}>
+        <Match when={pageUrl() === SENTINEL_URL}>
           <SentinelAuditPage />
         </Match>
-        <Match when={tab()?.url?.startsWith(PDF_URL)}>
+        <Match when={pageUrl().startsWith(PDF_URL)}>
           {/* Keyed on the tab id (a primitive — never the tab object, which would
           remount in a loop) so each PDF tab gets its OWN viewer. Sharing one
           instance made every PDF tab show whichever file was opened last. */}
@@ -276,20 +280,23 @@ const InternalPage: Component<InternalPageProps> = (props) => {
             {(id) => <PdfViewer tabId={id} />}
           </Show>
         </Match>
-        <Match when={tab()?.url === ARCHIVE_URL}>
+        <Match when={pageUrl() === ARCHIVE_URL}>
           <ArchivePage onNavigate={props.onNavigate} />
         </Match>
-        <Match when={tab()?.url === FEEDS_URL}>
+        <Match when={pageUrl() === FEEDS_URL}>
           <FeedsPage />
         </Match>
-        <Match when={tab()?.url === SYNC_URL}>
+        <Match when={pageUrl() === SYNC_URL}>
           <SyncPage />
         </Match>
-        <Match when={tab()?.url === APPS_URL}>
+        <Match when={pageUrl() === APPS_URL}>
           <AppsPage />
         </Match>
-        <Match when={tab()?.url === SETTINGS_URL}>
+        <Match when={pageUrl() === SETTINGS_URL}>
           <SettingsPage onNavigate={props.onNavigate} />
+        </Match>
+        <Match when={pageUrl() === PRICING_URL}>
+          <PricingPage onNavigate={props.onNavigate} />
         </Match>
         <Match when={tab() && isStartUrl(tab()!.url)}>
           <StartPage

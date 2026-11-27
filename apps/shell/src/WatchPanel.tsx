@@ -5,6 +5,7 @@
  */
 import { For, Show, createEffect, createSignal, type Component } from "solid-js";
 import { Portal } from "solid-js/web";
+import { invoke } from "@tauri-apps/api/core";
 
 import { watchPanelOpen, setWatchPanelOpen, openTab } from "./store";
 import { watchList, watchRemove, watchCheckNow, watchMarkSeen, type WatchItem } from "./ipc";
@@ -35,6 +36,8 @@ const WatchPanel: Component = () => {
   const [items, setItems] = createSignal<WatchItem[]>([]);
   const [expanded, setExpanded] = createSignal<number | null>(null);
   const [checking, setChecking] = createSignal<number | null>(null);
+  const [selDraft, setSelDraft] = createSignal("");
+  const [modeDraft, setModeDraft] = createSignal("semantic");
 
   const load = () =>
     void watchList()
@@ -53,8 +56,24 @@ const WatchPanel: Component = () => {
       return;
     }
     setExpanded(it.id);
+    setSelDraft(it.selector ?? "");
+    setModeDraft(it.notify_mode || "semantic");
     if (!it.seen) void watchMarkSeen(it.id).then(load);
   };
+  const toggleCloud = (it: WatchItem) =>
+    void invoke("watch_update_options", {
+      id: it.id,
+      selector: null,
+      cloudEnabled: !it.cloud_enabled,
+      notifyMode: null,
+    }).then(load);
+  const saveOpts = (it: WatchItem) =>
+    void invoke("watch_update_options", {
+      id: it.id,
+      selector: selDraft(),
+      cloudEnabled: null,
+      notifyMode: modeDraft(),
+    }).then(load);
   const checkNow = async (id: number) => {
     setChecking(id);
     try {
@@ -94,7 +113,7 @@ const WatchPanel: Component = () => {
                 each={items()}
                 fallback={
                   <div class="watch-empty">
-                    No watched pages yet. Open a page and hit 👁 in the toolbar to watch it for changes — Flux
+                    No watched pages yet. Open a page and hit 👁 in the toolbar to watch it for changes — Hadron
                     checks on a schedule and tells you what semantically changed.
                   </div>
                 }
@@ -108,6 +127,12 @@ const WatchPanel: Component = () => {
                             <span class="watch-dot" />
                           </Show>
                           {it.title || host(it.url)}
+                          <Show when={it.cloud_enabled}>
+                            <span class="watch-badge cloud">Cloud</span>
+                          </Show>
+                          <Show when={it.selector}>
+                            <span class="watch-badge sel">{it.selector}</span>
+                          </Show>
                         </span>
                         <span class="watch-meta">
                           {host(it.url)} · every {intervalLabel(it.interval_secs)} · checked{" "}
@@ -140,6 +165,32 @@ const WatchPanel: Component = () => {
                     </div>
                     <Show when={expanded() === it.id}>
                       <div class="watch-diff">
+                        <div class="watch-opts">
+                          <button
+                            classList={{ "watch-cloud-btn": true, on: it.cloud_enabled }}
+                            onClick={() => void toggleCloud(it)}
+                          >
+                            {it.cloud_enabled ? "☁ Cloud: On" : "Watch in Cloud"}
+                          </button>
+                          <input
+                            class="watch-opt-in"
+                            placeholder="Selector (e.g. #price)"
+                            value={selDraft()}
+                            onInput={(e) => setSelDraft(e.currentTarget.value)}
+                          />
+                          <select
+                            class="watch-opt-sel"
+                            value={modeDraft()}
+                            onChange={(e) => setModeDraft(e.currentTarget.value)}
+                          >
+                            <option value="semantic">Semantic</option>
+                            <option value="price">Price</option>
+                            <option value="exact">Exact</option>
+                          </select>
+                          <button class="watch-cloud-btn" onClick={() => void saveOpts(it)}>
+                            Save
+                          </button>
+                        </div>
                         <Show when={!it.added.length && !it.removed.length}>
                           <div class="watch-nochange">
                             No changes detected yet{it.last_checked_ms ? "" : " (not checked)"}.

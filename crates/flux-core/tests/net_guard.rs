@@ -17,6 +17,7 @@ use std::path::Path;
 /// Files whose requests go to a URL someone else chose. Each must ask
 /// `net::check_core_fetch` before it connects.
 const GUARDED: &[&str] = &[
+    "broker.rs",   // extension net.fetch (SSRF + Tor-checked)
     "calendar.rs", // a calendar feed the user subscribes to
     "favicon.rs",  // the icon of whatever site a tab is on
     "feeds.rs",    // a feed the user subscribes to
@@ -37,6 +38,7 @@ const FIXED: &[(&str, &str)] = &[
     ),
     ("lens.rs", "the vision model's server"),
     ("mail.rs", "the mail server the user set up"),
+    ("netproxy.rs", "local HTTP proxy forwarding standard-tab tunnels (bypassed for Tor tabs)"),
     ("netspeed.rs", "the speed test's host"),
     ("omni.rs", "the user's own Omni index"),
     ("phonelink.rs", "this Mac's own phone link"),
@@ -51,6 +53,7 @@ const FIXED: &[(&str, &str)] = &[
     ("services.rs", "health checks of the user's own services"),
     ("shields.rs", "the filter lists"),
     ("spotify.rs", "Spotify's API"),
+    ("sync.rs", "user-configured E2E encrypted sync relay endpoint"),
     ("tor.rs", "asks the local port whether it is Tor"),
     ("tts.rs", "the speech service the user set up"),
 ];

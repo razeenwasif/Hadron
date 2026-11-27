@@ -22,7 +22,7 @@ import { visibleInterval } from "./poll";
 
 const downloadsList = () => invoke<DownloadItem[]>("downloads_list");
 const downloadsClear = () => invoke<void>("downloads_clear");
-const downloadOpen = (id: number) => invoke<void>("download_open", { id });
+const downloadOpen = (id: number, force = false) => invoke<void>("download_open", { id, force });
 const downloadReveal = (id: number) => invoke<void>("download_reveal", { id });
 const downloadCancel = (id: number) => invoke<void>("download_cancel", { id });
 const downloadPause = (id: number) => invoke<void>("download_pause", { id });
@@ -91,33 +91,96 @@ const Downloads: Component = () => {
     return all > 0 ? Math.min(100, Math.round((got / all) * 100)) : null;
   });
 
-  // A finished download deserves a moment of feedback, because the badge simply
-  // disappearing reads as "it stopped" rather than "it's done". Watching the
-  // completed count rather than an event keeps this working however the refresh
-  // arrived (poll or push).
+  // Immediate launch ripple + toast feedback whenever any download starts or
+  // finishes, so even sub-second saves visibly acknowledge the click.
   const [justDone, setJustDone] = createSignal(false);
+  const [justStarted, setJustStarted] = createSignal(false);
+  const [toastInfo, setToastInfo] = createSignal<{
+    name: string;
+    phase: "start" | "done" | "danger";
+  } | null>(null);
+  let seenIds = new Set<number>();
+  let initializedSeen = false;
   let doneSeen = -1;
   let doneTimer = 0;
+  let startTimer = 0;
+  let toastTimer = 0;
   createEffect(() => {
-    const done = items().filter((d) => d.state === "completed").length;
-    // The first observation is the existing history, not a new arrival.
+    const cur = items();
+    if (!initializedSeen) {
+      for (const d of cur) seenIds.add(d.id);
+      initializedSeen = true;
+    } else {
+      const fresh = cur.find((d) => !seenIds.has(d.id));
+      for (const d of cur) seenIds.add(d.id);
+      if (fresh) {
+        setJustStarted(true);
+        clearTimeout(startTimer);
+        startTimer = window.setTimeout(() => setJustStarted(false), 1100);
+        if (fresh.state !== "completed") {
+          setToastInfo({ name: fresh.filename || "download", phase: "start" });
+          clearTimeout(toastTimer);
+          toastTimer = window.setTimeout(() => setToastInfo(null), 2600);
+        }
+      }
+    }
+    const doneList = cur.filter((d) => d.state === "completed");
+    const done = doneList.length;
     if (doneSeen >= 0 && done > doneSeen) {
       setJustDone(true);
       clearTimeout(doneTimer);
       doneTimer = window.setTimeout(() => setJustDone(false), 1400);
+      const latest = doneList[0];
+      if (latest) {
+        setToastInfo({
+          name: latest.filename || "download",
+          phase: latest.risk === "danger" ? "danger" : "done",
+        });
+        clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(() => setToastInfo(null), 2800);
+      }
     }
     doneSeen = done;
   });
-  onCleanup(() => clearTimeout(doneTimer));
+  onCleanup(() => {
+    clearTimeout(doneTimer);
+    clearTimeout(startTimer);
+    clearTimeout(toastTimer);
+  });
 
   return (
     <div style={{ display: "contents" }}>
+      <Show when={toastInfo()}>
+        {(t) => (
+          <button
+            classList={{
+              "dl-toast": true,
+              glass: true,
+              done: t().phase === "done",
+              danger: t().phase === "danger",
+            }}
+            onClick={() => {
+              setToastInfo(null);
+              setOpen(true);
+              refresh();
+            }}
+          >
+            <span class="dl-toast-icon">
+              {t().phase === "start" ? "⬇" : t().phase === "danger" ? "⚠" : "✓"}
+            </span>
+            <span class="dl-toast-text">
+              {t().phase === "start" ? `Downloading ${t().name}…` : t().name}
+            </span>
+          </button>
+        )}
+      </Show>
       <button
         classList={{
           "icon-btn": true,
           "dl-btn": true,
           active: open(),
           busy: active() > 0,
+          started: justStarted(),
           done: justDone(),
         }}
         // The ring is drawn from a CSS variable so progress costs one custom
@@ -162,6 +225,7 @@ const Downloads: Component = () => {
                 <div class="dl-row">
                   <div class="dl-head">
                     <span class="dl-name" title={d.path || d.url}>
+                      {d.risk === "danger" ? "⚠ " : d.risk === "warn" ? "⚡ " : ""}
                       {d.filename || d.url}
                     </span>
                     <span class="dl-actions">
@@ -182,8 +246,12 @@ const Downloads: Component = () => {
                         </button>
                       </Show>
                       <Show when={d.state === "completed"}>
-                        <button class="find-nav" title="Open" onClick={() => void downloadOpen(d.id)}>
-                          ↗
+                        <button
+                          class="find-nav"
+                          title={d.risk === "danger" ? "Open anyway (flagged by Download Guard)" : "Open"}
+                          onClick={() => void downloadOpen(d.id, d.risk === "danger")}
+                        >
+                          {d.risk === "danger" ? "Open anyway" : "↗"}
                         </button>
                         <button
                           class="find-nav"
@@ -224,6 +292,11 @@ const Downloads: Component = () => {
                             ? `${fmtBytes(d.received)} / ${fmtBytes(d.total)}`
                             : fmtBytes(d.received)}
                   </div>
+                  <Show when={(d.risk_reasons ?? []).length > 0}>
+                    <div class="dl-risk" role="alert">
+                      ⚠ {d.risk_reasons!.join(" · ")}
+                    </div>
+                  </Show>
                 </div>
               )}
             </For>

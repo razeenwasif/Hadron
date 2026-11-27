@@ -26,6 +26,7 @@ const KINDS: { kind: PermKind; label: string; icon: string }[] = [
   { kind: "geolocation", label: "Location", icon: "📍" },
   { kind: "notifications", label: "Notifications", icon: "🔔" },
   { kind: "clipboard_read", label: "Clipboard", icon: "📋" },
+  { kind: "local_network", label: "Local network", icon: "🏠" },
 ];
 const kindMeta = (k: PermKind) => KINDS.find((x) => x.kind === k) ?? { kind: k, label: "Other", icon: "•" };
 

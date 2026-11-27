@@ -1,5 +1,5 @@
 export const FAVORITES_KEY = "flux.launcher.favorites";
-export const DEFAULT_FAVORITES = ["page:flux://notebook", "page:flux://history", "page:flux://settings"];
+export const DEFAULT_FAVORITES = ["page:hadron://notebook", "page:hadron://history", "page:hadron://settings"];
 export function readFavorites(raw: string | null): string[] {
   if (raw === null) return [...DEFAULT_FAVORITES];
   try {
@@ -7,9 +7,11 @@ export function readFavorites(raw: string | null): string[] {
     if (!Array.isArray(value)) return [...DEFAULT_FAVORITES];
     return [
       ...new Set(
-        value.filter(
-          (id): id is string => typeof id === "string" && /^(page:flux:\/\/|terminal:).+/.test(id),
-        ),
+        value
+          .filter(
+            (id): id is string => typeof id === "string" && /^(page:(?:hadron|flux):\/\/|terminal:).+/.test(id),
+          )
+          .map((id) => (id.startsWith("page:flux://") ? `page:hadron://${id.slice("page:flux://".length)}` : id)),
       ),
     ];
   } catch {

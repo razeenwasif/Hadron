@@ -59,8 +59,14 @@ impl DarkState {
 pub fn apply(app: &AppHandle, on: bool) {
     let js = format!("window.__fluxDark&&window.__fluxDark({on})");
     for (label, wv) in app.webviews() {
-        // Web panels get darkmode.js and the boot flag too (panel_open).
-        if label.starts_with("tab-") || label.starts_with("panel-") {
+        // Web panels get darkmode.js in page world; on macOS, tabs run darkmode
+        // inside HADRON_WORLD (`WKContentWorld`) so pages cannot see or tamper
+        // with `__fluxDark`.
+        if label.starts_with("tab-") {
+            if !crate::pagejs::eval_isolated_wv(&wv, crate::pagejs::HADRON_WORLD, &js) {
+                let _ = wv.eval(&js);
+            }
+        } else if label.starts_with("panel-") {
             let _ = wv.eval(&js);
         }
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { isAbsolutePath, joinPath, resolveAgentPath } from "./agentpaths";
 
-const SLIDES = "/home/amaterasu/Courses/Optimization/material/slides";
+const SLIDES = "/home/you/Courses/Optimization/material/slides";
 
 describe("agent path resolution", () => {
   it("resolves the bare filename a listing used to produce", () => {
@@ -17,7 +17,7 @@ describe("agent path resolution", () => {
     for (const p of [
       "/etc/hosts",
       "~/notes/thing.md",
-      "C:\\Users\\Razeen\\file.pdf",
+      "C:\\Users\\You\\file.pdf",
       "\\\\server\\share\\x.pdf",
       `${SLIDES}/02-LP-modelling.pdf`,
     ]) {
@@ -43,23 +43,23 @@ describe("agent path resolution", () => {
   });
 
   it("keeps the separator style of the directory", () => {
-    expect(joinPath("C:\\Users\\Razeen", "a.pdf")).toBe("C:\\Users\\Razeen\\a.pdf");
+    expect(joinPath("C:\\Users\\You", "a.pdf")).toBe("C:\\Users\\You\\a.pdf");
     // A WSL path is POSIX even though the app is running on Windows.
     expect(joinPath("/home/me", "a.pdf")).toBe("/home/me/a.pdf");
   });
 
   describe("named places", () => {
     const PLACES = [
-      { name: "onyx", path: "/home/amaterasu/OnyxVault" },
-      { name: "downloads", path: "/home/amaterasu/Downloads" },
+      { name: "onyx", path: "/home/you/OnyxVault" },
+      { name: "downloads", path: "/home/you/Downloads" },
     ];
 
     it("expands the name the user actually says", () => {
-      expect(resolveAgentPath("onyx", "", PLACES)).toBe("/home/amaterasu/OnyxVault");
+      expect(resolveAgentPath("onyx", "", PLACES)).toBe("/home/you/OnyxVault");
       expect(resolveAgentPath("onyx/00 - Optimization", "", PLACES)).toBe(
-        "/home/amaterasu/OnyxVault/00 - Optimization",
+        "/home/you/OnyxVault/00 - Optimization",
       );
-      expect(resolveAgentPath("Onyx/notes.md", "", PLACES)).toBe("/home/amaterasu/OnyxVault/notes.md");
+      expect(resolveAgentPath("Onyx/notes.md", "", PLACES)).toBe("/home/you/OnyxVault/notes.md");
     });
 
     it("only matches a whole leading segment", () => {
@@ -70,7 +70,7 @@ describe("agent path resolution", () => {
 
     it("prefers a place over the last listed directory", () => {
       // The place is what the user said; lastDir is only ever an inference.
-      expect(resolveAgentPath("downloads", SLIDES, PLACES)).toBe("/home/amaterasu/Downloads");
+      expect(resolveAgentPath("downloads", SLIDES, PLACES)).toBe("/home/you/Downloads");
     });
 
     it("leaves absolute paths and unknown names alone", () => {

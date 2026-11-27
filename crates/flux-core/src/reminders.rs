@@ -186,7 +186,7 @@ pub fn start_scheduler(app: AppHandle) {
                 let _ = app
                     .notification()
                     .builder()
-                    .title("Flux reminder")
+                    .title("Hadron reminder")
                     .body(&r.text)
                     .show();
             }

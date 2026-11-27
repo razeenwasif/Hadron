@@ -9,14 +9,20 @@
 (function () {
   var inv = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
   if (!inv) return;
+  var NONCE = "__FLUX_NONCE__";
 
-  // Ask Flux to open `url` in a new tab. `background` = don't steal focus.
-  // Returns true if we handled it.
-  function fluxOpen(url, background) {
+  // Ask Flux to open `url` in a new tab. `background` = don't steal focus,
+  // `ephemeral` = 1-tab Burner sandbox. Returns true if we handled it.
+  function fluxOpen(url, background, ephemeral) {
     try {
       var abs = new URL(url, document.baseURI).href;
       if (!/^https?:/i.test(abs)) return false; // only real web URLs
-      inv("plugin:fluxtab|chrome_open_url", { url: abs, background: !!background });
+      inv("plugin:fluxtab|chrome_open_url", {
+        url: abs,
+        background: !!background,
+        ephemeral: !!ephemeral,
+        nonce: NONCE,
+      });
       return true;
     } catch (e) {
       return false;
@@ -88,8 +94,17 @@
     var a = anchorFrom(e.target);
     if (!a || !/^https?:/i.test(a.href)) return;
 
+    // Shift + Alt + left-click → open the link in an ephemeral Burner tab.
+    if (e.type === "click" && e.button === 0 && e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (fluxOpen(a.href, false, true)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
+
     // Alt + left-click → peek the link in a floating glance window (#50).
-    if (e.type === "click" && e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.type === "click" && e.button === 0 && !e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey) {
       if (fluxPeek(a.href)) {
         e.preventDefault();
         e.stopPropagation();
@@ -146,6 +161,7 @@
     [
       ["Open in new tab", function () { fluxOpen(href, false); }],
       ["Open in new background tab", function () { fluxOpen(href, true); }],
+      ["Open in Burner tab", function () { fluxOpen(href, false, true); }],
       ["Peek (glance window)", function () { fluxPeek(href); }],
       ["Copy link", function () { try { navigator.clipboard && navigator.clipboard.writeText(href); } catch (e) {} }],
     ].forEach(function (it) {

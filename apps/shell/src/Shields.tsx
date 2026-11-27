@@ -42,6 +42,7 @@ const Shields: Component<{ onNavigate: (url: string) => void }> = (props) => {
     // spans the sidebar width (never wider — it would fall behind the webview).
     <div style={{ display: "contents" }}>
       <button
+        type="button"
         classList={{ "icon-btn": true, active: open() }}
         title={blocked() ? `Shields — ${blocked()} blocked on this page` : "Shields — content blocker"}
         aria-label="Shields — content blocker"

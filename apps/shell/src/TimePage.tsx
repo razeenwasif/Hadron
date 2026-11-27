@@ -62,7 +62,7 @@ const TimePage: Component = () => {
     return { text: `${d > 0 ? "+" : "−"}${duration(Math.abs(d))}`, dir: d > 0 ? "up" : "down" };
   };
   const forget = async () => {
-    if (!confirm("Forget all the time Flux has counted?")) return;
+    if (!confirm("Forget all the time Hadron has counted?")) return;
     await timeForget().catch(() => {});
     load();
   };
@@ -212,7 +212,7 @@ const TimePage: Component = () => {
           <p class="tp-empty">Nothing counted yet {week() ? "this week" : "today"}.</p>
         </Show>
         <p class="tp-foot">
-          Counted on this Mac only, while Flux is in front.{" "}
+          Counted on this Mac only, while Hadron is in front.{" "}
           <button class="tp-link" onClick={() => void forget()}>
             Forget it
           </button>

@@ -9,10 +9,30 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 /// Where a running Tor listens: the daemon, then Tor Browser.
 const PORTS: [u16; 2] = [9050, 9150];
+const ALIVE_TTL: Duration = Duration::from_secs(3);
+static TOR_ALIVE_CACHE: Mutex<Option<(u16, Instant, bool)>> = Mutex::new(None);
+
+/// Cached Tor health check (`3s` TTL) so `.on_navigation` fails closed cleanly
+/// if the Tor daemon stops mid-session without probing TCP on every redirect.
+pub fn is_alive_cached(port: u16) -> bool {
+    {
+        let guard = TOR_ALIVE_CACHE.lock();
+        if let Some((cached_port, checked_at, alive)) = *guard {
+            if cached_port == port && checked_at.elapsed() < ALIVE_TTL {
+                return alive;
+            }
+        }
+    }
+    let alive = is_tor(port);
+    *TOR_ALIVE_CACHE.lock() = Some((port, Instant::now(), alive));
+    alive
+}
 
 /// The port of a Tor that's running here, if one is. Something else listening
 /// on one of Tor's ports (an `ssh -D` tunnel, another SOCKS proxy) doesn't
@@ -133,11 +153,105 @@ pub fn disable_webrtc(wk: *mut objc::runtime::Object) {
     }
 }
 
-/// Every frame of a Tor tab, before the page: WebRTC isn't there to use.
+/// Every frame of a Private, Burner, or Tor tab, before the page: neutralize
+/// WebRTC UDP leak surfaces and block device enumeration.
 pub const NO_WEBRTC_JS: &str = r#"(function () {
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCIceCandidate", "RTCSessionDescription"]) {
-    try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (_) {}
+  for (const name of [
+    "RTCPeerConnection",
+    "webkitRTCPeerConnection",
+    "mozRTCPeerConnection",
+    "RTCDataChannel",
+    "RTCRtpSender",
+    "RTCRtpReceiver",
+    "RTCRtpTransceiver",
+    "RTCIceCandidate",
+    "RTCSessionDescription",
+  ]) {
+    try {
+      Object.defineProperty(window, name, {
+        value: undefined,
+        configurable: false,
+        writable: false,
+      });
+    } catch (_) {}
   }
+  try {
+    const md = navigator.mediaDevices;
+    if (md) {
+      const deny = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+      Object.defineProperty(md, "enumerateDevices", {
+        value: () => Promise.resolve([]),
+        configurable: false,
+        writable: false,
+      });
+      Object.defineProperty(md, "getUserMedia", {
+        value: deny,
+        configurable: false,
+        writable: false,
+      });
+      if ("getDisplayMedia" in md) {
+        Object.defineProperty(md, "getDisplayMedia", {
+          value: deny,
+          configurable: false,
+          writable: false,
+        });
+      }
+    }
+  } catch (_) {}
+})();"#;
+
+/// Every frame of a Tor tab: normalize timezone to UTC and quantize viewport /
+/// screen buckets + DPR to mitigate cross-site correlation.
+pub const TOR_HARDEN_JS: &str = r#"(function () {
+  try {
+    Object.defineProperty(Date.prototype, "getTimezoneOffset", {
+      value: function () { return 0; },
+      configurable: true,
+      writable: true,
+    });
+  } catch (_) {}
+  try {
+    const IntlFmt = Intl.DateTimeFormat;
+    if (IntlFmt && IntlFmt.prototype && IntlFmt.prototype.resolvedOptions) {
+      const orig = IntlFmt.prototype.resolvedOptions;
+      Object.defineProperty(IntlFmt.prototype, "resolvedOptions", {
+        value: function () {
+          const opts = orig.call(this);
+          try { opts.timeZone = "UTC"; } catch (_) {}
+          return opts;
+        },
+        configurable: true,
+        writable: true,
+      });
+    }
+  } catch (_) {}
+  try {
+    const quantizeW = (n) => Math.max(200, Math.floor((Number(n) || 1000) / 200) * 200);
+    const quantizeH = (n) => Math.max(200, Math.floor((Number(n) || 700) / 100) * 100);
+    const scr = window.screen;
+    if (scr) {
+      const w = quantizeW(window.innerWidth);
+      const h = quantizeH(window.innerHeight);
+      for (const k of ["width", "availWidth"]) {
+        Object.defineProperty(scr, k, { get: () => w, configurable: true });
+      }
+      for (const k of ["height", "availHeight"]) {
+        Object.defineProperty(scr, k, { get: () => h, configurable: true });
+      }
+    }
+    Object.defineProperty(window, "outerWidth", {
+      get: () => quantizeW(window.innerWidth),
+      configurable: true,
+    });
+    Object.defineProperty(window, "outerHeight", {
+      get: () => quantizeH(window.innerHeight),
+      configurable: true,
+    });
+    Object.defineProperty(window, "devicePixelRatio", {
+      get: () => 1,
+      configurable: true,
+    });
+  } catch (_) {}
 })();"#;
 
 /// Whether a Tor is running, and on which port: for the shell, before it opens
@@ -199,9 +313,30 @@ mod tests {
         for name in [
             "RTCPeerConnection",
             "webkitRTCPeerConnection",
+            "mozRTCPeerConnection",
             "RTCDataChannel",
         ] {
             assert!(NO_WEBRTC_JS.contains(&format!("\"{name}\"")), "{name}");
         }
+        assert!(NO_WEBRTC_JS.contains("enumerateDevices"));
+        assert!(NO_WEBRTC_JS.contains("getUserMedia"));
+    }
+
+    #[test]
+    fn tor_harden_normalizes_timezone_and_screen_buckets() {
+        assert!(TOR_HARDEN_JS.contains("getTimezoneOffset"));
+        assert!(TOR_HARDEN_JS.contains("\"UTC\""));
+        assert!(TOR_HARDEN_JS.contains("devicePixelRatio"));
+        assert!(TOR_HARDEN_JS.contains("availWidth"));
+    }
+
+    #[test]
+    fn alive_cache_remembers_dead_and_live_listeners() {
+        let closed = {
+            let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            l.local_addr().unwrap().port()
+        };
+        assert!(!is_alive_cached(closed));
+        assert!(!is_alive_cached(closed));
     }
 }

@@ -33,7 +33,15 @@ const page = (over: Partial<PageFacts> = {}): PageFacts => ({
   ...over,
 });
 const check = (kind: StepGuard["kind"], fingerprint: string, blocked: string | null = null): StepCheck => ({
-  guard: { kind, why: "", effect: "", blocked, preview: `Click “${fingerprint}”`, fingerprint },
+  guard: {
+    kind,
+    capability: kind === "commit" ? "sensitive" : kind === "draft" ? "page_mutate" : "read_only",
+    why: "",
+    effect: "",
+    blocked,
+    preview: `Click “${fingerprint}”`,
+    fingerprint,
+  },
   before: page(),
 });
 const click = (selector: string): AgentAction => ({ action: "click", selector, reason: "next" });
@@ -187,7 +195,7 @@ describe("no false successes", () => {
     expect(seen[1]).toEqual([
       "✕ NOT ALLOWED (Flux's agent never types into password fields): type “hi” into #password",
     ]);
-    expect(last()).toBe("Task stopped: the next steps aren't ones Flux will take.");
+    expect(last()).toBe("Task stopped: the next steps aren't ones Hadron will take.");
   });
 
   it("confirms a later success after a step it recovered from", async () => {

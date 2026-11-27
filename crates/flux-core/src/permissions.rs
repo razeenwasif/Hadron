@@ -34,6 +34,7 @@ pub enum PermKind {
     Geolocation,
     Notifications,
     ClipboardRead,
+    LocalNetwork,
     Other,
 }
 

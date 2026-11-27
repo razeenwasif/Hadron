@@ -27,14 +27,18 @@ pub struct FingerprintState {
 impl FingerprintState {
     /// The setting from `path` ("0" is off; anything else, or nothing, is on).
     pub fn restore(path: Option<PathBuf>) -> Self {
+        use rand::RngCore;
         let on = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .is_none_or(|s| s.trim() != "0");
+        let mut raw = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut raw);
+        let secret = raw.iter().map(|b| format!("{b:02x}")).collect();
         Self {
             on: AtomicBool::new(on),
             path,
-            secret: format!("{:016x}", rand::random::<u64>()),
+            secret,
         }
     }
 
@@ -184,7 +188,7 @@ mod tests {
         let b = FingerprintState::restore(Some(path.clone()));
         assert!(!b.is_on());
         assert_ne!(a.secret, b.secret);
-        assert_eq!(a.secret.len(), 16);
+        assert_eq!(a.secret.len(), 64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

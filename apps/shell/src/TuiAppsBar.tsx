@@ -154,7 +154,7 @@ const TuiAppsBar: Component = () => {
                         // Was 2, for a single emoji. An icon name is longer, and
                         // the field takes either — see IconOrGlyph.
                         maxLength={16}
-                        title="Icon — a Flux icon name (e.g. forge) or any emoji"
+                        title="Icon — a Hadron icon name (e.g. forge) or any emoji"
                         placeholder="icon"
                         onInput={(e) => upd(a.id, "icon", e.currentTarget.value)}
                       />

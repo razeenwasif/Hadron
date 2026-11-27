@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { keyOf, withKey } from "./keyLabel";
 import { setLauncherOpen } from "./launcherOpen";
 /**
@@ -9,9 +10,12 @@ import type { JumpMatch } from "./jumpIpc";
 import Shields from "./Shields";
 import type { FooterPanel } from "./SidebarPanels";
 import {
+  SETTINGS_URL,
+  START_URL,
   calEvents,
   historySearch,
   isStartUrl,
+  normalizeInternalUrl,
   omniAnswer,
   searchResolve,
   searchSuggest,
@@ -101,6 +105,7 @@ import {
   unpinnedTabs,
   workspaceColor,
   workspaces,
+  refreshWorkspaces,
   wsPanelOpen,
   setWsPanelOpen,
   toolbarOpen,
@@ -312,8 +317,8 @@ const Sidebar: Component<SidebarProps> = (props) => {
         ? "Terminal"
         : t.kind === "files"
           ? "Files"
-          : t.url.startsWith("flux://")
-            ? "Flux"
+          : isStartUrl(t.url)
+            ? "Hadron"
             : siteOf(t.url);
     if (!isHibernated(t.id)) return where;
     const mins = (Date.now() - lastAccessForUrl(t.url)) / 60_000;
@@ -360,7 +365,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
     if (m === "notes") return "Notes & to-do";
     if (m === "time") return "Time & focus";
     if (m === "context") return "Context · this page";
-    if (m === "agent") return "Flux Agent";
+    if (m === "agent") return "Hadron Agent";
     if (m === "terminal") return "Terminal";
     if (m === "settings") return "Settings";
     if (m === "page") {
@@ -517,6 +522,20 @@ const Sidebar: Component<SidebarProps> = (props) => {
   // Inline rename (window.prompt is a no-op in the webview, so edit in place).
   const [editGroup, setEditGroup] = createSignal<number | null>(null);
   const [editWs, setEditWs] = createSignal<number | null>(null);
+  const [ctxWs, setCtxWs] = createSignal<number | null>(null);
+  const [ctxHost, setCtxHost] = createSignal("");
+  const [ctxSession, setCtxSession] = createSignal("");
+  const [ctxRoot, setCtxRoot] = createSignal("");
+  const openCtxWs = (w: Workspace) => {
+    if (ctxWs() === w.id) {
+      setCtxWs(null);
+      return;
+    }
+    setCtxWs(w.id);
+    setCtxHost(w.tachyon_host ?? "");
+    setCtxSession(w.tachyon_session ?? "");
+    setCtxRoot(w.neutron_root ?? "");
+  };
   const activeWs = () => workspaces().find((w) => w.id === activeWorkspace());
   const activeWorkspaceName = () => activeWs()?.name ?? "Workspace";
   const activeWorkspaceColor = () => {
@@ -663,7 +682,8 @@ const Sidebar: Component<SidebarProps> = (props) => {
         "tab-row": true,
         active: activeId() === p.tab.id,
         sleeping: isHibernated(p.tab.id),
-        private: p.tab.private,
+        private: p.tab.private && !p.tab.ephemeral,
+        burner: Boolean(p.tab.ephemeral),
         dragging: dragId() === p.tab.id,
         "drag-over": dropId() === p.tab.id,
       }}
@@ -724,6 +744,8 @@ const Sidebar: Component<SidebarProps> = (props) => {
       <span class="tab-favicon" data-tab-id={p.tab.id}>
         {p.tab.tor ? (
           "🧅"
+        ) : p.tab.ephemeral ? (
+          "🔥"
         ) : p.tab.private ? (
           "🕶"
         ) : isHibernated(p.tab.id) && !vp() ? (
@@ -843,10 +865,10 @@ const Sidebar: Component<SidebarProps> = (props) => {
     setOmniAns(null);
   };
 
-  // Show the "Ask Omni" affordance for a real query (not a URL / flux:// page).
+  // Show the "Ask Omni" affordance for a real query (not a URL / hadron:// page).
   const canAsk = () => {
     const q = (address() ?? "").trim();
-    return q.length > 2 && !q.startsWith("flux://") && !/^[a-z]+:\/\//i.test(q);
+    return q.length > 2 && !isStartUrl(q) && !/^[a-z]+:\/\//i.test(q);
   };
 
   const startOmniAnswer = (q: string) => {
@@ -922,7 +944,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
     setJumpHint(null);
     clearOmniAns();
     const q = v.trim();
-    const activeQ = q.startsWith("flux://") ? "" : q;
+    const activeQ = isStartUrl(q) ? "" : q;
     jumpSearch.search(activeQ);
     addressSearch.search(activeQ);
   };
@@ -959,11 +981,13 @@ const Sidebar: Component<SidebarProps> = (props) => {
       closeSuggest();
       clearOmniAns();
       setAddress(null); // revert to the page URL
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
       const s = suggestions()[selIdx()];
       if (s) {
-        e.preventDefault();
         void chooseSuggestion(s);
+      } else {
+        void runAddressSubmit(false);
       }
     }
   };
@@ -975,9 +999,9 @@ const Sidebar: Component<SidebarProps> = (props) => {
     clearOmniAns();
     if (!v) return;
     setAddress(null);
-    // `flux://…` internal pages (e.g. the Omni dashboard) bypass search.
-    if (v.startsWith("flux://")) {
-      props.onNavigate(v);
+    // `hadron://…` (or legacy `flux://…`) internal pages bypass search.
+    if (isStartUrl(v)) {
+      props.onNavigate(normalizeInternalUrl(v));
       return;
     }
     if (forceSearch) {
@@ -1218,7 +1242,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           <button
             class="icon-btn"
             title="Home (new tab page)"
-            onClick={() => props.onNavigate("flux://start")}
+            onClick={() => props.onNavigate(START_URL)}
           >
             ⌂
           </button>
@@ -1467,7 +1491,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
         </div>
 
         {/* Page actions row, below the address bar. Split view applies to *any*
-            page — Flux's own pages, a terminal, a file browser — so the row shows
+            page — Hadron's own pages, a terminal, a file browser — so the row shows
             for every tab and only the web-page actions (bookmark, reader, capture,
             translate…) are gated. It used to be gated as a whole, which left an
             internal page with no ◫ at all and tileable only from the palette. */}
@@ -1774,6 +1798,14 @@ const Sidebar: Component<SidebarProps> = (props) => {
               >
                 🧅 Tor tab
               </button>
+              <button
+                onClick={() => {
+                  setPicker(false);
+                  void import("./burnertab").then((m) => m.openBurnerTab());
+                }}
+              >
+                🔥 Burner tab
+              </button>
               <button onClick={() => create("terminal")}>⌨ Terminal tab</button>
               <button onClick={() => create("files")}>📁 Files tab</button>
               <Show when={containers().length > 0}>
@@ -2001,7 +2033,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
                 </button>
               </Show>
               {/* Both pages must be tileable — the same rule the ◫ and the picker
-                  use. This was gated on "is a real web page" too, so a Flux page
+                  use. This was gated on "is a real web page" too, so a Hadron page
                   never offered it either. Not offered for a tab already tiled
                   with the current one: toggleTiled would take it OUT, dissolving
                   a two-pane split. A full split disables it, as in the picker. */}
@@ -2223,6 +2255,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
             <div class="rail-ws-head">Workspaces</div>
             <For each={workspaces()}>
               {(w) => (
+                <>
                 <div classList={{ "rail-ws-row": true, active: activeWorkspace() === w.id }}>
                   <span
                     class="ws-dot rail-ws-swatch"
@@ -2267,6 +2300,9 @@ const Sidebar: Component<SidebarProps> = (props) => {
                   {/* Rename was double-click-only on the old rail, which left the
                       destructive action as the only visible control. Give the
                       safe one an affordance too. */}
+                  <button class="rail-ws-edit" title="Workspace context (Tachyon & Neutron)" onClick={() => openCtxWs(w)}>
+                    ⌘
+                  </button>
                   <button class="rail-ws-edit" title="Rename workspace" onClick={() => setEditWs(w.id)}>
                     ✎
                   </button>
@@ -2278,6 +2314,42 @@ const Sidebar: Component<SidebarProps> = (props) => {
                     ✕
                   </button>
                 </div>
+                <Show when={ctxWs() === w.id}>
+                  <div class="rail-ws-ctx" onKeyDown={(e) => e.stopPropagation()}>
+                    <input
+                      placeholder="Tachyon host (e.g. local)"
+                      value={ctxHost()}
+                      onInput={(e) => setCtxHost(e.currentTarget.value)}
+                    />
+                    <input
+                      placeholder="Tachyon session"
+                      value={ctxSession()}
+                      onInput={(e) => setCtxSession(e.currentTarget.value)}
+                    />
+                    <input
+                      placeholder="Neutron root (e.g. ~/Github)"
+                      value={ctxRoot()}
+                      onInput={(e) => setCtxRoot(e.currentTarget.value)}
+                    />
+                    <button
+                      class="rail-ws-ctx-save"
+                      onClick={() => {
+                        void invoke("workspace_set_context", {
+                          id: w.id,
+                          tachyonHost: ctxHost().trim() || null,
+                          tachyonSession: ctxSession().trim() || null,
+                          neutronRoot: ctxRoot().trim() || null,
+                        })
+                          .then(() => refreshWorkspaces())
+                          .then(() => setCtxWs(null))
+                          .catch(() => {});
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </Show>
+                </>
               )}
             </For>
             <button
@@ -2432,7 +2504,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           </button>
           <button
             classList={{ "icon-btn": true, active: props.agentOpen }}
-            title={withKey("Flux Agent", "toggle-agent")}
+            title={withKey("Hadron Agent", "toggle-agent")}
             onClick={props.onToggleAgent}
           >
             <Icon name="agent" />
@@ -2583,7 +2655,10 @@ const Sidebar: Component<SidebarProps> = (props) => {
         <button
           classList={{
             "icon-btn": true,
-            active: vp() && !props.collapsed ? tabMode() === "settings" : activeTab()?.url === "flux://settings",
+            active:
+              vp() && !props.collapsed
+                ? tabMode() === "settings"
+                : normalizeInternalUrl(activeTab()?.url ?? "") === SETTINGS_URL,
           }}
           title="Settings"
           aria-label="Settings"
@@ -2592,7 +2667,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
               setPanel(null);
               setTabMode(tabMode() === "settings" ? "tabs" : "settings");
             } else {
-              props.onNavigate("flux://settings");
+              props.onNavigate(SETTINGS_URL);
             }
           }}
         >

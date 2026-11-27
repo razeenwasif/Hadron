@@ -2646,6 +2646,11 @@ body.resizing .panel-edge-resize::after {
   border-left-color: var(--flux-violet) !important;
   background: linear-gradient(90deg, rgba(var(--accent-ai-rgb), 0.12), transparent 70%);
 }
+/* Burner sandbox tab — ember rail + warm tint marks the 1-tab throwaway sandbox. */
+.tab-row.burner {
+  border-left-color: #f97316 !important;
+  background: linear-gradient(90deg, rgba(249, 115, 22, 0.13), transparent 70%);
+}
 .pin-tile.sleeping {
   opacity: 0.5;
 }
@@ -2935,6 +2940,33 @@ body.resizing .panel-edge-resize::after {
 .rail-ws-x:hover {
   color: var(--flux-warn);
   background: rgba(255, 255, 255, 0.07);
+}
+.rail-ws-ctx {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px 8px 20px;
+}
+.rail-ws-ctx input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--flux-text);
+  font-size: 11px;
+  padding: 4px 7px;
+}
+.rail-ws-ctx-save {
+  align-self: flex-end;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: var(--flux-teal, #3dd6c6);
+  color: #0b0e14;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .sidebar-footer {
@@ -7494,13 +7526,98 @@ body.busy .start-card {
     transform: scale(1.5);
   }
 }
+/* Start click pulse + ripple so every download click gives instant feedback. */
+.dl-btn.started .dl-arrow {
+  animation: dl-drop 0.9s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes dl-drop {
+  0% {
+    transform: translateY(-4px) scale(1.18);
+    color: var(--flux-teal);
+  }
+  45% {
+    transform: translateY(3px) scale(0.96);
+    color: var(--flux-teal);
+  }
+  100% {
+    transform: none;
+    color: inherit;
+  }
+}
+.dl-btn.started::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--flux-teal);
+  animation: dl-ripple 0.9s ease-out 1 forwards;
+  pointer-events: none;
+}
+@keyframes dl-ripple {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+.dl-toast {
+  position: fixed;
+  left: 16px;
+  bottom: 54px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(47, 243, 255, 0.28);
+  color: var(--flux-text);
+  font-size: 12px;
+  cursor: pointer;
+  animation: dl-toast-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.dl-toast.done {
+  border-color: rgba(124, 245, 176, 0.42);
+}
+.dl-toast.danger {
+  border-color: rgba(255, 107, 107, 0.55);
+}
+.dl-toast-icon {
+  color: var(--flux-teal);
+  font-weight: 700;
+}
+.dl-toast.danger .dl-toast-icon {
+  color: var(--flux-danger, #e5534b);
+}
+.dl-toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes dl-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 /* Motion is the whole mechanism here, so reduced-motion keeps the *information*
    (the ring's fill, a static tint) and drops only the movement. */
 @media (prefers-reduced-motion: reduce) {
   .dl-btn.busy .dl-arrow,
   .dl-btn.busy:not([style*="--dl-pct"])::before,
+  .dl-btn.started .dl-arrow,
+  .dl-btn.started::after,
   .dl-btn.done .dl-arrow,
-  .dl-btn.done::after {
+  .dl-btn.done::after,
+  .dl-toast {
     animation: none;
   }
   .dl-btn.done .dl-arrow {
@@ -7541,6 +7658,21 @@ body.busy .start-card {
   color: var(--flux-text-mute);
   margin-top: 3px;
   font-variant-numeric: tabular-nums;
+}
+.dl-risk {
+  font-size: 11px;
+  margin-top: 4px;
+  line-height: 1.35;
+  color: var(--flux-warn, #e5a93c);
+}
+.dl-risk.danger {
+  color: var(--flux-danger, #e5534b);
+}
+.dl-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  font-size: 11px;
 }
 .dl-bar {
   height: 4px;

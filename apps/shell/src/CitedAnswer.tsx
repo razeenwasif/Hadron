@@ -182,7 +182,7 @@ const CitedAnswer: Component<{ text: string; cited?: Cited }> = (props) => {
   const saveNote = async () => {
     const c = props.cited!;
     try {
-      const path = await onyxNewNote(c.question.trim().slice(0, 80) || "Answer", markdown(), "Flux Notes");
+      const path = await onyxNewNote(c.question.trim().slice(0, 80) || "Answer", markdown(), "Hadron Notes");
       setNote(path ? `Saved to your notes: ${path.split("/").pop()}` : "Saved to your notes.");
     } catch (e) {
       setNote(`Couldn't save the note: ${String(e)}`);

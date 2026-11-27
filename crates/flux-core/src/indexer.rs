@@ -1029,8 +1029,10 @@ impl Segment {
 
     /// The segment's file: the magic, the head's length, the head (kind, docs,
     /// card slots, vectors, words), then the card text to the end. Little-endian
-    /// throughout, like the vectors' own layout.
-    fn to_bytes(&self, text: &[u8]) -> Vec<u8> {
+    /// throughout, like the vectors' own layout. Also returns the file byte span
+    /// `(offset, len)` of the embedded `FLUXVEC1` block so `store()` can swap
+    /// the heap copy for an `mmap` view right after writing.
+    fn to_bytes_with_vec_span(&self, text: &[u8]) -> (Vec<u8>, u64, usize) {
         let mut head = vec![match self.kind {
             Kind::Note => 0u8,
             Kind::Book => 1,
@@ -1050,6 +1052,8 @@ impl Segment {
         }
         let vecs = self.vecs.to_bytes();
         put_u64(&mut head, vecs.len() as u64);
+        let vecs_offset = (16 + head.len()) as u64;
+        let vecs_len = vecs.len();
         head.extend_from_slice(&vecs);
         put_u32(&mut head, self.words.terms.len() as u32);
         put_u64(&mut head, self.words.hits.len() as u64);
@@ -1064,39 +1068,43 @@ impl Segment {
         put_u64(&mut out, head.len() as u64);
         out.extend_from_slice(&head);
         out.extend_from_slice(text);
-        out
+        (out, vecs_offset, vecs_len)
     }
 
-    /// Segment `name` in `dir`, all but its card text. `None` when it's missing,
-    /// cut short or not a segment: a damaged file must not become cards that
-    /// point at the wrong text or vectors.
+    /// Segment `name` in `dir`, streaming metadata + words without buffering
+    /// the quantized vector block onto the heap (which is `mmap`-backed via
+    /// `VecStore::from_file_slice` on Unix).
     fn open(dir: &Path, name: &str) -> Option<Segment> {
-        use std::io::Read;
+        use std::io::{BufReader, Read, Seek, SeekFrom};
         // The manifest names files in this folder and nothing else.
         if !name.ends_with(".seg") || name.contains(['/', '\\']) {
             return None;
         }
         let path = dir.join(name);
-        let mut f = std::fs::File::open(&path).ok()?;
+        let f = std::fs::File::open(&path).ok()?;
         let size = f.metadata().ok()?.len();
+        let mut r = StreamReader {
+            inner: BufReader::new(f),
+            pos: 0,
+            limit: 16.min(size),
+        };
         let mut top = [0u8; 16];
-        f.read_exact(&mut top).ok()?;
+        r.exact(&mut top)?;
         if &top[..8] != SEGMENT_MAGIC {
             return None;
         }
         let head_len = u64::from_le_bytes(top[8..].try_into().ok()?);
         let text_at = head_len.checked_add(16).filter(|&at| at <= size)?;
         let text_len = size - text_at;
-        let mut head = vec![0u8; usize::try_from(head_len).ok()?];
-        f.read_exact(&mut head).ok()?;
-        let mut r = Cursor(&head);
+        r.limit = text_at;
+
         let kind = match r.u8()? {
             0 => Kind::Note,
             1 => Kind::Book,
             _ => return None,
         };
         let n = r.u32()? as usize;
-        let mut docs = Vec::with_capacity(n.min(r.0.len() / 16));
+        let mut docs = Vec::with_capacity(n.min((r.remaining() / 16) as usize));
         for _ in 0..n {
             let mtime = r.u64()?;
             let path = r.str()?;
@@ -1108,7 +1116,7 @@ impl Segment {
             });
         }
         let n = r.u32()? as usize;
-        let mut cards = Vec::with_capacity(n.min(r.0.len() / 20));
+        let mut cards = Vec::with_capacity(n.min((r.remaining() / 20) as usize));
         for _ in 0..n {
             let (doc, page, at, len) = (r.u32()?, r.u32()?, r.u64()?, r.u32()?);
             if doc as usize >= docs.len() || at.checked_add(len as u64)? > text_len {
@@ -1116,8 +1124,15 @@ impl Segment {
             }
             cards.push(Slot { doc, page, at, len });
         }
-        let n = usize::try_from(r.u64()?).ok()?;
-        let vecs = VecStore::from_bytes(r.take(n)?)?;
+        let vecs_len = usize::try_from(r.u64()?).ok()?;
+        if (vecs_len as u64) > r.remaining() {
+            return None;
+        }
+        let vecs_off = r.pos;
+        let vecs = VecStore::from_file_slice(&path, vecs_off, vecs_len)?;
+        let next_pos = vecs_off.checked_add(vecs_len as u64)?;
+        r.inner.seek(SeekFrom::Start(next_pos)).ok()?;
+        r.pos = next_pos;
         // Every card has a vector or none does: row i is card i.
         if !vecs.is_empty() && vecs.len() != cards.len() {
             return None;
@@ -1129,7 +1144,7 @@ impl Segment {
         let hits = r.u32s(n_hits)?;
         // Lookups binary-search the words and slice the hits by `starts`, and
         // every hit has to name one of the cards, with a weight.
-        let sound = r.0.is_empty()
+        let sound = r.pos == text_at
             && terms.windows(2).all(|w| w[0] < w[1])
             && starts.first() == Some(&0)
             && starts.last().map(|&s| s as usize) == Some(n_hits)
@@ -1153,6 +1168,84 @@ impl Segment {
             },
             text: Text::File { path, at: text_at },
         })
+    }
+}
+
+struct StreamReader {
+    inner: std::io::BufReader<std::fs::File>,
+    pos: u64,
+    limit: u64,
+}
+
+impl StreamReader {
+    fn remaining(&self) -> u64 {
+        self.limit.saturating_sub(self.pos)
+    }
+
+    fn exact(&mut self, buf: &mut [u8]) -> Option<()> {
+        use std::io::Read;
+        if (buf.len() as u64) > self.remaining() {
+            return None;
+        }
+        self.inner.read_exact(buf).ok()?;
+        self.pos += buf.len() as u64;
+        Some(())
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        let mut b = [0u8; 1];
+        self.exact(&mut b)?;
+        Some(b[0])
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        let mut b = [0u8; 4];
+        self.exact(&mut b)?;
+        Some(u32::from_le_bytes(b))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        let mut b = [0u8; 8];
+        self.exact(&mut b)?;
+        Some(u64::from_le_bytes(b))
+    }
+
+    fn str(&mut self) -> Option<String> {
+        let n = self.u32()? as usize;
+        if (n as u64) > self.remaining() {
+            return None;
+        }
+        let mut b = vec![0u8; n];
+        self.exact(&mut b)?;
+        String::from_utf8(b).ok()
+    }
+
+    fn u32s(&mut self, n: usize) -> Option<Vec<u32>> {
+        let bytes = n.checked_mul(4)?;
+        if (bytes as u64) > self.remaining() {
+            return None;
+        }
+        let mut b = vec![0u8; bytes];
+        self.exact(&mut b)?;
+        Some(
+            b.chunks_exact(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect(),
+        )
+    }
+
+    fn u64s(&mut self, n: usize) -> Option<Vec<u64>> {
+        let bytes = n.checked_mul(8)?;
+        if (bytes as u64) > self.remaining() {
+            return None;
+        }
+        let mut b = vec![0u8; bytes];
+        self.exact(&mut b)?;
+        Some(
+            b.chunks_exact(8)
+                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+                .collect(),
+        )
     }
 }
 
@@ -1181,8 +1274,7 @@ fn put_card(out: &mut Vec<u8>, c: &Card) {
     }
 }
 
-/// Reads a segment's fields in the order they were written. Each read is
-/// checked against what's left, so a short or foreign file comes back `None`.
+/// Reads a segment card's text fields in the order they were written.
 struct Cursor<'a>(&'a [u8]);
 
 impl<'a> Cursor<'a> {
@@ -1195,39 +1287,13 @@ impl<'a> Cursor<'a> {
         Some(head)
     }
 
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
     fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
-    }
-
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
     fn str(&mut self) -> Option<String> {
         let n = self.u32()? as usize;
         std::str::from_utf8(self.take(n)?).ok().map(String::from)
-    }
-
-    fn u32s(&mut self, n: usize) -> Option<Vec<u32>> {
-        let b = self.take(n.checked_mul(4)?)?;
-        Some(
-            b.chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-                .collect(),
-        )
-    }
-
-    fn u64s(&mut self, n: usize) -> Option<Vec<u64>> {
-        let b = self.take(n.checked_mul(8)?)?;
-        Some(
-            b.chunks_exact(8)
-                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
-                .collect(),
-        )
     }
 }
 
@@ -1361,20 +1427,40 @@ fn source_of(cards: &[Card]) -> &str {
     cards.first().map_or("", |c| c.source.as_str())
 }
 
-/// Format 2's parts as segments: notes in one, each book in its own, each card
-/// with its row of `vecs` (when there's a row for every card). Files with no
-/// cards (a note too short for one, an unreadable book) are kept, so a build
-/// doesn't read them again.
+/// Deterministic hash-bucket count for Markdown notes segments (#196), so
+/// editing one note only rewrites ~1/16th of the notes index instead of the
+/// entire notes corpus while keeping open file descriptors small.
+const NOTE_SHARDS: usize = 16;
+
+fn note_shard(path: &str) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in path.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    (h as usize) % NOTE_SHARDS
+}
+
+/// If every doc in `seg` hashes to the same shard, return that shard index;
+/// `None` for legacy single-segment note blobs spanning multiple shards.
+fn uniform_note_shard(seg: &Segment) -> Option<usize> {
+    let first = note_shard(&seg.docs.first()?.path);
+    seg.docs
+        .iter()
+        .all(|d| note_shard(&d.path) == first)
+        .then_some(first)
+}
+
+/// Format 2's parts as segments: sharded note segments (`NOTE_SHARDS`), each book
+/// in its own, each card with its row of `vecs` (when there's a row for every
+/// card). Files with no cards (a note too short for one, an unreadable book)
+/// are kept, so a build doesn't read them again.
 fn segments(mtimes: BTreeMap<String, u64>, cards: Vec<Card>, vecs: VecStore) -> Vec<Segment> {
     let rows: Vec<(&[i8], f32)> = if vecs.len() == cards.len() {
         vecs.rows().collect()
     } else {
         Vec::new()
     };
-    // Files in the order their cards came, so cards that tie in a search come
-    // out in the same order as before; then the files with no cards. A file
-    // with cards but no time (which a build never writes) is read again next
-    // build.
     let mut by_file: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut files: Vec<(&str, u64)> = Vec::new();
     for (i, c) in cards.iter().enumerate() {
@@ -1391,7 +1477,7 @@ fn segments(mtimes: BTreeMap<String, u64>, cards: Vec<Card>, vecs: VecStore) -> 
             .map(|(k, &m)| (k.as_str(), m)),
     );
 
-    let mut notes = Draft::new(Kind::Note);
+    let mut notes: Vec<Draft> = (0..NOTE_SHARDS).map(|_| Draft::new(Kind::Note)).collect();
     let mut books = Vec::new();
     for (path, mtime) in files {
         let ids = by_file.get(path).map_or(&[][..], Vec::as_slice);
@@ -1404,7 +1490,7 @@ fn segments(mtimes: BTreeMap<String, u64>, cards: Vec<Card>, vecs: VecStore) -> 
         let d = if kind == Kind::Book {
             &mut book
         } else {
-            &mut notes
+            &mut notes[note_shard(path)]
         };
         let doc = d.doc(
             path,
@@ -1421,8 +1507,12 @@ fn segments(mtimes: BTreeMap<String, u64>, cards: Vec<Card>, vecs: VecStore) -> 
             books.push(book.finish());
         }
     }
-    let notes = (!notes.docs.is_empty()).then(|| notes.finish());
-    notes.into_iter().chain(books).collect()
+    notes
+        .into_iter()
+        .filter(|d| !d.docs.is_empty())
+        .map(Draft::finish)
+        .chain(books)
+        .collect()
 }
 
 /// A fresh name for a segment file: segments are never rewritten in place, so
@@ -1440,20 +1530,25 @@ fn segment_name(kind: Kind) -> String {
     format!("{kind}-{ms:x}-{n}.seg")
 }
 
-/// Write a segment that's only in memory to a file of its own, and read its
-/// text from there from now on.
+/// Write a segment that's only in memory to a file of its own, read its text
+/// from there, and swap its vectors onto a read-only `mmap` backing on Unix.
 fn store(dir: &Path, seg: &mut Segment) -> Result<(), String> {
     let Text::Mem(text) = &seg.text else {
         return Ok(());
     };
     let name = segment_name(seg.kind);
     let path = dir.join(&name);
-    let bytes = seg.to_bytes(text);
+    let (bytes, vec_off, vec_len) = seg.to_bytes_with_vec_span(text);
     let at = (bytes.len() - text.len()) as u64;
     // A barrier rather than a full flush: the index is rebuilt from the notes
     // and books, and the manifest that names this file is written after it.
     crate::persist::write_atomic_with(&path, &bytes, crate::persist::Durability::Barrier)
         .map_err(|e| format!("couldn't save the Indexer's index: {e}"))?;
+    if !seg.vecs.is_empty() && !seg.vecs.is_mmap() {
+        if let Some(mapped) = VecStore::from_file_slice(&path, vec_off, vec_len) {
+            seg.vecs = mapped;
+        }
+    }
     seg.file = Some(name);
     seg.text = Text::File { path, at };
     Ok(())
@@ -1527,16 +1622,16 @@ fn open(dir: &Path, json: &[u8]) -> Option<Index> {
         // A segment that can't be used is left out: its files then look new to
         // the next build, which reads just them again.
         let usable = Segment::open(dir, name).filter(|s| {
-            // Vectors have to match the model, and each other's width. There's
-            // one notes segment, which the build carries over as a whole.
-            let rows = match manifest.model {
+            // Vectors have to match the model, and each other's width. Multiple
+            // sharded note segments (as well as legacy single notes segments)
+            // are supported cleanly.
+            match manifest.model {
                 Some(_) => {
                     s.vecs.len() == s.len()
                         && (dim == 0 || s.vecs.is_empty() || s.vecs.dim() == dim)
                 }
                 None => s.vecs.is_empty(),
-            };
-            rows && (s.kind == Kind::Book || segs.iter().all(|o| o.kind == Kind::Book))
+            }
         });
         match usable {
             Some(s) => {
@@ -2422,7 +2517,7 @@ impl IndexerState {
         // Without vectors to keep, only an index that also has none (and still
         // none to make) can keep its cards as they are.
         let reuse = had_vectors || (old_model.is_none() && !available);
-        let (mut notes, draft, mut books, todo, dim) = {
+        let (mut notes, mut shard_drafts, mut books, todo, dim) = {
             let fresh: HashMap<&str, u64> =
                 jobs.iter().map(|j| (j.key.as_str(), j.mtime)).collect();
             let mtimes: HashMap<&str, u64> = old
@@ -2448,34 +2543,72 @@ impl IndexerState {
                 return Ok(());
             }
 
-            // An unchanged book keeps its segment as it is. The notes share
-            // one, so a change to any makes a new one, starting from the notes
-            // that didn't change.
+            // Unchanged books keep their segments; sharded note segments are
+            // carried over untouched unless at least one note in that shard was
+            // added, edited, or deleted (#196).
             let books: Vec<Arc<Segment>> = old
                 .iter()
                 .filter(|s| s.kind == Kind::Book && s.docs.iter().all(|d| keep_file(&d.path)))
                 .cloned()
                 .collect();
-            let old_notes = old.iter().find(|s| s.kind == Kind::Note);
-            let notes_changed = jobs
-                .iter()
-                .any(|j| j.kind == Kind::Note && !keep_file(&j.key))
-                || old_notes.is_some_and(|s| s.docs.iter().any(|d| !keep_file(&d.path)));
-            let (notes, draft) = if notes_changed {
-                // Notes whose segment can't be read back are read again.
-                let draft = old_notes
-                    .and_then(|s| Draft::keeping(s, |d| keep_file(&d.path)))
-                    .unwrap_or_else(|| Draft::new(Kind::Note));
-                (None, Some(draft))
-            } else {
-                (old_notes.cloned(), None)
-            };
+            let old_note_segs: Vec<&Arc<Segment>> =
+                old.iter().filter(|s| s.kind == Kind::Note).collect();
+            let mut dirty_shards = [false; NOTE_SHARDS];
+            for j in jobs.iter().filter(|j| j.kind == Kind::Note && !keep_file(&j.key)) {
+                dirty_shards[note_shard(&j.key)] = true;
+            }
+            for s in &old_note_segs {
+                for d in &s.docs {
+                    if !keep_file(&d.path) {
+                        dirty_shards[note_shard(&d.path)] = true;
+                    }
+                }
+            }
+            let any_note_dirty = dirty_shards.iter().any(|&d| d);
+            let mut kept_notes: Vec<Arc<Segment>> = Vec::new();
+            let mut shard_drafts: Vec<Option<Draft>> = (0..NOTE_SHARDS).map(|_| None).collect();
+            for s in old_note_segs {
+                if !any_note_dirty {
+                    kept_notes.push(Arc::clone(s));
+                    continue;
+                }
+                if let Some(shard) = uniform_note_shard(s) {
+                    if !dirty_shards[shard] {
+                        kept_notes.push(Arc::clone(s));
+                    } else if let Some(d) = Draft::keeping(s, |d| keep_file(&d.path)) {
+                        shard_drafts[shard] = Some(d);
+                    }
+                } else {
+                    // Legacy single-segment notes corpus: split kept notes into
+                    // per-shard drafts cleanly so subsequent edits stay fast.
+                    for b in 0..NOTE_SHARDS {
+                        if let Some(d) =
+                            Draft::keeping(s, |d| keep_file(&d.path) && note_shard(&d.path) == b)
+                        {
+                            if !d.docs.is_empty() {
+                                shard_drafts[b] = Some(d);
+                            }
+                        }
+                    }
+                }
+            }
+            for (b, dirty) in dirty_shards.iter().enumerate() {
+                if *dirty && shard_drafts[b].is_none() {
+                    shard_drafts[b] = Some(Draft::new(Kind::Note));
+                }
+            }
+
             let todo: Vec<&Job> = {
                 let have: HashSet<&str> = books
                     .iter()
-                    .chain(&notes)
+                    .chain(&kept_notes)
                     .flat_map(|s| &s.docs)
-                    .chain(draft.iter().flat_map(|d| &d.docs))
+                    .chain(
+                        shard_drafts
+                            .iter()
+                            .filter_map(|o| o.as_ref())
+                            .flat_map(|d| &d.docs),
+                    )
                     .map(|d| d.path.as_str())
                     .collect();
                 jobs.iter()
@@ -2486,12 +2619,17 @@ impl IndexerState {
             };
             let dim = books
                 .iter()
-                .chain(&notes)
+                .chain(&kept_notes)
                 .map(|s| s.vecs.dim())
-                .chain(draft.iter().map(|d| d.vecs.dim()))
+                .chain(
+                    shard_drafts
+                        .iter()
+                        .filter_map(|o| o.as_ref())
+                        .map(|d| d.vecs.dim()),
+                )
                 .max()
                 .unwrap_or(0);
-            (notes, draft, books, todo, dim)
+            (kept_notes, shard_drafts, books, todo, dim)
         };
         // What this build replaces isn't needed past here; it's freed once the
         // first commit swaps it out of the index too.
@@ -2509,28 +2647,28 @@ impl IndexerState {
         self.files_todo.store(todo.len(), Ordering::Relaxed);
         self.files_done.store(0, Ordering::Relaxed);
         let mut pending = 0usize;
-        if let Some(mut d) = draft {
-            for job in todo.iter().filter(|j| j.kind == Kind::Note) {
-                *self.current.lock() = Some(job.name());
-                let fresh = std::fs::read_to_string(&job.path)
-                    .map(|t| parse_note(&t, &job.rel, &job.key))
-                    .unwrap_or_default();
-                let embedded = embedder.embed(&fresh, &mut d.vecs)?;
-                let mtime = if embedded { job.mtime } else { 0 };
-                let doc = d.doc(&job.key, mtime, source_of(&fresh));
-                for c in &fresh {
-                    d.add(doc, c);
-                }
-                if !embedded {
-                    pending += 1;
-                }
-                self.files_done.fetch_add(1, Ordering::Relaxed);
+        for job in todo.iter().filter(|j| j.kind == Kind::Note) {
+            *self.current.lock() = Some(job.name());
+            let fresh = std::fs::read_to_string(&job.path)
+                .map(|t| parse_note(&t, &job.rel, &job.key))
+                .unwrap_or_default();
+            let b = note_shard(&job.key);
+            let d = shard_drafts[b].get_or_insert_with(|| Draft::new(Kind::Note));
+            let embedded = embedder.embed(&fresh, &mut d.vecs)?;
+            let mtime = if embedded { job.mtime } else { 0 };
+            let doc = d.doc(&job.key, mtime, source_of(&fresh));
+            for c in &fresh {
+                d.add(doc, c);
             }
-            notes = if d.docs.is_empty() {
-                None
-            } else {
-                Some(self.seal(d)?)
-            };
+            if !embedded {
+                pending += 1;
+            }
+            self.files_done.fetch_add(1, Ordering::Relaxed);
+        }
+        for d in shard_drafts.into_iter().flatten() {
+            if !d.docs.is_empty() {
+                notes.push(self.seal(d)?);
+            }
         }
         // Changed notes show up before the long haul through the books.
         self.commit(&roots, &embedder.keyed, &notes, &books)?;
@@ -2584,7 +2722,7 @@ impl IndexerState {
         &self,
         roots: &[PathBuf],
         model: &Option<String>,
-        notes: &Option<Arc<Segment>>,
+        notes: &[Arc<Segment>],
         books: &[Arc<Segment>],
     ) -> Result<(), String> {
         let segs: Vec<Arc<Segment>> = notes.iter().chain(books).cloned().collect();
@@ -3274,16 +3412,38 @@ mod tests {
         );
         save(&dir, &mut idx).unwrap();
         let back = load(&dir).unwrap();
-        assert_eq!(back.segs.len(), 2, "the notes, and the book");
-        assert_eq!(all_cards(&back), cards);
+        let note_docs: usize = back
+            .segs
+            .iter()
+            .filter(|s| s.kind == Kind::Note)
+            .map(|s| s.docs.len())
+            .sum();
+        assert_eq!(note_docs, 2);
+        assert_eq!(
+            back.segs.iter().filter(|s| s.kind == Kind::Book).count(),
+            1
+        );
+        let sort_cards = |mut list: Vec<Card>| -> Vec<Card> {
+            list.sort_by(|a, b| a.path.cmp(&b.path).then(a.question.cmp(&b.question)));
+            list
+        };
+        assert_eq!(sort_cards(all_cards(&back)), sort_cards(cards.clone()));
         assert_eq!(back.dim(), Some(2));
         assert_eq!(back.pending(), 1, "b.md is waiting on the model");
 
         // A segment cut short is left out, not misread; the rest still loads.
-        let book = dir.join(back.segs[1].file.as_deref().unwrap());
+        let book_seg = back
+            .segs
+            .iter()
+            .find(|s| s.kind == Kind::Book)
+            .expect("book segment");
+        let book = dir.join(book_seg.file.as_deref().unwrap());
         let bytes = std::fs::read(&book).unwrap();
         std::fs::write(&book, &bytes[..40]).unwrap();
-        assert_eq!(all_cards(&load(&dir).unwrap()), cards[..2]);
+        assert_eq!(
+            sort_cards(all_cards(&load(&dir).unwrap())),
+            sort_cards(cards[..2].to_vec())
+        );
         // Nor are vectors trusted that the manifest's model doesn't account for.
         let mut m: Manifest =
             serde_json::from_slice(&std::fs::read(dir.join(MANIFEST)).unwrap()).unwrap();
@@ -3355,28 +3515,51 @@ mod tests {
         std::fs::write(dir.join("vectors.bin"), vecs.to_bytes()).unwrap();
 
         let idx = load(&dir).unwrap();
-        let shape: Vec<(Kind, usize, usize)> = idx
+        let note_docs: usize = idx
             .segs
             .iter()
+            .filter(|s| s.kind == Kind::Note)
+            .map(|s| s.docs.len())
+            .sum();
+        let note_cards: usize = idx
+            .segs
+            .iter()
+            .filter(|s| s.kind == Kind::Note)
+            .map(|s| s.len())
+            .sum();
+        assert_eq!((note_docs, note_cards), (2, 2));
+        let book_shapes: Vec<(Kind, usize, usize)> = idx
+            .segs
+            .iter()
+            .filter(|s| s.kind == Kind::Book)
             .map(|s| (s.kind, s.docs.len(), s.len()))
             .collect();
         assert_eq!(
-            shape,
+            book_shapes,
             [
-                (Kind::Note, 2, 2),
                 (Kind::Book, 1, 2),
                 (Kind::Book, 1, 1),
                 (Kind::Book, 1, 0)
             ]
         );
-        // The same rows, moved rather than embedded again.
-        let row = |v: &VecStore, i: usize| v.rows().nth(i).map(|(r, s)| (r.to_vec(), s));
-        let moved: Vec<_> = idx
-            .segs
-            .iter()
-            .flat_map(|s| (0..s.len()).map(move |i| row(&s.vecs, i)))
-            .collect();
-        let want: Vec<_> = [0, 3, 1, 2, 4].iter().map(|&i| row(&vecs, i)).collect();
+        // The same rows, paired to their exact card and moved rather than embedded again.
+        let row = |v: &VecStore, i: usize| v.rows().nth(i).map(|(r, s)| (r.to_vec(), s)).unwrap();
+        let mut moved: BTreeMap<(String, String), (Vec<i8>, f32)> = BTreeMap::new();
+        for seg in &idx.segs {
+            for i in 0..seg.len() {
+                let c = seg.card(i).unwrap();
+                moved.insert((c.path, c.question), row(&seg.vecs, i));
+            }
+        }
+        let want: BTreeMap<(String, String), (Vec<i8>, f32)> = [
+            (("/v/a.md".to_string(), "A".to_string()), row(&vecs, 0)),
+            (("/b/x.pdf".to_string(), "p. 1".to_string()), row(&vecs, 1)),
+            (("/b/x.pdf".to_string(), "p. 2".to_string()), row(&vecs, 2)),
+            (("/v/b.md".to_string(), "B".to_string()), row(&vecs, 3)),
+            (("/b/y.pdf".to_string(), "p. 9".to_string()), row(&vecs, 4)),
+        ]
+        .into_iter()
+        .collect();
         assert_eq!(moved, want);
         assert!(!dir.join("index.json").exists() && !dir.join("vectors.bin").exists());
 
@@ -3963,6 +4146,105 @@ mod tests {
         assert_eq!(r.matches[0].question, "Momentum");
         assert_eq!(r.matches[0].answer, "A running average of past gradients.");
         assert!(state.index.read().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editing_one_note_only_rewrites_its_shard_segment() {
+        std::env::set_var("FLUX_INDEXER_EMBED_MODEL", "flux-test-no-such-model");
+        let root =
+            std::env::temp_dir().join(format!("flux-indexer-shards-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("vault")).unwrap();
+        std::fs::create_dir_all(root.join("index")).unwrap();
+        for i in 0..32 {
+            let p = root.join(format!("vault/note-{i:02}.md"));
+            std::fs::write(
+                &p,
+                format!("# Topic {i}\nDetailed mathematical explanation for topic number {i}."),
+            )
+            .unwrap();
+        }
+        let src = || Sources {
+            notes: Some(root.join("vault")),
+            books: Vec::new(),
+        };
+        let state = IndexerState::new(Some(root.join("index")));
+        state.build(src()).unwrap();
+
+        let seg_names = || -> std::collections::BTreeSet<String> {
+            std::fs::read_dir(root.join("index"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("notes-") && n.ends_with(".seg"))
+                .collect()
+        };
+        let before = seg_names();
+        assert!(
+            before.len() >= 4,
+            "32 notes should span multiple shards, got {}",
+            before.len()
+        );
+
+        let edited = root.join("vault/note-00.md");
+        std::fs::write(
+            &edited,
+            "# Topic 0\nDetailed mathematical explanation for topic number 0.\n# Addendum\nNew sharded paragraph.",
+        )
+        .unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&edited)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+
+        state.build(src()).unwrap();
+        let after = seg_names();
+        assert_eq!(after.len(), before.len());
+        let unchanged = before.intersection(&after).count();
+        assert_eq!(
+            unchanged,
+            before.len() - 1,
+            "editing 1 note must rewrite only its shard segment (unchanged {unchanged} / {})",
+            before.len()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reopened_segment_uses_mmap_vectors_on_unix() {
+        let dir = std::env::temp_dir().join(format!("flux-indexer-mmap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut vecs = VecStore::default();
+        vecs.push(&[0.8, 0.2, 0.0, 0.0]);
+        vecs.push(&[0.0, 0.1, 0.9, 0.0]);
+        let mut idx = Index::from_parts(
+            vec!["/v".into()],
+            Some("test-model".into()),
+            [("/v/a.md".into(), 1), ("/v/b.md".into(), 1)].into(),
+            vec![
+                card("/v/a.md", "s", "General", "Alpha".into(), "alpha vector"),
+                card("/v/b.md", "s", "General", "Beta".into(), "beta vector"),
+            ],
+            vecs,
+        );
+        save(&dir, &mut idx).unwrap();
+
+        let state = IndexerState::new(Some(dir.clone()));
+        let loaded = state.index();
+        assert!(!loaded.segs.is_empty());
+        #[cfg(unix)]
+        assert!(
+            loaded.segs.iter().all(|s| s.vecs.is_mmap()),
+            "reopened segments must mmap quantized vectors"
+        );
+        let r = state.rank("alpha", Some(vec![0.8, 0.2, 0.0, 0.0]), 2, Scope::All);
+        assert_eq!(r.matches[0].question, "Alpha");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

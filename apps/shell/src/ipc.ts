@@ -46,9 +46,12 @@ export const win = {
 /** Reserved session id for the vertical terminal column (see terminal.rs). */
 export const PANE_SESSION = 0;
 
-/** Sentinel url for the Flux start page (no webview; renders the dashboard). */
-export const START_URL = "flux://start";
-export const isStartUrl = (url: string) => url === START_URL || url.startsWith("flux://");
+/** Sentinel url for the Hadron start page (no webview; renders the dashboard). */
+export const START_URL = "hadron://start";
+export const normalizeInternalUrl = (url: string) =>
+  url.startsWith("flux://") ? `hadron://${url.slice(7)}` : url;
+export const isStartUrl = (url: string) =>
+  url === START_URL || url.startsWith("hadron://") || url.startsWith("flux://");
 
 // Types generated from the Rust structs (BACKLOG #12) — re-exported so callers
 // keep importing them from "./ipc". Regenerate via
@@ -191,7 +194,15 @@ import type {
   MailMsg as GenMailMsg,
   StorageEntry as GenStorageEntry,
   StorageReport as GenStorageReport,
+  NetProxyStatus as GenNetProxyStatus,
+  HostRecord as GenHostRecord,
+  XRayHost as GenXRayHost,
+  TabXRay as GenTabXRay,
 } from "./bindings.gen";
+export type NetProxyStatus = GenNetProxyStatus;
+export type HostRecord = GenHostRecord;
+export type XRayHost = GenXRayHost;
+export type TabXRay = GenTabXRay;
 /** One logged agent action (ADR 0013, Pillar 0). */
 export type AuditEntry = GenAuditEntry;
 /** One notable clause found in a policy / ToS (ADR 0013, Pillar 3 M5). */
@@ -311,6 +322,7 @@ export const tabCreate = (
   container?: number,
   background?: boolean,
   tor?: boolean,
+  ephemeral?: boolean,
 ) =>
   invoke<TabMeta>("tab_create", {
     kind,
@@ -319,6 +331,7 @@ export const tabCreate = (
     container: container ?? null,
     background: background ?? null,
     tor: tor ?? null,
+    ephemeral: ephemeral ?? null,
   });
 export const shellSnapshot = () => invoke<ShellSnapshot>("shell_snapshot");
 // ─── Multi-account containers (BACKLOG #59) — Container type from bindings.gen ──
@@ -397,11 +410,17 @@ export const chromeImportBookmarks = (profileDir: string) =>
   invoke<ChromeBookmark[]>("chrome_import_bookmarks", { profileDir });
 export const terminalEnv = () => invoke<Record<string, string>>("terminal_env");
 /** Execute a user-approved planned action (#8, bound to originating tab and doc URL #2). */
-export const agentRunAction = (action: AgentAction, tab?: number, expectedUrl?: string) =>
+export const agentRunAction = (
+  action: AgentAction,
+  tab?: number,
+  expectedUrl?: string,
+  approved = false,
+) =>
   invoke<AgentAction>("agent_run_action", {
     action,
     tab: tab ?? null,
     expectedUrl: expectedUrl ?? null,
+    approved,
   });
 /** Plan a multi-step task's next steps from one look at the page, given the goal
  *  + steps done so far (#A, #104). A finish or refusal comes on its own. */
@@ -641,10 +660,10 @@ export const searchRemoveEngine = (id: string) => invoke<void>("search_remove_en
 // ─── Omni index dashboard (flux://omni) ─────────────────────────────────────
 
 /** Sentinel url for the native Omni dashboard page (no webview). */
-export const OMNI_URL = "flux://omni";
-export const NOTEBOOK_URL = "flux://notebook";
+export const OMNI_URL = "hadron://omni";
+export const NOTEBOOK_URL = "hadron://notebook";
 /** The Trail — browsing provenance graph (ADR 0011). */
-export const TRAIL_URL = "flux://trail";
+export const TRAIL_URL = "hadron://trail";
 /** The corpora the user authored or deliberately read, as opposed to `web` —
  *  pages they merely visited, which the Trail already graphs. Mirrors
  *  `kb::OWN_SOURCES`; anything scoped to "my knowledge" rather than "everything
@@ -920,8 +939,8 @@ export const permissionsStatus = () => invoke<boolean>("permissions_status");
 export const permissionsSetBlock = (on: boolean) => invoke<void>("permissions_set_block", { on });
 
 /** Per-site permission manager (#38). */
-export const PERMISSIONS_URL = "flux://permissions";
-export const SENTINEL_URL = "flux://sentinel";
+export const PERMISSIONS_URL = "hadron://permissions";
+export const SENTINEL_URL = "hadron://sentinel";
 // PermKind / PermDecision / SitePerm are generated (bindings.gen) and aliased above.
 export const permissionsList = () => invoke<SitePerm[]>("permissions_list");
 export const permissionsSet = (host: string, kind: PermKind, decision: PermDecision) =>
@@ -947,7 +966,7 @@ export const permissionAnswer = (
 // (explicit) or are injected straight into the page by vault_fill.
 // CredentialMeta / VaultStatus are generated (bindings.gen) and aliased above.
 /** Sentinel url for the full-page vault manager (DOM-rendered, no webview). */
-export const VAULT_URL = "flux://passwords";
+export const VAULT_URL = "hadron://passwords";
 export const vaultStatus = () => invoke<VaultStatus>("vault_status");
 /** Unlock a master-password-protected vault. */
 export const vaultUnlock = (password: string) => invoke<void>("vault_unlock", { password });
@@ -1081,12 +1100,12 @@ export const webviewZoom = (tabId: number, factor: number) => invoke<void>("webv
 // ReaderBlock type is generated (bindings.gen) and aliased above.
 export const webviewExtractReader = (tabId: number) => invoke<void>("webview_extract_reader", { tabId });
 // ─── Resource monitor (BACKLOG #70) ─────────────────────────────────────────
-export const RESOURCES_URL = "flux://resources";
+export const RESOURCES_URL = "hadron://resources";
 /** Per-tab captured-DOM payload size in bytes (proxy for page weight). */
 export const tabDomSizes = () => invoke<[number, number][]>("tab_dom_sizes");
 
 // ─── E2E-encrypted sync (BACKLOG #62) ────────────────────────────────────────
-export const SYNC_URL = "flux://sync";
+export const SYNC_URL = "hadron://sync";
 // SyncStatus / SyncReport are generated (bindings.gen) and aliased above.
 export const syncStatus = () => invoke<SyncStatus>("sync_status");
 export const syncSetFolder = (path: string) => invoke<void>("sync_set_folder", { path });
@@ -1107,7 +1126,7 @@ export const onSyncError = (cb: (msg: string) => void): Promise<UnlistenFn> =>
   listen<string>("flux://sync-error", (e) => cb(e.payload));
 
 // ─── Install-site-as-app / PWAs (BACKLOG #42) ────────────────────────────────
-export const APPS_URL = "flux://apps";
+export const APPS_URL = "hadron://apps";
 export const pwaList = () => invoke<PwaApp[]>("pwa_list");
 export const pwaInstall = (url: string, name: string) => invoke<PwaApp>("pwa_install", { url, name });
 export const pwaLaunch = (id: number) => invoke<void>("pwa_launch", { id });
@@ -1139,7 +1158,7 @@ export const boostDelete = (id: number, host: string) => invoke<void>("boost_del
 export const boostAuthor = (instruction: string) => invoke<Boost>("boost_author", { instruction });
 
 // ─── Offline archive / read-later (BACKLOG #69) ──────────────────────────────
-export const ARCHIVE_URL = "flux://archive";
+export const ARCHIVE_URL = "hadron://archive";
 // ArchiveMeta + ArchiveEntry (the wire shape, `ArchiveEntryWire`) are generated:
 // the Rust persist struct carries embedding/embedder fields kept off the wire (#12).
 /** Save the active page for offline reading + semantic search. */
@@ -1152,7 +1171,7 @@ export const archiveSearch = (query: string, limit: number) =>
   invoke<ArchiveMeta[]>("archive_search", { query, limit });
 
 // ─── Native RSS / Atom reader (BACKLOG #72) ──────────────────────────────────
-export const FEEDS_URL = "flux://feeds";
+export const FEEDS_URL = "hadron://feeds";
 export const feedsList = () => invoke<Feed[]>("feeds_list");
 /** Subscribe to a feed URL (deduped). Fetches + parses to derive the title. */
 export const feedAdd = (url: string) => invoke<Feed>("feed_add", { url });
@@ -1280,7 +1299,7 @@ export const todoRemove = (id: number) => invoke<void>("todo_remove", { id });
 export const todosClearDone = () => invoke<number>("todos_clear_done");
 
 // ─── Built-in PDF viewer (BACKLOG #35) ───────────────────────────────────────
-export const PDF_URL = "flux://pdf";
+export const PDF_URL = "hadron://pdf";
 /** Is this URL/path a PDF? (extension check, ignoring query/hash) */
 export const isPdfUrl = (url: string) => (url.split(/[?#]/)[0] ?? "").toLowerCase().endsWith(".pdf");
 /** Route a PDF URL through the Flux viewer (no-op if it already is one). */
@@ -1296,9 +1315,9 @@ export const pdfSave = (dataB64: string, filename: string) =>
 
 // ─── Task manager (BACKLOG #107) ─────────────────────────────────────────────
 /** Your to-dos (TodosPage.tsx). */
-export const TASKS_URL = "flux://tasks";
+export const TASKS_URL = "hadron://tasks";
 /** The process and resource monitor (TasksPage.tsx), formerly at flux://tasks. */
-export const ACTIVITY_URL = "flux://activity";
+export const ACTIVITY_URL = "hadron://activity";
 // ProcInfo + SysStats from bindings.gen.
 export const tasksList = () => invoke<ProcInfo[]>("tasks_list");
 export type NetIface = GenNetIface;
@@ -1317,7 +1336,7 @@ export const tasksStats = () => invoke<SysStats>("tasks_stats");
 export const gpuStats = () => invoke<GpuInfo[]>("gpu_stats");
 
 // ─── Network speed test (BACKLOG #108) ───────────────────────────────────────
-export const SPEEDTEST_URL = "flux://speedtest";
+export const SPEEDTEST_URL = "hadron://speedtest";
 export const netspeedRun = () => invoke<SpeedResult>("netspeed_run");
 /** Live progress: phase ("ping"→"download"→"upload"→"done") + instantaneous
  *  Mbps (0 for ping/upload) so the dial can animate during download. */
@@ -1399,7 +1418,7 @@ export type BoostDraft = GenBoostDraft;
 export type FocusStatus = GenFocusStatus;
 export type TimeReport = GenTimeReport;
 export type TodayStrip = GenTodayStrip;
-export const TIME_URL = "flux://time";
+export const TIME_URL = "hadron://time";
 
 // ─── Form help (formhelp.rs, assets/formhelp.js) ─────────────────────────────
 export type FormHelpPrefs = GenFormHelpPrefs;
@@ -1488,11 +1507,41 @@ export const chromeFocus = () => invoke<void>("chrome_focus");
  *  focus on the current tab (middle-click / Ctrl-click). */
 /** A page (or a peek) asked for a new tab; `opener` is the tab it came from. */
 export const onOpenUrl = (
-  cb: (url: string, background: boolean, opener: number | null) => void,
+  cb: (url: string, background: boolean, opener: number | null, ephemeral: boolean) => void,
 ): Promise<UnlistenFn> =>
-  listen<[string, boolean, number | null | undefined]>("flux://open-url", (e) =>
-    cb(e.payload[0], e.payload[1], e.payload[2] ?? null),
+  listen<[string, boolean, number | null | undefined, boolean | null | undefined]>(
+    "flux://open-url",
+    (e) => cb(e.payload[0], e.payload[1], e.payload[2] ?? null, Boolean(e.payload[3])),
   );
+
+/** Tor daemon stopped mid-session so a Tor tab failed closed on navigation. */
+export const onTorDown = (
+  cb: (tabId: number, url: string) => void,
+): Promise<UnlistenFn> =>
+  listen<[number, string]>("flux://tor-down", (e) => cb(e.payload[0], e.payload[1]));
+
+/** Local Rust filtering proxy (DoH, CNAME uncloak, LAN/Tailscale Shield). */
+export const netproxyStatus = () => invoke<NetProxyStatus>("netproxy_status");
+export const netproxySet = (patch: {
+  enabled?: boolean;
+  dohProvider?: string;
+  lanShield?: boolean;
+  cnameUncloak?: boolean;
+}) => invoke<NetProxyStatus>("netproxy_set", patch);
+export const netproxyAllowLan = (host: string, allow: boolean) =>
+  invoke<void>("netproxy_allow_lan", { host, allow });
+export const onLanBlocked = (
+  cb: (tabId: number, pageHost: string, targetHost: string) => void,
+): Promise<UnlistenFn> =>
+  listen<[number, string, string]>("flux://lan-blocked", (e) =>
+    cb(e.payload[0], e.payload[1], e.payload[2]),
+  );
+
+/** Live Per-Tab X-Ray Inspector. */
+export const tabXray = (tabId?: number) => invoke<TabXRay>("tab_xray", { tabId: tabId ?? null });
+export const tabXrayKillProcess = (tabId: number) =>
+  invoke<boolean>("tab_xray_kill_process", { tabId });
+export const tabXrayNukeSite = (host: string) => invoke<void>("tab_xray_nuke_site", { host });
 
 // ─── Navigation toggles (BACKLOG #51/#52) ────────────────────────────────────
 export const navStatus = () => invoke<[boolean, boolean]>("nav_status");
@@ -1524,7 +1573,7 @@ export const faviconInvalidate = (host: string) => invoke<void>("favicon_invalid
 
 // ─── Browsing history (BACKLOG #39) ──────────────────────────────────────────
 /** Sentinel url for the full-page history view (DOM-rendered, no webview). */
-export const HISTORY_URL = "flux://history";
+export const HISTORY_URL = "hadron://history";
 export const historyRecent = (limit?: number) =>
   invoke<HistoryEntry[]>("history_recent", { limit: limit ?? null });
 export const historySearch = (query: string, limit?: number) =>
@@ -1602,7 +1651,7 @@ export const traceChatSend = (
 
 // ─── Bookmarks (BACKLOG #22) ─────────────────────────────────────────────────
 /** Sentinel url for the full-page bookmarks view (DOM-rendered, no webview). */
-export const BOOKMARKS_URL = "flux://bookmarks";
+export const BOOKMARKS_URL = "hadron://bookmarks";
 export const bookmarksList = () => invoke<Bookmark[]>("bookmarks_list");
 /** Id of a bookmark for exactly `url` (any folder), or null — the address-bar star. */
 export const bookmarkFind = (url: string) => invoke<number | null>("bookmark_find", { url });
@@ -1630,10 +1679,11 @@ export const bookmarksRemoveFolder = (folder: string) =>
   invoke<number>("bookmarks_remove_folder", { folder });
 
 // ─── Settings page (BACKLOG #78) ─────────────────────────────────────────────
-export const SETTINGS_URL = "flux://settings";
+export const SETTINGS_URL = "hadron://settings";
+export const PRICING_URL = "hadron://pricing";
 
 // ─── Named sessions (BACKLOG #47) ────────────────────────────────────────────
-export const SESSIONS_URL = "flux://sessions";
+export const SESSIONS_URL = "hadron://sessions";
 export const sessionsList = () => invoke<SavedSession[]>("sessions_list");
 export const sessionSave = (name: string) => invoke<SavedSession>("session_save", { name });
 export const sessionDelete = (id: number) => invoke<void>("session_delete", { id });

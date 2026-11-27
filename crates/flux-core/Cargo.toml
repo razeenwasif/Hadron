@@ -40,14 +40,15 @@ parking_lot.workspace = true
 dashmap.workspace = true
 rayon.workspace = true
 zeroize = "1"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 # window-state + single-instance are desktop-only (no window geometry / argv on
 # mobile) — declared under the desktop target section below (ADR 0012).
 # OS notifications for due reminders (Windows toast / Linux libnotify / macOS).
 tauri-plugin-notification = "2"
 # System + process memory readout, for memory-pressure tab eviction (#45).
 sysinfo = { version = "0.32", default-features = false, features = ["system", "network", "disk"] }
-# Async waits between macro-replay steps (#67). `time` only; Tauri already pulls tokio.
-tokio = { version = "1", features = ["time", "sync"] }
+# Async waits between macro-replay steps (#67) + local non-MITM filtering proxy.
+tokio = { version = "1", features = ["time", "sync", "net", "io-util"] }
 # E2E sync (#62): AES-256-GCM seal + Argon2id KDF over a bring-your-own folder.
 aes-gcm = "0.10"
 argon2 = "0.5"
@@ -149,9 +150,9 @@ block = "0.1"
 # Native macOS frosted translucency (NSVisualEffectView) for the acrylic setting
 window-vibrancy = "0.6"
 
-# Apple: `fcntl(F_BARRIERFSYNC)` for store writes that need ordering, not a full
-# drive-cache flush (persist.rs). Already in the tree through Tauri.
-[target.'cfg(target_vendor = "apple")'.dependencies]
+# Unix: `mmap`/`munmap` for zero-copy Indexer vector stores (vecstore.rs), plus
+# Apple `fcntl(F_BARRIERFSYNC)` (persist.rs). Already in the tree through Tauri.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
@@ -195,3 +196,7 @@ voice = ["dep:libloading"]
 # Prototype: cr-sqlite CRDT sync (SQLite changesets). Off by default — needs the
 # native cr-sqlite loadable extension (third_party/crsqlite/crsqlite.{so,dll}).
 crsync = ["dep:rusqlite"]
+# Private Hadron+ cloud providers (E2E Cloud Sync, Privacy Relay, Managed Boosts,
+# Cloud Watchers). Off by default in the MPL-2.0 open-core build; injected only
+# by private release builds.
+hadron-plus = []

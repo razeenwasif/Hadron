@@ -194,3 +194,18 @@ pub struct RecentFile {
     pub exists: bool,
     pub ext: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteVolumeDto {
+    pub name: String,
+    pub path: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteStorageGroup {
+    pub site_id: String,
+    pub label: String,
+    pub volumes: Vec<RemoteVolumeDto>,
+}

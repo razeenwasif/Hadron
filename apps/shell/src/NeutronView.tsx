@@ -33,6 +33,7 @@ import {
   type NeutronPlaces,
   type PreviewData,
   type RecentFile,
+  type RemoteStorageGroup,
   type SortBy,
   type SortDir,
   neutronArchiveCreate,
@@ -50,6 +51,7 @@ import {
   neutronPlaces,
   neutronPreview,
   neutronRecent,
+  neutronRemoteVolumes,
   neutronRename,
   neutronReveal,
   neutronTagToggle,
@@ -136,6 +138,137 @@ const EntryIcon: Component<{ kind: NeutronEntry["kind"]; size?: number }> = (p) 
   );
 };
 
+function greetingText(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+function shortenHomePath(path: string, homePath: string): string {
+  if (!homePath) return path;
+  if (path === homePath) return "~";
+  if (path.startsWith(`${homePath}/`)) return `~${path.slice(homePath.length)}`;
+  return path;
+}
+
+function parentFolderName(parent: string): string {
+  const parts = parent.split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1]! : parent || "/";
+}
+
+function recentKindTone(ext: string): "code" | "doc" | "media" | "archive" | "neutral" {
+  if (["json", "ts", "tsx", "js", "jsx", "rs", "py", "toml", "yaml", "yml", "sh", "css"].includes(ext)) {
+    return "code";
+  }
+  if (["pdf", "txt", "md", "doc", "docx", "rtf", "csv"].includes(ext)) {
+    return "doc";
+  }
+  if (["png", "jpg", "jpeg", "webp", "gif", "svg", "heic", "mp4", "mov"].includes(ext)) {
+    return "media";
+  }
+  if (["zip", "tar", "gz", "7z", "rar", "dmg"].includes(ext)) {
+    return "archive";
+  }
+  return "neutral";
+}
+
+const QuickAccessIcon: Component<{ name: string }> = (p) => {
+  const n = () => p.name.toLowerCase();
+  if (n() === "home") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z" />
+      </svg>
+    );
+  }
+  if (n() === "desktop") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="12" rx="2" />
+        <path d="M8 20h8M12 16v4" />
+      </svg>
+    );
+  }
+  if (n() === "downloads") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 4v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      </svg>
+    );
+  }
+  if (n() === "documents") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+        <path d="M14 3v5h5M9 13h6M9 17h4" />
+      </svg>
+    );
+  }
+  if (n() === "pictures") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <circle cx="8.5" cy="9.5" r="1.5" />
+        <path d="m21 15-4.5-4.5L7 20" />
+      </svg>
+    );
+  }
+  if (n() === "music") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 18V6l11-2v12" />
+        <circle cx="6.5" cy="18" r="2.5" />
+        <circle cx="17.5" cy="16" r="2.5" />
+      </svg>
+    );
+  }
+  if (n() === "movies") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M7 5v14M17 5v14M3 9.5h4M17 9.5h4M3 14.5h4M17 14.5h4" />
+      </svg>
+    );
+  }
+  if (n() === "applications") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" />
+    </svg>
+  );
+};
+
+const DriveGlyph: Component = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3.5" y="4.5" width="17" height="6" rx="1.6" />
+    <rect x="3.5" y="13.5" width="17" height="6" rx="1.6" />
+    <path d="M7.5 7.5h.01M7.5 16.5h.01" />
+  </svg>
+);
+
+const CloudGlyph: Component = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .6-8.55A5.8 5.8 0 0 0 6 10.6a4 4 0 0 0 1.5 7.9Z" />
+  </svg>
+);
+
+const ServerGlyph: Component = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.8 12h16.4M12 3.5a12.5 12.5 0 0 1 0 17M12 3.5a12.5 12.5 0 0 0 0 17" />
+  </svg>
+);
+
 const NeutronView: Component<NeutronViewProps> = (props) => {
   let rootEl!: HTMLDivElement;
   let scrollEl!: HTMLDivElement;
@@ -150,7 +283,8 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     servers: [],
   });
   const [recentFiles, setRecentFiles] = createSignal<RecentFile[]>([]);
-  const [showDashboard, setShowDashboard] = createSignal(false);
+  const [remoteStorage, setRemoteStorage] = createSignal<RemoteStorageGroup[]>([]);
+  const [showDashboard, setShowDashboard] = createSignal(!props.path?.trim());
   const [listing, setListing] = createSignal<NeutronListing | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
@@ -252,6 +386,13 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     return places().pins.some((p) => p.path === loc);
   });
 
+  const primaryDrive = createMemo(
+    () => places().drives.find((d) => (d.capacity_total ?? 0) > 0) ?? null,
+  );
+  const homeDirPath = createMemo(
+    () => places().known.find((k) => k.name.toLowerCase() === "home")?.path ?? "",
+  );
+
   const refreshPlaces = async () => {
     try {
       const next = await neutronPlaces();
@@ -267,6 +408,15 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       if (!disposed) setRecentFiles(next);
     } catch {
       // Ignore recent-files enumeration error during preview/boot.
+    }
+  };
+
+  const refreshRemoteStorage = async () => {
+    try {
+      const next = await neutronRemoteVolumes();
+      if (!disposed) setRemoteStorage(next);
+    } catch {
+      // Ignore remote storage enumeration error if offline.
     }
   };
 
@@ -301,6 +451,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     void syncWatch("", "dashboard");
     void refreshPlaces();
     void refreshRecent();
+    void refreshRemoteStorage();
   };
 
   const loadDirectory = async (
@@ -442,9 +593,13 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   );
 
   onMount(() => {
-    void refreshPlaces();
-    const initial = props.path?.trim() || places().known[0]?.path || "~";
-    void loadDirectory(initial);
+    const initial = props.path?.trim();
+    if (initial) {
+      void refreshPlaces();
+      void loadDirectory(initial);
+    } else {
+      openDashboard();
+    }
 
     let watchDebounce: number | null = null;
     let unWatch: (() => void) | null = null;
@@ -1195,8 +1350,10 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               <div class="nv-dash">
                 <div class="nv-dash-head">
                   <div>
-                    <h2 class="nv-dash-title">Dashboard</h2>
-                    <p class="nv-dash-sub">Pinned locations, storage volumes, recent files, and remote servers</p>
+                    <h2 class="nv-dash-title">{greetingText()}</h2>
+                    <p class="nv-dash-sub">
+                      Everything on this Mac, and everywhere you have connected.
+                    </p>
                   </div>
                   <button
                     class="nv-chip-btn"
@@ -1209,22 +1366,112 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                   </button>
                 </div>
 
-                <Show when={places().pins.length > 0}>
+                {/* Primary Local Storage Hero Card */}
+                <Show when={primaryDrive()}>
+                  {(drv) => {
+                    const total = () => drv().capacity_total ?? 0;
+                    const free = () => drv().capacity_free ?? 0;
+                    const used = () => Math.max(0, total() - free());
+                    const pct = () =>
+                      total() > 0 ? Math.min(100, Math.round((used() / total()) * 100)) : 0;
+                    return (
+                      <button
+                        class="nv-dash-hero"
+                        title={drv().path}
+                        onClick={() => navigate(drv().path, true)}
+                      >
+                        <div class="nv-dash-hero-left">
+                          <span class="nv-dash-hero-label">{drv().name}</span>
+                          <div class="nv-dash-hero-stat">
+                            <span class="nv-dash-hero-big">{formatBytes(free())}</span>
+                            <span class="nv-dash-hero-of">free of {formatBytes(total())}</span>
+                          </div>
+                        </div>
+                        <div class="nv-dash-hero-right">
+                          <div class="nv-dash-bar lg">
+                            <div class="nv-dash-bar-fill" style={{ width: `${pct()}%` }} />
+                          </div>
+                          <div class="nv-dash-hero-legend">
+                            <span>
+                              <i class="nv-dot used" />
+                              {formatBytes(used())} used
+                            </span>
+                            <span>
+                              <i class="nv-dot free" />
+                              {formatBytes(free())} free
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  }}
+                </Show>
+
+                {/* Remote Machine Storage Groups */}
+                <For each={remoteStorage()}>
+                  {(grp) => (
+                    <section class="nv-dash-section">
+                      <div class="nv-dash-sec-head">{grp.label} · STORAGE</div>
+                      <div class="nv-dash-storage-grid">
+                        <For each={grp.volumes}>
+                          {(vol) => {
+                            const used = Math.max(0, vol.total - vol.free);
+                            const pct =
+                              vol.total > 0
+                                ? Math.min(100, Math.round((used / vol.total) * 100))
+                                : 0;
+                            return (
+                              <button
+                                class="nv-dash-card storage"
+                                title={`remote://${grp.site_id}${vol.path}`}
+                                onClick={() => navigate(`remote://${grp.site_id}${vol.path}`, true)}
+                              >
+                                <div class="nv-dash-storage-top">
+                                  <div class="nv-dash-icon-box muted">
+                                    <DriveGlyph />
+                                  </div>
+                                  <div class="nv-dash-storage-info">
+                                    <div class="nv-dash-card-name">{vol.name}</div>
+                                    <div class="nv-dash-card-sub">
+                                      {formatBytes(vol.free)} free of {formatBytes(vol.total)} ·{" "}
+                                      {formatBytes(used)} used
+                                    </div>
+                                  </div>
+                                  <span class="nv-dash-badge">{pct}%</span>
+                                </div>
+                                <div class="nv-dash-bar">
+                                  <div class="nv-dash-bar-fill" style={{ width: `${pct}%` }} />
+                                </div>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </section>
+                  )}
+                </For>
+
+                {/* Quick Access Known Folders */}
+                <Show when={places().known.length > 0}>
                   <section class="nv-dash-section">
-                    <div class="nv-dash-sec-head">Pinned</div>
-                    <div class="nv-dash-cards">
-                      <For each={places().pins}>
-                        {(pin) => (
+                    <div class="nv-dash-sec-head">QUICK ACCESS</div>
+                    <div class="nv-dash-qa-grid">
+                      <For each={places().known}>
+                        {(pl) => (
                           <button
-                            class="nv-dash-card"
-                            title={pin.path}
-                            onClick={() => navigate(pin.path, true)}
+                            class="nv-dash-qa-card"
+                            title={pl.path}
+                            onClick={() => navigate(pl.path, true)}
                           >
-                            <div class="nv-dash-card-top">
-                              <EntryIcon kind="dir" size={16} />
-                              <span class="nv-dash-card-name">{pin.name}</span>
+                            <div class="nv-dash-icon-box accent">
+                              <QuickAccessIcon name={pl.name} />
                             </div>
-                            <span class="nv-dash-card-sub">{pin.path}</span>
+                            <div class="nv-dash-qa-meta">
+                              <div class="nv-dash-card-name">{pl.name}</div>
+                              <div class="nv-dash-card-sub">
+                                {shortenHomePath(pl.path, homeDirPath())}
+                              </div>
+                            </div>
                           </button>
                         )}
                       </For>
@@ -1232,108 +1479,168 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                   </section>
                 </Show>
 
-                <Show when={places().drives.length > 0}>
-                  <section class="nv-dash-section">
-                    <div class="nv-dash-sec-head">Drives & Volumes</div>
-                    <div class="nv-dash-cards">
-                      <For each={places().drives}>
-                        {(drv) => {
-                          const total = drv.capacity_total ?? 0;
-                          const free = drv.capacity_free ?? 0;
-                          const pct =
-                            total > 0 ? Math.min(100, Math.round(((total - free) / total) * 100)) : 0;
+                {/* Recent Files */}
+                <section class="nv-dash-section">
+                  <div class="nv-dash-sec-head">RECENT FILES</div>
+                  <Show
+                    when={recentFiles().length > 0}
+                    fallback={<div class="nv-dash-empty">No recent files recorded yet</div>}
+                  >
+                    <div class="nv-dash-recent-grid">
+                      <For each={recentFiles().slice(0, 8)}>
+                        {(rf) => {
+                          const tone = recentKindTone(rf.ext);
                           return (
                             <button
-                              class="nv-dash-card"
-                              title={drv.path}
-                              onClick={() => navigate(drv.path, true)}
+                              class="nv-dash-recent-card"
+                              classList={{ missing: !rf.exists }}
+                              title={rf.path}
+                              onClick={() => {
+                                if (!rf.exists) {
+                                  setStatusNote("File is no longer on disk");
+                                  return;
+                                }
+                                void neutronOpen(rf.path).catch((e) => setErr(String(e)));
+                              }}
                             >
-                              <div class="nv-dash-card-top">
-                                <span class="nv-dash-card-name">{drv.name}</span>
-                                <span class="nv-dash-badge">{pct}%</span>
-                              </div>
-                              <Show when={total > 0}>
-                                <div class="nv-cap-track">
-                                  <div class="nv-cap-fill" style={{ width: `${pct}%` }} />
+                              <div class="nv-dash-recent-top">
+                                <div class={`nv-dash-icon-box tone-${tone}`}>
+                                  <Show
+                                    when={tone === "media"}
+                                    fallback={
+                                      <Show
+                                        when={tone === "code"}
+                                        fallback={
+                                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+                                            <path d="M14 3v5h5M9 13h6M9 17h4" />
+                                          </svg>
+                                        }
+                                      >
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+                                          <path d="m10.5 13-2 2 2 2M13.5 13l2 2-2 2" />
+                                        </svg>
+                                      </Show>
+                                    }
+                                  >
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                      <rect x="3" y="4" width="18" height="16" rx="2" />
+                                      <circle cx="8.5" cy="9.5" r="1.5" />
+                                      <path d="m21 15-4.5-4.5L7 20" />
+                                    </svg>
+                                  </Show>
                                 </div>
-                                <span class="nv-dash-card-sub">
-                                  {formatBytes(free)} free of {formatBytes(total)}
-                                </span>
-                              </Show>
+                                <Show when={rf.parent}>
+                                  <span
+                                    class="nv-dash-reveal-pill"
+                                    title={`Open ${rf.parent}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void loadDirectory(rf.parent, {
+                                        pushHistory: true,
+                                        focusPath: rf.path,
+                                      });
+                                    }}
+                                  >
+                                    Show
+                                  </span>
+                                </Show>
+                              </div>
+                              <div class="nv-dash-card-name">{rf.name}</div>
+                              <div class="nv-dash-card-sub">
+                                {parentFolderName(rf.parent)}
+                                {rf.at_ms ? ` · ${formatDate(rf.at_ms)}` : ""}
+                              </div>
                             </button>
                           );
                         }}
                       </For>
                     </div>
-                  </section>
-                </Show>
-
-                <section class="nv-dash-section">
-                  <div class="nv-dash-sec-head">Recent Files</div>
-                  <Show
-                    when={recentFiles().length > 0}
-                    fallback={<div class="nv-dash-empty">No recent files recorded yet</div>}
-                  >
-                    <div class="nv-dash-recent">
-                      <For each={recentFiles().slice(0, 14)}>
-                        {(rf) => (
-                          <div
-                            class="nv-dash-recent-row"
-                            classList={{ missing: !rf.exists }}
-                            onClick={() => {
-                              if (!rf.exists) {
-                                setStatusNote("File is no longer on disk");
-                                return;
-                              }
-                              void neutronOpen(rf.path).catch((e) => setErr(String(e)));
-                            }}
-                          >
-                            <div class="nv-dash-recent-main">
-                              <EntryIcon kind="file" size={14} />
-                              <span class="nv-dash-recent-name">{rf.name}</span>
-                              <span class="nv-dash-recent-path">{rf.parent}</span>
-                            </div>
-                            <div class="nv-dash-recent-meta">
-                              <span>{rf.at_ms ? formatDate(rf.at_ms) : ""}</span>
-                              <Show when={rf.parent}>
-                                <button
-                                  class="nv-chip-btn nv-dash-open-dir"
-                                  title={`Open ${rf.parent}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void loadDirectory(rf.parent, {
-                                      pushHistory: true,
-                                      focusPath: rf.path,
-                                    });
-                                  }}
-                                >
-                                  Reveal
-                                </button>
-                              </Show>
-                            </div>
-                          </div>
-                        )}
-                      </For>
-                    </div>
                   </Show>
                 </section>
 
-                <Show when={places().servers.length > 0}>
+                {/* Drives and Servers */}
+                <Show
+                  when={
+                    places().drives.length > 0 ||
+                    places().cloud.length > 0 ||
+                    places().servers.length > 0
+                  }
+                >
                   <section class="nv-dash-section">
-                    <div class="nv-dash-sec-head">Remote Servers</div>
-                    <div class="nv-dash-cards">
+                    <div class="nv-dash-sec-head">DRIVES AND SERVERS</div>
+                    <div class="nv-dash-ds-grid">
+                      <For each={places().drives}>
+                        {(drv) => {
+                          const total = drv.capacity_total ?? 0;
+                          const free = drv.capacity_free ?? 0;
+                          const pct =
+                            total > 0
+                              ? Math.min(100, Math.round(((total - free) / total) * 100))
+                              : 0;
+                          return (
+                            <button
+                              class="nv-dash-ds-card"
+                              title={drv.path}
+                              onClick={() => navigate(drv.path, true)}
+                            >
+                              <div class="nv-dash-icon-box muted">
+                                <DriveGlyph />
+                              </div>
+                              <div class="nv-dash-ds-meta">
+                                <div class="nv-dash-ds-top">
+                                  <span class="nv-dash-card-name">{drv.name}</span>
+                                  <Show when={total > 0}>
+                                    <span class="nv-dash-badge">{pct}%</span>
+                                  </Show>
+                                </div>
+                                <Show
+                                  when={total > 0}
+                                  fallback={<span class="nv-dash-card-sub">Local drive</span>}
+                                >
+                                  <div class="nv-dash-bar">
+                                    <div class="nv-dash-bar-fill" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </Show>
+                              </div>
+                            </button>
+                          );
+                        }}
+                      </For>
+
+                      <For each={places().cloud}>
+                        {(cld) => (
+                          <button
+                            class="nv-dash-ds-card"
+                            title={cld.path}
+                            onClick={() => navigate(cld.path, true)}
+                          >
+                            <div class="nv-dash-icon-box muted">
+                              <CloudGlyph />
+                            </div>
+                            <div class="nv-dash-ds-meta">
+                              <div class="nv-dash-card-name">{cld.name}</div>
+                              <div class="nv-dash-card-sub">Cloud storage</div>
+                            </div>
+                          </button>
+                        )}
+                      </For>
+
                       <For each={places().servers}>
                         {(srv) => (
                           <button
-                            class="nv-dash-card"
+                            class="nv-dash-ds-card"
                             title={srv.path}
                             onClick={() => navigate(srv.path, true)}
                           >
-                            <div class="nv-dash-card-top">
-                              <EntryIcon kind="symlink" size={16} />
-                              <span class="nv-dash-card-name">{srv.name}</span>
+                            <div class="nv-dash-icon-box muted">
+                              <ServerGlyph />
                             </div>
-                            <span class="nv-dash-card-sub">{srv.path}</span>
+                            <div class="nv-dash-ds-meta">
+                              <div class="nv-dash-card-name">{srv.name}</div>
+                              <div class="nv-dash-card-sub">Server</div>
+                            </div>
                           </button>
                         )}
                       </For>
@@ -1552,6 +1859,161 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
           </Show>
           </Show>
         </main>
+
+        {/* Quick Action Rail */}
+        <aside class="nv-rail" aria-label="Quick actions">
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || selected().size === 0}
+            title="Copy selected (⌘C)"
+            onClick={() => {
+              const paths = [...selected()];
+              if (!paths.length) return;
+              setClipboard({ mode: "copy", paths });
+              setStatusNote(`Copied ${paths.length} item(s)`);
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1" />
+            </svg>
+            <span>Copy</span>
+          </button>
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || selected().size === 0}
+            title="Cut selected (⌘X)"
+            onClick={() => {
+              const paths = [...selected()];
+              if (!paths.length) return;
+              setClipboard({ mode: "cut", paths });
+              setStatusNote(`Cut ${paths.length} item(s)`);
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="6.5" cy="17.5" r="2.75" />
+              <circle cx="17.5" cy="17.5" r="2.75" />
+              <path d="M8.5 15.5 18 4M15.5 15.5 6 4" />
+            </svg>
+            <span>Cut</span>
+          </button>
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || !clipboard() || !isLocal()}
+            title="Paste clipboard (⌘V)"
+            onClick={() => void performPaste()}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="4.5" width="14" height="16.5" rx="2" />
+              <path d="M9 4.5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5H9V4.5Z" />
+              <path d="M9.5 11.5h5M9.5 15.5h5" />
+            </svg>
+            <span>Paste</span>
+          </button>
+
+          <div class="nv-rail-sep" />
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || !primarySelected()}
+            title={selected().size >= 2 && isLocal() ? "Batch Rename" : "Rename (F2)"}
+            onClick={() => {
+              if (selected().size >= 2 && isLocal()) {
+                setBatchOpen(true);
+                return;
+              }
+              const target = primarySelected();
+              if (target) {
+                setPromptState({
+                  mode: "rename",
+                  label: "Rename",
+                  value: target.name,
+                  targetPath: target.path,
+                });
+              }
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />
+            </svg>
+            <span>Rename</span>
+          </button>
+
+          <button
+            class="nv-rail-btn danger"
+            disabled={showDashboard() || selected().size === 0 || !isLocal()}
+            title="Move to Trash (⌘⌫)"
+            onClick={() => void performTrash([...selected()])}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h16M9.5 3.5h5M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7" />
+              <path d="M10 11v6M14 11v6" />
+            </svg>
+            <span>Trash</span>
+          </button>
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || currentScheme() === "archive"}
+            title="New Folder"
+            onClick={() => setPromptState({ mode: "mkdir", label: "New Folder", value: "" })}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6.5A2 2 0 0 1 5 4.5h4.2l2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z" />
+              <path d="M12 10.5v5M9.5 13h5" />
+            </svg>
+            <span>Folder</span>
+          </button>
+
+          <div class="nv-rail-sep" />
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || !isLocal() || primarySelected()?.kind !== "archive"}
+            title="Extract Archive"
+            onClick={() => {
+              const target = primarySelected();
+              if (!target || target.kind !== "archive") return;
+              void neutronArchiveExtract(target.path)
+                .then((r) => {
+                  setStatusNote(`Extracted ${r.files} file(s)`);
+                  return refreshCurrent();
+                })
+                .catch((e) => setErr(String(e)));
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
+              <path d="M12 4v11m0 0-4-4m4 4 4-4" />
+            </svg>
+            <span>Extract</span>
+          </button>
+
+          <button
+            class="nv-rail-btn"
+            disabled={showDashboard() || selected().size === 0 || !isLocal()}
+            title="Compress selected (.zip)"
+            onClick={() => {
+              const paths = [...selected()];
+              if (!paths.length) return;
+              void neutronArchiveCreate(paths)
+                .then((r) => {
+                  setStatusNote(`Created ${r.destination}`);
+                  return refreshCurrent();
+                })
+                .catch((e) => setErr(String(e)));
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="16" rx="2.5" />
+              <path d="M12 15.5V8.5m0 0-3 3m3-3 3 3" />
+            </svg>
+            <span>Zip</span>
+          </button>
+        </aside>
 
         <Show when={showInspector() && !showDashboard()}>
           <aside class="nv-inspector">
