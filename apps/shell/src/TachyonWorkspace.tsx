@@ -44,7 +44,7 @@ import {
 } from "./tachyon/ipc";
 
 const TachyonView = lazy(() => import("./TachyonView"));
-const SysMonitor = lazy(() => import("./SysMonitor"));
+const TachyonSysMon = lazy(() => import("./tachyon/TachyonSysMon"));
 
 const HOST_KEY = "flux.tachyon.workspaceHost";
 const SIDEBAR_KEY = "flux.tachyon.workspaceSidebar";
@@ -277,13 +277,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   let fairyGen = 0;
 
   const togglePanel = (kind: Exclude<ModalKind, null>) => {
-    setModal((cur) => {
-      const next = cur === kind ? null : kind;
-      if (next === "sysmon") {
-        localStorage.setItem("flux.sysmon", "1");
-      }
-      return next;
-    });
+    setModal((cur) => (cur === kind ? null : kind));
   };
 
   const showToast = (msg: string) => {
@@ -1538,7 +1532,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{
                     "tw-corner-card": true,
                     wide: m() === "cheatsheet" || m() === "mission",
-                    compact: m() === "settings" || m() === "sysmon",
+                    compact: m() === "settings",
                     "above-drawer": drawerOpen(),
                   }}
                   role="dialog"
@@ -1789,25 +1783,19 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                     </Show>
 
                     <Show when={m() === "sysmon"}>
-                      <div class="tw-sysmon-wrap">
-                        <Suspense fallback={<div class="tw-empty">Loading system monitor…</div>}>
-                          <SysMonitor />
-                        </Suspense>
-                      </div>
-                      <Show when={props.onNavigate}>
-                        <div class="tw-tabs">
-                          <button
-                            type="button"
-                            class="tw-btn"
-                            onClick={() => {
-                              props.onNavigate?.(RESOURCES_URL);
-                              setModal(null);
-                            }}
-                          >
-                            Open full Resource Monitor →
-                          </button>
-                        </div>
-                      </Show>
+                      <Suspense fallback={<div class="tw-empty">Sampling telemetry…</div>}>
+                        <TachyonSysMon
+                          hostLabel={hostLabel("local")}
+                          onOpenResources={
+                            props.onNavigate
+                              ? () => {
+                                  props.onNavigate?.(RESOURCES_URL);
+                                  setModal(null);
+                                }
+                              : undefined
+                          }
+                        />
+                      </Suspense>
                     </Show>
                   </div>
                 </div>
