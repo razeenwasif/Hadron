@@ -1806,7 +1806,15 @@ const Sidebar: Component<SidebarProps> = (props) => {
               >
                 🔥 Burner tab
               </button>
-              <button onClick={() => create("terminal")}>⌨ Terminal tab</button>
+              <button onClick={() => create("terminal")} class="ctx-icon-row">
+                <img
+                  class="fav-img"
+                  src="/app-tachyon.png"
+                  alt=""
+                  style={{ width: "14px", height: "14px", "border-radius": "3px", "vertical-align": "middle", "margin-right": "6px" }}
+                />
+                Tachyon terminal
+              </button>
               <button onClick={() => create("files")}>📁 Files tab</button>
               <Show when={containers().length > 0}>
                 <div class="ctx-sep" />

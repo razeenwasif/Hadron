@@ -91,7 +91,7 @@ const ClockAlarm = lazy(() => import("./ClockAlarm")); // mounted once App has l
 // Lazy like the other heavy surfaces: a session with no terminal open shouldn't
 // pay for Tachyon's host component in the eager chrome bundle. Once loaded it stays
 // resident, so the keep-alive contract (#73) is unaffected.
-const TachyonView = lazy(() => import("./TachyonView"));
+const TachyonWorkspace = lazy(() => import("./TachyonWorkspace"));
 const EditorColumn = lazy(() => import("./EditorColumn")); // the permanent nvim split (#174)
 import InternalPage from "./InternalPage";
 import { cardLayout, design } from "./design";
@@ -401,15 +401,14 @@ const ContentArea: Component<{
           <For each={terminalIds()}>
             {(id) => (
               <div class="term-layer" style={termSlot(id) ?? { display: "none" }}>
-                {/* Only the *active* terminal draws the WebGL backdrop, even when
-                several are tiled — each context costs, and too many white out
-                other GPU-composited glass surfaces (#75). */}
-                <TachyonView
-                  session={id}
-                  active={activeTab()?.id === id}
-                  visible={termSlot(id) != null}
-                  background={activeTab()?.id === id && panes() == null}
-                />
+                <Suspense>
+                  <TachyonWorkspace
+                    tabId={id}
+                    active={activeTab()?.id === id}
+                    visible={termSlot(id) != null}
+                    tiled={panes() != null}
+                  />
+                </Suspense>
               </div>
             )}
           </For>

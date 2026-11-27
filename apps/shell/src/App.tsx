@@ -614,7 +614,7 @@ const App: Component = () => {
       "forward",
       "shell-history",
     ]);
-    const inTerminal = () => !!(document.activeElement as HTMLElement | null)?.closest?.(".xterm");
+    const inTerminal = () => !!(document.activeElement as HTMLElement | null)?.closest?.(".tachyon-root, .xterm");
     const onKey = (e: KeyboardEvent) => {
       // The launcher is modal and owns its keys (⌘K is its actions there), and
       // Settings' recorder owns the next chord.

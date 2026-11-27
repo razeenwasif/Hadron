@@ -51,8 +51,15 @@ export const Favicon: Component<{ tab: TabMeta }> = (props) => {
     return (h.replace(/^www\./, "")[0] ?? "?").toUpperCase();
   };
   return (
-    <Show when={typeof data() === "string"} fallback={<span class="fav-letter">{letter()}</span>}>
-      <img class="fav-img" src={data() as string} alt="" />
+    <Show
+      when={props.tab.kind === "terminal"}
+      fallback={
+        <Show when={typeof data() === "string"} fallback={<span class="fav-letter">{letter()}</span>}>
+          <img class="fav-img" src={data() as string} alt="" />
+        </Show>
+      }
+    >
+      <img class="fav-img" src="/app-tachyon.png" alt="Tachyon" />
     </Show>
   );
 };
