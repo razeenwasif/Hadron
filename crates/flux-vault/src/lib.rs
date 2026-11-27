@@ -1524,3 +1524,56 @@ jRQjwtU=\n=+uGW\n-----END PGP MESSAGE-----\n";
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../flux-core/src/hostile.rs"]
+mod hostile;
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const ADDRESSES: &[&str] = &[
+        "https://user:pw@Login.Example.com:8443/sign-in?next=%2F#top",
+        "http://localhost:3000/",
+        "github.com",
+        "androidapp://com.example.app",
+        "https://[::1]:8080/",
+        "www.example.co.uk",
+    ];
+
+    #[test]
+    fn a_hostile_address_neither_panics_nor_hangs_login_matching() {
+        hostile::survives("login matching", ADDRESSES, |text| {
+            let saved = Credential {
+                id: "1".into(),
+                name: "site".into(),
+                urls: vec![text.to_string(), "https://example.com".into()],
+                username: "me".into(),
+                password: String::new(),
+                totp: String::new(),
+                notes: String::new(),
+                created_ms: 0,
+            };
+            // As the stored address and as the page's host.
+            let _ = saved.match_for("example.com", Some(443));
+            let _ = saved.match_for(text, Some(443));
+            let _ = saved.match_for(text, None);
+        });
+    }
+
+    const EXPORTS: &[&str] = &[
+        "name,url,username,password,note\nGitHub,https://github.com/login,me,\"pa,ss\"\"word\",\"line one\nline two\"\n",
+        "{\"encrypted\":false,\"vaults\":{\"v\":{\"items\":[{\"state\":1,\"data\":{\"type\":\"login\",\"metadata\":{\"name\":\"Site\"},\"content\":{\"username\":\"u\",\"password\":\"p\",\"urls\":[\"https://s.example\"],\"totpUri\":\"\"}}}]}}}",
+        "{\"items\":[{\"type\":1,\"name\":\"BW\",\"login\":{\"username\":\"u\",\"password\":\"p\",\"uris\":[{\"uri\":\"https://bw.example\"}]}}]}",
+    ];
+
+    #[test]
+    fn a_hostile_password_export_neither_panics_nor_hangs_the_import() {
+        hostile::survives("password import", EXPORTS, |text| {
+            for name in ["export.csv", "export.json", "export.zip", "export"] {
+                let _ = Vault::new().import(text.as_bytes(), name, None);
+            }
+        });
+    }
+}

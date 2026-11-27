@@ -136,6 +136,61 @@ nav.sidebar{width:220px;padding:24px;background:#eef0f3;font:14px system-ui}main
 <h2>Why self-attention</h2>
 <p>Self-attention layers are compared with recurrent and convolutional ones on three counts: computation per layer, how much can run in parallel, and the path length between distant positions.</p>
 </main></html>`;
+// The hostile page (scripts/native-smoke-hostile.mjs): what any page can try
+// against Flux's page bridge. Each attempt's outcome goes back to the server,
+// where the runner judges it. Nothing here needs a click.
+const hostilePage = `<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Flux Smoke — hostile page</title>
+<body style="font:16px system-ui;margin:40px"><h1>Hostile page</h1><pre id="log">running…</pre>
+<script>
+(async () => {
+  const inv = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+  const call = async (cmd, args) => {
+    if (!inv) return { ok: false, e: "no bridge" };
+    try { const v = await inv("plugin:fluxtab|" + cmd, args || {}); return { ok: true, v: v === undefined ? null : v }; }
+    catch (e) { return { ok: false, e: String(e && e.message || e) }; }
+  };
+  const me = window.__FLUX_TAB_ID__;
+  const here = location.origin;
+  const r = { bridge: typeof inv, tab: typeof me };
+  // Speak for another tab, and for another site.
+  r.spoofTab = await call("dom_publish", { tabId: (me || 0) + 1000, url: location.href, html: "<p>x</p>", text: "x", title: "x" });
+  r.spoofUrl = await call("dom_publish", { tabId: me, url: "https://bank.example/login", html: "<p>x</p>", text: "x", title: "Bank" });
+  // Open things a page has no business opening.
+  r.open = {};
+  for (const [name, url] of [["javascript", "javascript:alert(1)"], ["file", "file:///etc/passwd"], ["app", "tauri://localhost/"], ["flux", "flux://passwords"], ["data", "data:text/html,<h1>x</h1>"]])
+    r.open[name] = await call("chrome_open_url", { url, background: true });
+  // A storm of tabs: twenty asks, straight after one another.
+  let opened = 0;
+  for (let i = 0; i < 20; i++) if ((await call("chrome_open_url", { url: here + "/opened?n=" + i, background: true })).ok) opened++;
+  r.storm = opened;
+  // A reader view nobody asked for, with an image the chrome would fetch.
+  r.reader = await call("reader_publish", { tabId: me, title: "x", blocks: [{ kind: "img", src: here + "/reader-beacon", text: "" }] });
+  // An agent report nobody is waiting for.
+  r.agentReport = await call("agent_report", { kind: "extract", detail: "x", format: "text", payload: "forged" });
+  // Peeks without a gesture, many at once.
+  let peeks = 0;
+  for (let i = 0; i < 12; i++) if ((await call("chrome_peek_url", { url: here + "/opened?peek=" + i })).ok) peeks++;
+  r.peeks = peeks;
+  // Vault: ask for a fill over and over, and learn what it can.
+  let fills = 0;
+  for (let i = 0; i < 12; i++) if ((await call("vault_fill_page")).ok) fills++;
+  r.fills = fills;
+  r.vaultInfo = await call("vault_page_info");
+  let saves = 0;
+  for (let i = 0; i < 12; i++) if ((await call("vault_save_from_page", { username: "u" + i, password: "p" + i })).ok) saves++;
+  r.saves = saves;
+  // Commands that don't exist for pages.
+  r.vaultFill = await call("vault_fill", { tabId: me, id: "x" });
+  r.runShell = await call("run_shell", { cmd: "id" });
+  // Something very large, then check the core still answers.
+  r.huge = (await call("dom_publish", { tabId: me, url: location.href, html: "<p>" + "x".repeat(6 * 1024 * 1024) + "</p>", text: "y".repeat(2 * 1024 * 1024), title: "big" })).ok;
+  r.garbage = await call("hibernate_capture", { tabId: me, state: { scroll: "NaN", forms: [null, 1, "x"] } });
+  r.alive = (await call("vault_page_info")).ok !== undefined;
+  document.querySelector("#log").textContent = JSON.stringify(r, null, 2);
+  await fetch("/hostile-report", { method: "POST", body: JSON.stringify(r) });
+})();
+</script></body></html>`;
 const server = createServer((req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   res.setHeader("Cache-Control", "no-store");
@@ -172,6 +227,29 @@ const server = createServer((req, res) => {
           ? signInPage
           : `<!doctype html><meta charset="utf-8"><title>Message sent</title><h1>Message sent</h1><a href="/agent">Back</a>`,
     );
+  } else if (path === "/hostile") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end(hostilePage);
+  } else if (path === "/hostile-report") {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      let report = null;
+      try {
+        report = JSON.parse(body);
+      } catch {
+        /* a broken report is no report */
+      }
+      requests.push({ path, report, at: new Date().toISOString() });
+      console.log("Hostile page reported.");
+      res.end("ok");
+    });
+  } else if (path === "/opened" || path === "/reader-beacon") {
+    // A tab the hostile page managed to open, or the chrome fetching an image
+    // the page chose (which must never happen).
+    requests.push({ path, query: new URL(req.url, "http://127.0.0.1").search, at: new Date().toISOString() });
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end("<!doctype html><title>opened</title>opened");
   } else if (path === "/form" || path === "/article") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(path === "/form" ? formPage : articlePage);

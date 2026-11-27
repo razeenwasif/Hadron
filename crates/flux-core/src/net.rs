@@ -25,6 +25,13 @@
 //! network requests without saying which kind it is, so a new fetch can't skip
 //! the question.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use std::sync::LazyLock;
 
 use dashmap::DashMap;
@@ -240,5 +247,25 @@ mod tests {
         note_tor_page(a, &"https://dotted.example./".parse().unwrap());
         assert!(check_core_fetch("https://dotted.example/").is_err());
         forget_tab(a);
+    }
+}
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "https://user:pw@News.Example.org.:8443/path?q=1#frag",
+        "webcal://cal.example.com/feed.ics",
+        "http://[2001:db8::1]:8080/",
+        "https://exampleonionaddressxyz.onion/inbox",
+        "https://xn--r8jz45g.example/",
+    ];
+
+    #[test]
+    fn a_hostile_address_neither_panics_nor_hangs_the_fetch_check() {
+        crate::hostile::survives("fetch check", SAMPLES, |url| {
+            let _ = check_core_fetch(url);
+        });
     }
 }

@@ -1082,3 +1082,25 @@ mod tests {
         assert_eq!(redact_secrets("nothing secret here"), "nothing secret here");
     }
 }
+
+#[cfg(test)]
+#[path = "../../flux-core/src/hostile.rs"]
+mod hostile;
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "export API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345 and card 4111 1111 1111 1111, code 123456, token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl password: hunter2 日本語",
+    ];
+
+    #[test]
+    fn hostile_page_text_neither_panics_nor_hangs_secret_redaction() {
+        hostile::survives("secret redaction", SAMPLES, |text| {
+            let _ = redact_secrets(text);
+            let _ = sensitive_site(text);
+        });
+    }
+}

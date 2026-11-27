@@ -523,3 +523,20 @@ mod tests {
         assert!(snippet(&long).chars().count() <= SNIPPET_MAX + 1);
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>News &amp; notes</title><link>https://example.com/</link><item><title><![CDATA[First <b>post</b>]]></title><link>https://example.com/1</link><description>Hello &lt;world&gt; &#169; &#x1F9C5;</description><pubDate>Tue, 10 Nov 2026 09:00:00 +1100</pubDate></item><item><title>Second</title><guid isPermaLink=\"false\">2</guid></item></channel></rss>",
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\"><title type=\"html\">Atom 日本語</title><entry><title>Entry</title><link rel=\"alternate\" href=\"https://example.org/a?x=1&amp;y=2\"/><summary type=\"xhtml\"><div>text</div></summary><updated>2026-11-10T09:00:00Z</updated></entry></feed>",
+    ];
+
+    #[test]
+    fn a_hostile_feed_neither_panics_nor_hangs() {
+        crate::hostile::survives("feed", SAMPLES, |doc| {
+            let _ = parse_feed(doc);
+        });
+    }
+}

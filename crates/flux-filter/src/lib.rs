@@ -183,7 +183,11 @@ impl Filter {
 pub fn to_content_blocker_json(list: &str, max_rules: usize) -> Option<String> {
     // Debug mode is required by `into_content_blocking` (it needs raw lines).
     let mut set = FilterSet::new(true);
-    let lines: Vec<String> = list.lines().map(String::from).collect();
+    let lines: Vec<String> = list
+        .lines()
+        .filter(|line| domains_translate(line))
+        .map(String::from)
+        .collect();
     set.add_filters(&lines, ParseOptions::default());
     let (rules, _used) = set.into_content_blocking().ok()?;
     if rules.is_empty() {
@@ -408,5 +412,83 @@ mod tests {
         assert!(rules
             .iter()
             .any(|r| r["action"]["type"] == "ignore-previous-rules"));
+    }
+}
+
+/// Whether adblock's translator can take this line's `domain=` option.
+///
+/// adblock 0.12 turns each domain there into ASCII with an `unwrap()`
+/// (content_blocking.rs, "the network filter has already parsed successfully,
+/// so this should be safe"). It isn't: its parser accepts a domain that can't
+/// be made ASCII, and the release build aborts on a panic. One such line in a
+/// downloaded list would end Flux at every launch, since the list is cached
+/// and translated again until a translation succeeds. So this reads the option
+/// the same way the translator does (the first `$`, the first `domain=` after
+/// it, up to the next comma, split on `|`) and leaves the line out when a
+/// domain wouldn't convert. The engine itself still gets the line.
+fn domains_translate(line: &str) -> bool {
+    let line = line.trim();
+    let Some((_, opts)) = line.split_once('$') else {
+        return true;
+    };
+    let Some((_, domains)) = opts.split_once("domain=") else {
+        return true;
+    };
+    let domains = domains.split_once(',').map_or(domains, |(first, _)| first);
+    domains.split('|').all(|domain| {
+        let lowercase = domain.strip_prefix('~').unwrap_or(domain).to_lowercase();
+        lowercase.is_ascii() || idna::domain_to_ascii(&lowercase).is_ok()
+    })
+}
+
+#[cfg(test)]
+#[path = "../../flux-core/src/hostile.rs"]
+mod hostile;
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "! Title: sample\n||ads.example.com^\n@@||good.example.com^$document\n/banner/*$image,domain=a.com|~b.com\nexample.com##.ad-box\nexample.com#@#.keep\n##div[id^=\"sponsor\"]\n",
+        "||tracker.example^$third-party,script\n|https://x.example/pixel.gif|\n/^https?:\\/\\/[a-z]+\\.example\\/ad[0-9]{1,3}/\n",
+    ];
+
+    #[test]
+    fn a_hostile_filter_list_neither_panics_nor_hangs_the_translator() {
+        hostile::survives("filter list", SAMPLES, |list| {
+            let _ = to_content_blocker_json(list, 500);
+        });
+    }
+
+    #[test]
+    fn a_hostile_filter_list_neither_panics_nor_hangs_the_engine() {
+        hostile::survives("filter list (engine)", SAMPLES, |list| {
+            let filter = Filter::from_list(list);
+            let _ = filter.check(
+                "https://ads.example.com/banner/1.gif",
+                "https://a.com/",
+                "image",
+            );
+            let _ = filter.cosmetic_css("https://example.com/page");
+        });
+    }
+
+    #[test]
+    fn a_domain_that_cant_be_made_ascii_drops_its_line_not_the_browser() {
+        // Found by the long run (seed 5, input 195): adblock unwraps the
+        // conversion of each `domain=` entry, and the release build aborts.
+        let bad = "/banner/*$image,domain=a.com|Lh\u{e}lm\u{fffd}M~@OUZU\u{17}YC\u{fffd}_{\u{fffd}\u{33c}^g1>";
+        assert!(!domains_translate(bad));
+        let list =
+            format!("||ads.example.com^\n{bad}\n||tracker.example^$domain=b\u{fc}cher.example\n");
+        let json = to_content_blocker_json(&list, 500).expect("the good lines still translate");
+        assert!(json.contains("ads"), "{json}");
+        // A real international name still converts, and keeps its rule.
+        assert!(json.contains("xn--bcher-kva.example"), "{json}");
+        // No options, or no domains among them: nothing to check.
+        assert!(domains_translate("||ads.example.com^"));
+        assert!(domains_translate("||ads.example.com^$third-party"));
+        assert!(domains_translate("a$domain=x.com|~y.com,image"));
     }
 }

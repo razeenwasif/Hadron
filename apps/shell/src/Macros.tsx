@@ -5,8 +5,9 @@
  * replay walks them back with waits. Best-effort (selectors drift on changed
  * pages) — the honest limit of record/replay.
  */
-import { For, Show, createEffect, createSignal, type Component } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, type Component } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import { keepSame } from "./keepSame";
 import { visibleInterval } from "./poll";
@@ -52,6 +53,18 @@ const Macros: Component<{ initialOpen?: boolean }> = (props) => {
     // Poll faster while recording so the live step count updates (the effect
     // re-runs when `recording()` flips, swapping the interval).
     visibleInterval(refresh, recording() ? 700 : 2000);
+    let dead = false;
+    let unlisten: (() => void) | undefined;
+    void listen("flux://macro-ran", () => refresh())
+      .then((fn) => {
+        if (dead) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    onCleanup(() => {
+      dead = true;
+      unlisten?.();
+    });
   });
 
   const start = () =>

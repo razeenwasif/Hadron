@@ -493,3 +493,29 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../flux-core/src/hostile.rs"]
+mod hostile;
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        // A literal run, then a match that overlaps itself.
+        "\u{1f}abc\u{0}\u{1}\u{0}",
+        "\u{f0}\u{ff}\u{ff}\u{ff}\u{ff}literal",
+        "mozLz40\0\u{10}\0\0\0{\"title\":\"\",\"children\":[]}",
+    ];
+
+    #[test]
+    fn a_hostile_firefox_backup_neither_panics_nor_hangs_decompression() {
+        hostile::survives("mozlz4", SAMPLES, |text| {
+            // The declared size is the file's to choose, like its bytes.
+            for declared in [0, 1, 64, 1 << 16, u32::MAX as usize] {
+                let _ = lz4_block(text.as_bytes(), declared);
+            }
+        });
+    }
+}

@@ -1255,3 +1255,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "<!doctype html><html><head><title>T</title><style>p{color:red}</style><script>var a='<p>not text</p>';</script></head><body><h1>Héading 日本語</h1><p>One &amp; two &lt;three&gt; &#8212; &nbsp;four</p><!-- a comment --><ul><li>a</li><li>b</li></ul></body></html>",
+        "<p>unclosed <b>bold <i>italic<script>x</script <style>y</p>&unknown; &#xZZ; &#99999999;",
+    ];
+
+    #[test]
+    fn a_hostile_watched_page_neither_panics_nor_hangs() {
+        crate::hostile::survives("watched page", SAMPLES, |html| {
+            let _ = html_to_text(html);
+        });
+    }
+}

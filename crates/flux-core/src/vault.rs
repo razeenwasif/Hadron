@@ -14,6 +14,13 @@
 //! Secrets boundary: only metadata reaches the chrome; passwords leave Rust only
 //! via explicit `vault_reveal` or injected straight into the page by `vault_fill`.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -509,8 +516,10 @@ fn decode_key(hex: &str) -> Result<[u8; 32], String> {
     }
     let mut k = [0u8; 32];
     for (i, slot) in k.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| "bad key hex".to_string())?;
+        // `get`, not a slice: 64 bytes that aren't all ASCII would cut a
+        // character in half and abort instead of failing.
+        let pair = hex.get(i * 2..i * 2 + 2).ok_or("bad key hex")?;
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| "bad key hex".to_string())?;
     }
     Ok(k)
 }

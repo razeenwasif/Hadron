@@ -8,6 +8,13 @@
 //! can't exhaust memory — but the cap can be generous now that a byte costs a
 //! byte (see MAX_PDF_BYTES).
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -187,7 +194,7 @@ pub(crate) fn file_url_to_path(url: &str) -> String {
     }
     // `/C:/…` → `C:/…` (Windows drive paths).
     let b = p.as_bytes();
-    if b.len() > 2 && b[0] == b'/' && b[2] == b':' {
+    if b.first() == Some(&b'/') && b.get(2) == Some(&b':') {
         p.remove(0);
     }
     p.replace("%20", " ")
@@ -609,4 +616,26 @@ pub fn pdf_publish_text(
 #[tauri::command]
 pub fn pdf_docs(store: tauri::State<'_, PdfStore>) -> Vec<PdfDoc> {
     store.list()
+}
+
+#[cfg(test)]
+mod hostile_input {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "report (final) 2026.pdf",
+        "../../etc/passwd",
+        "C:\\Users\\me\\..\\secret.pdf",
+        ".hidden",
+        "日本語のファイル名.PDF",
+    ];
+
+    #[test]
+    fn a_hostile_file_name_stays_one_safe_component() {
+        crate::hostile::survives("pdf file name", SAMPLES, |name| {
+            let safe = sanitize(name);
+            assert!(!safe.contains('/') && !safe.contains('\\'), "{safe:?}");
+            assert!(safe != ".." && safe != ".", "{safe:?}");
+        });
+    }
 }

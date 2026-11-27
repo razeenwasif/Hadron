@@ -20,6 +20,13 @@
 //!
 //! Plain `std` sockets on a blocking thread, so this adds no dependency.
 
+// This module reads what a page, a model or another process wrote, and the
+// release build aborts on a panic. Slicing or indexing by a number that might
+// not be a character boundary, or might be past the end, is how that has
+// happened: here it doesn't compile under clippy. Use `get`, and say what a
+// miss means. (Tests may index what they built themselves.)
+#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing))]
+
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -94,7 +101,7 @@ pub fn page_context(
 
 fn cap_chars(s: &str, n: usize) -> String {
     match s.char_indices().nth(n) {
-        Some((at, _)) => s[..at].to_string(),
+        Some((at, _)) => s.get(..at).unwrap_or(s).to_string(),
         None => s.to_string(),
     }
 }
@@ -597,14 +604,19 @@ pub async fn fairy_ask(
             // in her own voice (her window does, and stays quiet if she's muted).
             "speak": true,
         });
-        if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            ask["model"] = serde_json::json!(m);
-        }
-        if let Some(e) = effort.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            ask["effort"] = serde_json::json!(e);
-        }
-        if let Some((socket, token)) = grant {
-            ask["tools"] = serde_json::json!({ "socket": socket, "token": token });
+        if let Some(fields) = ask.as_object_mut() {
+            if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                fields.insert("model".into(), serde_json::json!(m));
+            }
+            if let Some(e) = effort.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                fields.insert("effort".into(), serde_json::json!(e));
+            }
+            if let Some((socket, token)) = grant {
+                fields.insert(
+                    "tools".into(),
+                    serde_json::json!({ "socket": socket, "token": token }),
+                );
+            }
         }
         let text = tauri::async_runtime::spawn_blocking(move || {
             let mut conn = link::connect(true)?;
@@ -834,5 +846,28 @@ mod tests {
             "{text}"
         );
         assert!(!seen.is_empty());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod hostile_input {
+    use super::tools::check;
+
+    const SAMPLES: &[&str] = &[
+        "{\"id\":1,\"token\":\"0123456789abcdef\",\"tool\":\"read\",\"args\":{\"tab\":3}}",
+        "{\"id\":\"x\",\"token\":[\"a\"],\"tool\":\"click\",\"args\":{\"ref\":\"7:e3\",\"text\":null}}",
+        "{\"token\":\"\",\"tool\":\"run_shell\",\"args\":[1,2,3]}",
+    ];
+
+    #[test]
+    fn a_hostile_tool_call_is_refused_not_crashed_on() {
+        crate::hostile::survives("fairy tool call", SAMPLES, |line| {
+            if let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) {
+                // No key is current here, so nothing may get through.
+                assert!(check(&msg).is_err());
+            }
+            let odd = serde_json::json!({ "token": line, "tool": line, "args": line });
+            assert!(check(&odd).is_err());
+        });
     }
 }
