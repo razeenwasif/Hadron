@@ -52,7 +52,15 @@ const PANE_HEADERS_KEY = "flux.tachyon.paneHeaders";
 const KEY_HINTS_KEY = "flux.tachyon.keyHints";
 const FONT_SIZE_KEY = "flux.tachyon.fontSize";
 
-type ModalKind = "mission" | "neutrino" | "cheatsheet" | "settings" | "sysmon" | null;
+type ModalKind = "mission" | "neutrino" | "cheatsheet" | "fairy" | "settings" | "sysmon" | null;
+type FairyMsg = { role: "user" | "assistant" | "error"; text: string };
+
+const FAIRY_QUICK: { label: string; prompt: string }[] = [
+  { label: "Explain this", prompt: "Explain what's on my screen." },
+  { label: "Why did it fail?", prompt: "Why did the last command fail, and how do I fix it?" },
+  { label: "Fix it", prompt: "How do I fix this? Give me the commands to run." },
+  { label: "Summarize", prompt: "Summarize the last command's output: what matters in it?" },
+];
 
 const STATE_RANK: Record<ProgramState, number> = {
   blocked: 5,
@@ -243,6 +251,9 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   const [missionFilter, setMissionFilter] = createSignal<"all" | "working" | "attention">("all");
   const [missionPreview, setMissionPreview] = createSignal("");
   const [neutrinoOut, setNeutrinoOut] = createSignal("");
+  const [fairyMsgs, setFairyMsgs] = createSignal<FairyMsg[]>([]);
+  const [fairyInput, setFairyInput] = createSignal("");
+  const [fairyBusy, setFairyBusy] = createSignal(false);
   const [nowSec, setNowSec] = createSignal<number>(Math.floor(Date.now() / 1000));
 
   const [renaming, setRenaming] = createSignal<{ hostAlias: string; kind: "session" | "window"; id: string } | null>(null);
@@ -263,6 +274,17 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   const blockSessions = new Map<string, number>();
   let nextSubSession = 0xe000_0000 + ((props.tabId & 0xffff) << 8);
   let disposed = false;
+  let fairyGen = 0;
+
+  const togglePanel = (kind: Exclude<ModalKind, null>) => {
+    setModal((cur) => {
+      const next = cur === kind ? null : kind;
+      if (next === "sysmon") {
+        localStorage.setItem("flux.sysmon", "1");
+      }
+      return next;
+    });
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -613,62 +635,119 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
     }, 350);
   };
 
+  const askFairy = async (question: string) => {
+    const q = question.trim();
+    if (!q) return;
+    const gen = ++fairyGen;
+    setFairyBusy(true);
+    setFairyMsgs((prev) => [...prev, { role: "user", text: q }, { role: "assistant", text: "…" }]);
+    const updateLast = (msg: FairyMsg) => {
+      if (disposed || gen !== fairyGen) return;
+      setFairyMsgs((prev) => (prev.length ? [...prev.slice(0, -1), msg] : [msg]));
+    };
+
+    try {
+      const bid = activeBlockId();
+      const cap = bid ? await tachyonCapture(host(), bid, 80, false).catch(() => "") : "";
+      const tail = cap.trim().slice(-4000);
+      const blk = bid ? blocksById().get(bid) : undefined;
+      const prompt = tail
+        ? `Terminal context (${hostLabel(host())}${blk?.cwd ? ` · ${shortCwd(blk.cwd)}` : ""}):\n\`\`\`\n${tail}\n\`\`\`\n\n${q}`
+        : q;
+      const { fairyAsk } = await import("./fairy");
+      const r = await fairyAsk(prompt, null, (soFar) => {
+        if (soFar) updateLast({ role: "assistant", text: soFar });
+      });
+      updateLast({ role: "assistant", text: r.text.trim() || "(no response)" });
+    } catch (err) {
+      updateLast({ role: "error", text: String(err) });
+    } finally {
+      if (!disposed && gen === fairyGen) setFairyBusy(false);
+    }
+  };
+
+  const stopFairy = () => {
+    fairyGen++;
+    setFairyBusy(false);
+    void import("./fairy").then((m) => m.fairyStop()).catch(() => {});
+  };
+
+  const resetFairy = () => {
+    fairyGen++;
+    setFairyBusy(false);
+    setFairyMsgs([]);
+    void import("./fairy").then((m) => m.fairyNew()).catch(() => {});
+  };
+
   const runActionById = (id: string) => {
-    setModal(null);
     switch (id) {
       case "new-window":
+        setModal(null);
         if (activeSessionId()) void newWindowInSession(host(), activeSessionId()!);
         else void newSessionOn(host());
         break;
       case "new-session":
+        setModal(null);
         void newSessionOn(host());
         break;
       case "close-pane":
+        setModal(null);
         if (activeBlockId() && leafCount() > 1) void killTarget(host(), "block", activeBlockId()!);
         break;
       case "split-right":
+        setModal(null);
         void splitActive("right");
         break;
       case "split-down":
+        setModal(null);
         void splitActive("down");
         break;
       case "zoom":
+        setModal(null);
         if (leafCount() > 1) setZoomed((z) => !z);
         break;
       case "mission":
-        setModal("mission");
+        togglePanel("mission");
         break;
       case "neutrino":
-        setModal("neutrino");
+        togglePanel("neutrino");
         break;
       case "sysmon":
-        setModal("sysmon");
+        togglePanel("sysmon");
         break;
       case "fairy":
-        props.onToggleAgent?.();
+        togglePanel("fairy");
         break;
       case "rewind":
+        setModal(null);
         setDrawerTab("rewind");
         setDrawerOpen(true);
         break;
       case "receipts":
+        setModal(null);
         setDrawerTab("receipts");
         setDrawerOpen(true);
         break;
       case "find":
+        setModal(null);
         setFindOpen(true);
         void runFind();
         break;
       case "copy-output":
+        setModal(null);
         void copyCommandOutput();
         break;
       case "prev-cmd":
+        setModal(null);
         showToast("Use ⌘↑ in shell to jump prompts");
         break;
     }
   };
 
   const handleWorkspaceKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    const inInput = tag === "INPUT" || tag === "TEXTAREA";
+
     if (e.key === "Escape") {
       if (modal()) {
         e.preventDefault();
@@ -694,13 +773,14 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
     }
     if (!e.metaKey || e.ctrlKey) return;
     const k = e.key.toLowerCase();
+    if (inInput && !(e.altKey && k === "i")) return;
     if (e.altKey) {
       if (k === "i") {
         e.preventDefault();
-        props.onToggleAgent?.();
+        togglePanel("fairy");
       } else if (k === "u") {
         e.preventDefault();
-        setModal((m) => (m === "sysmon" ? null : "sysmon"));
+        togglePanel("sysmon");
       } else if (k === "o") {
         e.preventDefault();
         void copyCommandOutput();
@@ -717,10 +797,10 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
         void splitActive("down");
       } else if (k === "a") {
         e.preventDefault();
-        setModal((m) => (m === "mission" ? null : "mission"));
+        togglePanel("mission");
       } else if (k === "n") {
         e.preventDefault();
-        setModal((m) => (m === "neutrino" ? null : "neutrino"));
+        togglePanel("neutrino");
       } else if (e.key === "Enter" && leafCount() > 1) {
         e.preventDefault();
         setZoomed((z) => !z);
@@ -732,10 +812,10 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
       void splitActive("right");
     } else if (k === "/") {
       e.preventDefault();
-      setModal((m) => (m === "cheatsheet" ? null : "cheatsheet"));
+      togglePanel("cheatsheet");
     } else if (k === ",") {
       e.preventDefault();
-      setModal((m) => (m === "settings" ? null : "settings"));
+      togglePanel("settings");
     } else if (k === "f") {
       e.preventDefault();
       setFindOpen((f) => !f);
@@ -814,7 +894,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   host={host()}
                   blockId={id}
                   session={sessionForBlock(id, id === firstId)}
-                  active={props.active && props.visible && activeBlockId() === id && !modal()}
+                  active={props.active && props.visible && activeBlockId() === id}
                   visible={props.visible}
                   background={!multi() && !props.tiled}
                   onFocusBlock={focusBlock}
@@ -903,7 +983,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{ "tw-sym-btn": true, active: modal() === "cheatsheet" }}
                   title="Shortcuts & commands (⌘/)"
                   aria-label="Shortcuts"
-                  onClick={() => setModal((m) => (m === "cheatsheet" ? null : "cheatsheet"))}
+                  onClick={() => togglePanel("cheatsheet")}
                 >
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
                     <path d="M5.5 3v10M10.5 3v10M3 5.5h10M3 10.5h10" />
@@ -1166,7 +1246,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 type="button"
                 class="tw-agents-head"
                 title="Open Agent Mission Control (⌘⇧A)"
-                onClick={() => setModal("mission")}
+                onClick={() => togglePanel("mission")}
               >
                 <span>LIVE AGENTS</span>
                 <span class="tw-count-pill">{liveAgents().length}</span>
@@ -1227,7 +1307,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 <button
                   type="button"
                   class="tw-util-row"
-                  onClick={() => setModal((m) => (m === "settings" ? null : "settings"))}
+                  onClick={() => togglePanel("settings")}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
                     <circle cx="12" cy="12" r="3" />
@@ -1240,7 +1320,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 <button
                   type="button"
                   class="tw-util-row"
-                  onClick={() => setModal((m) => (m === "cheatsheet" ? null : "cheatsheet"))}
+                  onClick={() => togglePanel("cheatsheet")}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
                     <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
@@ -1257,7 +1337,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{ "tw-dock-btn": true, active: modal() === "mission" }}
                   title="Agent Mission Control (⌘⇧A)"
                   aria-label="Agent Mission Control"
-                  onClick={() => setModal((m) => (m === "mission" ? null : "mission"))}
+                  onClick={() => togglePanel("mission")}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 13h16M7 13l2-6h6l2 6M8 13v4M16 13v4M10 17h4" />
@@ -1268,7 +1348,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{ "tw-dock-btn": true, active: modal() === "neutrino" }}
                   title="Neutrino (⌘⇧N)"
                   aria-label="Neutrino"
-                  onClick={() => setModal((m) => (m === "neutrino" ? null : "neutrino"))}
+                  onClick={() => togglePanel("neutrino")}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 16V8l6.5 8V8M14 8v8h6" />
@@ -1279,7 +1359,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{ "tw-dock-btn": true, active: modal() === "cheatsheet" }}
                   title="Cheatsheet & Shortcuts (⌘/)"
                   aria-label="Cheatsheet"
-                  onClick={() => setModal((m) => (m === "cheatsheet" ? null : "cheatsheet"))}
+                  onClick={() => togglePanel("cheatsheet")}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M9.5 9.2a2.6 2.6 0 1 1 3.7 2.4c-.9.4-1.2 1-1.2 2v.4M12 17.5h.01" />
@@ -1288,10 +1368,10 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 </button>
                 <button
                   type="button"
-                  class="tw-dock-btn"
+                  classList={{ "tw-dock-btn": true, active: modal() === "fairy" }}
                   title="Fairy (⌥⌘I)"
                   aria-label="Fairy"
-                  onClick={() => props.onToggleAgent?.()}
+                  onClick={() => togglePanel("fairy")}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
                     <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" />
@@ -1302,7 +1382,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   classList={{ "tw-dock-btn": true, active: modal() === "sysmon" }}
                   title="System Monitor (⌥⌘U)"
                   aria-label="System Monitor"
-                  onClick={() => setModal((m) => (m === "sysmon" ? null : "sysmon"))}
+                  onClick={() => togglePanel("sysmon")}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 13v-2M5 12a7 7 0 1 1 14 0M12 13l3.5-3.5" />
@@ -1440,27 +1520,45 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
           </Show>
 
           <Show when={modal()}>
-            {(m) => (
-              <div class="tw-modal-backdrop" onClick={() => setModal(null)}>
-                <div class="tw-modal" onClick={(e) => e.stopPropagation()}>
-                  <div class="tw-modal-head">
-                    <span>
-                      {m() === "mission"
-                        ? "Agent Mission Control"
-                        : m() === "neutrino"
-                          ? "Neutrino"
-                          : m() === "cheatsheet"
-                            ? "Tachyon Shortcuts"
-                            : m() === "sysmon"
-                              ? "System Monitor"
-                              : "Tachyon Settings"}
-                    </span>
-                    <button type="button" class="tw-mini-op" onClick={() => setModal(null)}>
-                      ×
-                    </button>
+            {(m) => {
+              const title = () =>
+                m() === "mission"
+                  ? "Agent Mission Control"
+                  : m() === "neutrino"
+                    ? "Neutrino"
+                    : m() === "cheatsheet"
+                      ? "Tachyon Shortcuts"
+                      : m() === "fairy"
+                        ? "Fairy"
+                        : m() === "sysmon"
+                          ? "System Monitor"
+                          : "Tachyon Settings";
+              return (
+                <div
+                  classList={{
+                    "tw-corner-card": true,
+                    wide: m() === "cheatsheet" || m() === "mission",
+                    compact: m() === "settings" || m() === "sysmon",
+                    "above-drawer": drawerOpen(),
+                  }}
+                  role="dialog"
+                  aria-label={title()}
+                >
+                  <div class="tw-card-head">
+                    <span>{title()}</span>
+                    <div class="tw-card-head-actions">
+                      <Show when={m() === "fairy"}>
+                        <button type="button" class="tw-btn" onClick={() => void resetFairy()}>
+                          New
+                        </button>
+                      </Show>
+                      <button type="button" class="tw-mini-op" title="Close (Esc)" onClick={() => setModal(null)}>
+                        ×
+                      </button>
+                    </div>
                   </div>
 
-                  <div class="tw-modal-body">
+                  <div class="tw-card-body">
                     <Show when={m() === "mission"}>
                       <div class="tw-tabs">
                         {(["all", "working", "attention"] as const).map((f) => (
@@ -1558,6 +1656,73 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                       </div>
                     </Show>
 
+                    <Show when={m() === "fairy"}>
+                      <div class="tw-fairy-quick">
+                        <For each={FAIRY_QUICK}>
+                          {(q) => (
+                            <button
+                              type="button"
+                              class="tw-btn"
+                              disabled={fairyBusy()}
+                              onClick={() => void askFairy(q.prompt)}
+                            >
+                              {q.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                      <div class="tw-fairy-feed">
+                        <For
+                          each={fairyMsgs()}
+                          fallback={
+                            <div class="tw-empty">
+                              Ask Fairy about this terminal — your active pane output is attached automatically.
+                            </div>
+                          }
+                        >
+                          {(msg) => <div class={`tw-fairy-msg ${msg.role}`}>{msg.text}</div>}
+                        </For>
+                      </div>
+                      <div class="tw-fairy-composer">
+                        <input
+                          class="tw-fairy-input"
+                          placeholder="Ask Fairy about this terminal…"
+                          value={fairyInput()}
+                          autofocus
+                          onInput={(e) => setFairyInput(e.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              const q = fairyInput();
+                              setFairyInput("");
+                              void askFairy(q);
+                            }
+                          }}
+                        />
+                        <Show
+                          when={fairyBusy()}
+                          fallback={
+                            <button
+                              type="button"
+                              class="tw-btn active"
+                              disabled={!fairyInput().trim()}
+                              onClick={() => {
+                                const q = fairyInput();
+                                setFairyInput("");
+                                void askFairy(q);
+                              }}
+                            >
+                              Ask
+                            </button>
+                          }
+                        >
+                          <button type="button" class="tw-btn active" onClick={stopFairy}>
+                            Stop
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
+
                     <Show when={m() === "settings"}>
                       <div class="tw-setting-row">
                         <span>Terminal font size (applies to new panes)</span>
@@ -1624,9 +1789,11 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                     </Show>
 
                     <Show when={m() === "sysmon"}>
-                      <Suspense fallback={<div class="tw-empty">Loading system monitor…</div>}>
-                        <SysMonitor />
-                      </Suspense>
+                      <div class="tw-sysmon-wrap">
+                        <Suspense fallback={<div class="tw-empty">Loading system monitor…</div>}>
+                          <SysMonitor />
+                        </Suspense>
+                      </div>
                       <Show when={props.onNavigate}>
                         <div class="tw-tabs">
                           <button
@@ -1644,8 +1811,8 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                     </Show>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
           </Show>
         </div>
       </div>
