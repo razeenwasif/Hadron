@@ -407,6 +407,8 @@ const ContentArea: Component<{
                     active={activeTab()?.id === id}
                     visible={termSlot(id) != null}
                     tiled={panes() != null}
+                    onToggleAgent={props.onToggleAgent}
+                    onNavigate={props.onNavigate}
                   />
                 </Suspense>
               </div>

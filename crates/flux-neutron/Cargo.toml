@@ -9,11 +9,11 @@ description = "Headless Neutron file engine, fuzzy finder, archives, and SFTP/FT
 workspace = true
 
 [dependencies]
-neutron-core = { git = "https://github.com/razeenwasif/Neutron.git", rev = "3f4bd960c703688fef20beb8fd5f2d5e1dc6b452" }
-neutron-shell = { git = "https://github.com/razeenwasif/Neutron.git", rev = "3f4bd960c703688fef20beb8fd5f2d5e1dc6b452" }
-neutron-fuzzy = { git = "https://github.com/razeenwasif/Neutron.git", rev = "3f4bd960c703688fef20beb8fd5f2d5e1dc6b452" }
-neutron-archive = { git = "https://github.com/razeenwasif/Neutron.git", rev = "3f4bd960c703688fef20beb8fd5f2d5e1dc6b452" }
-neutron-remote = { git = "https://github.com/razeenwasif/Neutron.git", rev = "3f4bd960c703688fef20beb8fd5f2d5e1dc6b452" }
+neutron-core = { git = "https://github.com/razeenwasif/Neutron.git", rev = "ff2d4340dec718e02da69bf80808e201af37d67e" }
+neutron-shell = { git = "https://github.com/razeenwasif/Neutron.git", rev = "ff2d4340dec718e02da69bf80808e201af37d67e" }
+neutron-fuzzy = { git = "https://github.com/razeenwasif/Neutron.git", rev = "ff2d4340dec718e02da69bf80808e201af37d67e" }
+neutron-archive = { git = "https://github.com/razeenwasif/Neutron.git", rev = "ff2d4340dec718e02da69bf80808e201af37d67e" }
+neutron-remote = { git = "https://github.com/razeenwasif/Neutron.git", rev = "ff2d4340dec718e02da69bf80808e201af37d67e" }
 serde.workspace = true
 serde_json.workspace = true
 parking_lot.workspace = true

@@ -1215,7 +1215,9 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
         <Show when={showSidebar()}>
           <aside class="nv-side">
             <div class="nv-brand-card">
-              <img class="nv-brand-icon" src="/app-neutron.png" alt="Neutron" />
+              <span class="nv-brand-tile">
+                <img class="nv-brand-icon" src="/app-neutron.png" alt="Neutron" />
+              </span>
               <div class="nv-brand-meta">
                 <span class="nv-brand-title">Neutron</span>
                 <span class="nv-brand-sub">files &amp; servers</span>
@@ -1321,9 +1323,9 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               setStatusNote(`Copied ${paths.length} item(s)`);
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="11" height="11" rx="2" />
-              <path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
             </svg>
             <span>Copy</span>
           </button>
@@ -1340,10 +1342,12 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               setStatusNote(`Cut ${paths.length} item(s)`);
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="6.5" cy="17.5" r="2.75" />
-              <circle cx="17.5" cy="17.5" r="2.75" />
-              <path d="M8.5 15.5 18 4M15.5 15.5 6 4" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="6" cy="6" r="3" />
+              <path d="M8.12 8.12 12 12" />
+              <path d="M20 4 8.12 15.88" />
+              <circle cx="6" cy="18" r="3" />
+              <path d="M14.8 14.8 20 20" />
             </svg>
             <span>Cut</span>
           </button>
@@ -1355,10 +1359,12 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             title="Paste clipboard (⌘V)"
             onClick={() => void performPaste()}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="5" y="4.5" width="14" height="16.5" rx="2" />
-              <path d="M9 4.5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5H9V4.5Z" />
-              <path d="M9.5 11.5h5M9.5 15.5h5" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 14h10" />
+              <path d="M16 4h2a2 2 0 0 1 2 2v1.344" />
+              <path d="m17 18 4-4-4-4" />
+              <path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113" />
+              <rect x="8" y="2" width="8" height="4" rx="1" />
             </svg>
             <span>Paste</span>
           </button>
@@ -1386,9 +1392,10 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               }
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />
+              <path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z" />
+              <path d="m15 5 3 3" />
             </svg>
             <span>Rename</span>
           </button>
@@ -1400,9 +1407,12 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             title="Move to Trash (⌘⌫)"
             onClick={() => void performTrash([...selected()])}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 7h16M9.5 3.5h5M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7" />
-              <path d="M10 11v6M14 11v6" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18" />
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+              <line x1="10" x2="10" y1="11" y2="17" />
+              <line x1="14" x2="14" y1="11" y2="17" />
             </svg>
             <span>Trash</span>
           </button>
@@ -1414,9 +1424,10 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             title="New Folder"
             onClick={() => setPromptState({ mode: "mkdir", label: "New Folder", value: "" })}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 6.5A2 2 0 0 1 5 4.5h4.2l2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z" />
-              <path d="M12 10.5v5M9.5 13h5" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10v6" />
+              <path d="M9 13h6" />
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
             </svg>
             <span>Folder</span>
           </button>
@@ -1439,9 +1450,11 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                 .catch((e) => setErr(String(e)));
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
-              <path d="M12 4v11m0 0-4-4m4 4 4-4" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22v-9" />
+              <path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.655 1.655 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z" />
+              <path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13" />
+              <path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.636 1.636 0 0 0 1.63 0z" />
             </svg>
             <span>Extract</span>
           </button>
@@ -1462,9 +1475,13 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                 .catch((e) => setErr(String(e)));
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="4" y="4" width="16" height="16" rx="2.5" />
-              <path d="M12 15.5V8.5m0 0-3 3m3-3 3 3" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 12v-1" />
+              <path d="M10 18v-2" />
+              <path d="M10 7V6" />
+              <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+              <path d="M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01" />
+              <circle cx="10" cy="20" r="2" />
             </svg>
             <span>Zip</span>
           </button>
