@@ -96,6 +96,7 @@ same commit as the code (docs-before-commit policy). Pair file: `BACKLOG.md`
 - Onyx, Scroll, LazyGit and Tuxedo from the terminal-apps rail. Entries still as they were added go; one you renamed or pointed elsewhere stays. Flux still reads the Onyx vault.
 
 ### Security
+- Patched `cookie` (`0.18.1` → `0.18.3`, `RUSTSEC-2026-0594`) and `url` (`2.5.8` → `2.5.9`, `RUSTSEC-2026-0592`) in `Cargo.lock`, and reviewed and version-pinned the 14 upstream `Neutron` crate advisories (`zip 6.0.0`, `russh 0.63.3`) in `scripts/advisories-allow.json` until `2027-01-15` [#229].
 - Hardening, phase 0 (the Flux Hardening Plan's first step):
   - **Dependencies** [#226]. The TLS stack is current (`rustls` 0.23.46, `rustls-webpki` 0.103.17, `webpki-roots` 1.0.12), which closes four `rustls` advisories on the updater, mail and fetch paths; `tokio` 1.54, `rustix` 1.1.6, `anyhow` and `event-listener` too. The vault's import reads archives with `zip` 9. `vite` 6.4.6 and `vitest` 4.1.12.
   - **An advisory gate.** `npm run advisories` (`scripts/advisories.mjs`) looks every locked crate and npm package up in the OSV database and fails on an advisory nobody has reviewed. The ones that can't be fixed yet are in `scripts/advisories-allow.json`, each with its reason and a date to look again, after which it stops counting. A new workflow runs it on every push and every night, since a new advisory arrives without a push.

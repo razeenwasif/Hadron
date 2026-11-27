@@ -49,6 +49,118 @@
   },
   {
     "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "GHSA-8hxf-qr8p-62x4",
+    "reason": "zip 6.0.0 comes from neutron-archive in the upstream Neutron repo, which compiles zip with default-features = false and features = [\"deflate\"] only (aes-crypto is disabled). Upgrading to zip 9.0.5+ requires a breaking bump in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "GHSA-9hj8-73fh-9963",
+    "reason": "zip 6.0.0 from neutron-archive enables only deflate (default-features = false), so legacy Shrink/Reduce/Implode decoders are not compiled in. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "GHSA-q7v9-x93c-xqv3",
+    "reason": "neutron-archive/src/extract.rs iterates by_index manually and writes regular files via safe_join; it never calls ZipArchive::extract or creates symlinks. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "RUSTSEC-2026-0367",
+    "reason": "neutron-archive/src/extract.rs never calls ZipArchive::extract and never applies Unix permission/SUID/SGID modes from archive headers. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "RUSTSEC-2026-0368",
+    "reason": "neutron-archive/src/extract.rs never calls ZipArchive::extract, never creates symlinks, and enforces safe_join on every entry path. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "RUSTSEC-2026-0369",
+    "reason": "neutron-archive/src/extract.rs never calls ZipStreamReader::extract or ZipArchive::extract, never creates symlinks, and never writes Unix modes. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "zip",
+    "version": "6.0.0",
+    "id": "GHSA-m665-v7pm-7grj",
+    "reason": "neutron-archive/src/extract.rs never calls ZipArchive::extract, extracts only on explicit user action, and confines every path through safe_join so dual-header entries cannot escape the destination directory. Tracked for a zip 9.0.5+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-4wc5-f2rc-q74m",
+    "reason": "russh 0.63.3 comes from neutron-remote in the upstream Neutron repo, which is an SFTP client using AgentClient and never runs an SSH agent server. Tracked for a russh 0.65.1+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-9wfm-jcj8-jfv9",
+    "reason": "Same as GHSA-4wc5-f2rc-q74m: neutron-remote is client-only and never runs an SSH agent server.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-j7h2-66j4-ghjf",
+    "reason": "neutron-remote never runs an SSH server in production (russh server is dev-dependency test code only). Tracked for a russh 0.65.1+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-vp5q-ff62-jwqv",
+    "reason": "Same as GHSA-4wc5-f2rc-q74m: neutron-remote is client-only and never runs an SSH agent server.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-9264-jvgf-6w2f",
+    "reason": "neutron-remote/src/sftp.rs implements only russh::client::Handler::check_server_key and does not override kex_done, so no shared secret is exposed before host-key verification. Tracked for a russh 0.65.1+ upgrade in Neutron.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-4p9f-7p9m-5vfg",
+    "reason": "Reachable only when connecting to a hostile SFTP server explicitly configured by the user in Neutron sites.json (memory DoS only, host-key pinned on reconnect). Requires a breaking russh 0.63 -> 0.65.1+ bump in the upstream Neutron repo.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
+    "package": "russh",
+    "version": "0.63.3",
+    "id": "GHSA-fw5c-8223-6h42",
+    "reason": "Reachable only against a hostile user-configured SFTP server (channel write hang only, no code execution). Requires a breaking russh 0.63 -> 0.65.1+ bump in the upstream Neutron repo.",
+    "review": "2027-01-15"
+  },
+  {
+    "ecosystem": "crates.io",
     "package": "quick-xml",
     "id": "RUSTSEC-2026-0194",
     "reason": "quick-xml reaches Flux through plist (Tauri reading the app's own property lists) and tauri-winrt-notification (Windows toasts built from Flux's own text). Neither parses XML from a page or the network, and the fix (0.41) is a breaking release those crates haven't taken.",
