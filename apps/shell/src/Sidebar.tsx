@@ -153,6 +153,7 @@ const FindBar = lazy(() => import("./FindBar"));
 const CalendarPop = lazy(() => import("./CalendarPop"));
 const Downloads = lazy(() => import("./Downloads"));
 const VerticalCarousel = lazy(() => import("./VerticalCarousel"));
+const NewSpaceSheet = lazy(() => import("./NewSpaceSheet"));
 
 // The pinned web-app rail folds away like the toolbar and footer (#150), giving
 // its 32px gutter back to the tab list. Persisted, default open. Kept here
@@ -182,6 +183,8 @@ interface SidebarProps {
   onAiSearch: (query: string) => void;
   onSwitchWorkspace: (id: number) => void;
   onNewWorkspace: () => void;
+  newSpaceOpen?: boolean;
+  onCloseNewSpace?: () => void;
   onDeleteWorkspace: (id: number) => void;
   onSendTabToWorkspace: (tabId: number, ws: number) => void;
   onSendGroupToWorkspace: (groupId: number, ws: number) => void;
@@ -2851,6 +2854,17 @@ const Sidebar: Component<SidebarProps> = (props) => {
             onToggleConnect={props.onToggleConnect}
             onToggleAgent={props.onToggleAgent}
             onSleepBackground={props.onSleepBackground}
+          />
+        </Suspense>
+      </Show>
+      <Show when={props.newSpaceOpen && !props.collapsed}>
+        <Suspense>
+          <NewSpaceSheet
+            onClose={() => props.onCloseNewSpace?.()}
+            onCreated={(id) => {
+              props.onCloseNewSpace?.();
+              props.onSwitchWorkspace(id);
+            }}
           />
         </Suspense>
       </Show>

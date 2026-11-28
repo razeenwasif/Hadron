@@ -51,6 +51,8 @@ import {
 import { PAGES } from "./launcherCatalog";
 import { favorites, loadTerminalApps, setTerminalApps, terminalApps, toggleFavorite } from "./launcherData";
 import { latestQuery } from "./latestQuery";
+import { launcherMode } from "./launcherOpen";
+import QuickSearch from "./QuickSearch";
 import Modal from "./Modal";
 import { keyOf } from "./keyLabel";
 import { paletteActions, type PaletteContext } from "./paletteActions";
@@ -122,7 +124,7 @@ const noteWhere = (h: KbHit): string => {
   return [source, folder].filter(Boolean).join(" · ");
 };
 
-const Launcher: Component<{
+type LauncherProps = {
   ctx: PaletteContext;
   /** What the field starts with (">" lists the commands). */
   initial?: string;
@@ -130,7 +132,9 @@ const Launcher: Component<{
   onNavigate: (url: string) => void;
   onAiSearch: (q: string) => void;
   onOpenFiles: () => void;
-}> = (props) => {
+};
+
+const FullLauncher: Component<LauncherProps> = (props) => {
   const [text, setText] = createSignal(props.initial ?? "");
   const parsed = createMemo(() => parseQuery(text()));
   const q = () => parsed().q;
@@ -832,5 +836,11 @@ const Launcher: Component<{
     </Modal>
   );
 };
+
+const Launcher: Component<LauncherProps> = (props) => (
+  <Show when={launcherMode() === "search"} fallback={<FullLauncher {...props} />}>
+    <QuickSearch onClose={props.onClose} />
+  </Show>
+);
 
 export default Launcher;

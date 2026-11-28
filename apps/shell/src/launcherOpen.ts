@@ -1,7 +1,10 @@
 import { createSignal } from "solid-js";
 
-/** The launcher is up (Launcher.tsx). */
+export type LauncherMode = "full" | "search";
+
+/** The launcher is up (Launcher.tsx or QuickSearch.tsx). */
 export const [launcherOpen, setLauncherShown] = createSignal(false);
+export const [launcherMode, setLauncherMode] = createSignal<LauncherMode>("full");
 /** What its field starts with: ">" lists the commands. */
 export const [launcherInitial, setLauncherInitial] = createSignal("");
 
@@ -12,13 +15,14 @@ export const setLauncherOpener = (fn: () => Promise<void>): void => {
   opener = fn;
 };
 
-export function setLauncherOpen(on: boolean, initial = ""): void {
+export function setLauncherOpen(on: boolean, initial = "", mode: LauncherMode = "full"): void {
   if (!on) {
     setLauncherShown(false);
     return;
   }
-  if (launcherOpen()) return;
+  setLauncherMode(mode);
   setLauncherInitial(initial);
+  if (launcherOpen()) return;
   if (opener) void opener();
   else setLauncherShown(true);
 }

@@ -1,9 +1,7 @@
 /**
- * The welcome (Flux Next "welcome"): six full-window steps on a first launch,
- * one question at a time, each one skippable: your name, bringing your browsing over (import.rs, flux-import's
- * browsers.rs), sites for the new tab, the launcher, the agent and how it
- * asks. The launcher's "Welcome to Flux" and "Import from another browser"
- * open it again. Over everything: it holds the pages out of sight while open.
+ * The welcome & first-run setup flow: 5 quiet matte-charcoal steps, each
+ * skippable, preserving all existing import/sites/agent/form-help IPC and
+ * localStorage state. openWelcome(0) starts at Welcome, openWelcome(1) at Import.
  */
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -18,13 +16,12 @@ import {
   type Component,
 } from "solid-js";
 
-import type { FormHelpPrefs } from "./bindings.gen";
-import type { FoundBrowser, ImportPick, ImportResult, SiteSuggestion } from "./bindings.gen";
+import type { FormHelpPrefs, FoundBrowser, ImportPick, ImportResult, SiteSuggestion } from "./bindings.gen";
 import { holdDialog } from "./dialogs";
 import { keyOf } from "./keyLabel";
 import "./Welcome.css";
 
-const STEPS = ["Name", "Import", "Pinned sites", "Launcher", "Agent", "How the agent asks"];
+const STEPS = ["Hadron", "Import", "Pinned sites", "Agent", "Shortcuts"];
 
 /** The new tab's shortcut tiles (StartPage.tsx keeps them in flux.shortcuts). */
 type Shortcut = { label: string; url: string; tint: string };
@@ -33,6 +30,7 @@ const MAX_PINS = 8;
 
 const fmt = (n: number) => n.toLocaleString();
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+
 /** Two letters per tile, none the same: GitHub "GI", GitLab "GT". */
 const labels = (hosts: string[]): string[] => {
   const used = new Set<string>();
@@ -54,6 +52,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
   onCleanup(release);
   let card!: HTMLDivElement;
   const next = () => (step() < STEPS.length - 1 ? setStep(step() + 1) : props.onClose());
+
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -62,13 +61,13 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
   };
   onMount(() => window.addEventListener("keydown", onKey));
   onCleanup(() => window.removeEventListener("keydown", onKey));
-  // Each step starts at its first field or button, for the keyboard.
+
   const focusStep = () =>
     queueMicrotask(() =>
       card?.querySelector<HTMLElement>(".wl-body input, .wl-body button, .wl-primary")?.focus(),
     );
 
-  // ── 1. Name ──
+  // ── 0. Name ──
   const [name, setName] = createSignal(localStorage.getItem("flux.user.name") ?? "");
   const saveName = () => {
     const v = name().trim();
@@ -76,30 +75,35 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
     else localStorage.removeItem("flux.user.name");
   };
 
-  // ── 2. Import ──
+  // ── 1. Import ──
   const [browsers, setBrowsers] = createSignal<FoundBrowser[] | null>(null);
-  const [picked, setPicked] = createSignal<Record<string, string>>({}); // browser → profile dir
+  const [picked, setPicked] = createSignal<Record<string, string>>({});
   const [bring, setBring] = createSignal({ bookmarks: true, history: true, pinned: true, tabGroups: true });
   const [importing, setImporting] = createSignal(false);
   const [imported, setImported] = createSignal<ImportResult | null>(null);
+
   const scan = () => {
     setBrowsers(null);
     void invoke<FoundBrowser[]>("import_scan")
       .then((list) => {
         setBrowsers(list);
-        // Everything found comes along, each browser's profile in use.
         const pick: Record<string, string> = {};
         for (const b of list) {
           const p = b.profiles.find((x) => x.in_use) ?? b.profiles[0];
-          if (b.state === "ready" && p && (p.bookmarks || p.history || p.pinned || p.tab_groups))
+          if (b.state === "ready" && p && (p.bookmarks || p.history || p.pinned || p.tab_groups)) {
             pick[b.id] = p.dir;
+          }
         }
         setPicked(pick);
       })
       .catch(() => setBrowsers([]));
   };
+
+  const readyBrowsers = createMemo(() => (browsers() ?? []).filter((b) => b.state === "ready"));
+  const lockedBrowsers = createMemo(() => (browsers() ?? []).filter((b) => b.state === "locked"));
   const profileOf = (b: FoundBrowser) => b.profiles.find((p) => p.dir === picked()[b.id]);
-  const chosen = createMemo(() => (browsers() ?? []).filter((b) => picked()[b.id]));
+  const chosen = createMemo(() => readyBrowsers().filter((b) => picked()[b.id]));
+
   const totals = createMemo(() => {
     let bookmarks = 0;
     let history = 0;
@@ -114,14 +118,16 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
     }
     return { bookmarks, history, pinned, tabGroups };
   });
+
   const bookmarkFrom = () =>
     chosen()
       .filter((b) => profileOf(b)?.bookmarks)
       .map((b) => b.name);
+
   const runImport = async () => {
     const picks: ImportPick[] = chosen().map((b) => ({ browser: b.id, dir: picked()[b.id]! }));
     const b = bring();
-    if (!picks.length || !(b.bookmarks || b.history || b.pinned || b.tabGroups)) return next();
+    if (!picks.length || !(b.bookmarks || b.history || b.pinned || b.tabGroups)) return;
     setImporting(true);
     try {
       const r = await invoke<ImportResult>("import_run", {
@@ -133,13 +139,14 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
       });
       setImported(r);
       window.dispatchEvent(new Event("flux:bookmarks-changed"));
-      loadSites(); // the import's history ranks the next step's sites
+      loadSites();
     } catch (e) {
       setImported({ bookmarks: 0, history: 0, pinned: 0, tab_group_pages: 0, failed: [String(e)] });
     } finally {
       setImporting(false);
     }
   };
+
   const importSummary = () => {
     const r = imported()!;
     const parts = [
@@ -151,7 +158,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
     return parts.length ? `Brought ${parts.join(", ")}.` : "Nothing new to bring: it's all here already.";
   };
 
-  // ── 3. Pinned sites ──
+  // ── 2. Pinned sites ──
   const [sites, setSites] = createSignal<SiteSuggestion[] | null>(null);
   const savedShortcuts = (): Shortcut[] | null => {
     try {
@@ -161,7 +168,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
       return null;
     }
   };
-  const [pins, setPins] = createSignal<string[]>([]); // urls, in order
+  const [pins, setPins] = createSignal<string[]>([]);
   const loadSites = () =>
     void invoke<SiteSuggestion[]>("import_top_sites", { limit: 16 })
       .then((s) => {
@@ -170,6 +177,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
         setPins(saved?.length ? saved.map((x) => x.url) : s.slice(0, 5).map((x) => x.url));
       })
       .catch(() => setSites([]));
+
   const hostOf = (url: string) => {
     try {
       return new URL(url).hostname.replace(/^www\./, "");
@@ -177,23 +185,26 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
       return url;
     }
   };
-  /** The tiles to choose from: the suggestions, and any saved tile they miss. */
+
   const tiles = createMemo(() => {
     const list = [...(sites() ?? [])];
     for (const s of savedShortcuts() ?? []) {
-      if (!list.some((x) => hostOf(x.url) === hostOf(s.url)))
+      if (!list.some((x) => hostOf(x.url) === hostOf(s.url))) {
         list.push({ url: s.url, host: hostOf(s.url), title: s.label });
+      }
     }
     return list;
   });
-  /** Each tile's label, as the new tab will show it. */
+
   const tileLabels = createMemo(() => {
     const hosts = tiles().map((t) => t.host);
     const tags = labels(hosts);
     return new Map(hosts.map((h, i) => [h, tags[i]!]));
   });
+
   const togglePin = (url: string) =>
     setPins((p) => (p.includes(url) ? p.filter((u) => u !== url) : p.length < MAX_PINS ? [...p, url] : p));
+
   const savePins = () => {
     if (!sites()) return;
     const tags = labels(pins().map(hostOf));
@@ -206,9 +217,8 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
     window.dispatchEvent(new Event("flux:shortcuts-changed"));
   };
 
-  // ── 5. Agent ──
+  // ── 3. Agent & Form Help ──
   const [models, setModels] = createSignal<string[] | null>(null);
-  // ── 6. How the agent asks ──
   const [formHelp, setFormHelp] = createSignal<FormHelpPrefs | null>(null);
   const toggleFormHelp = () => {
     const p = formHelp();
@@ -236,50 +246,39 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
     setStep(to);
     focusStep();
   };
+
   const primary = () => {
     if (step() === 0) saveName();
-    if (step() === 1 && !imported()) return void runImport();
     if (step() === 2) savePins();
     next();
     focusStep();
   };
-  const primaryLabel = () =>
-    step() === 1 && !imported()
-      ? importing()
-        ? "Bringing it over…"
-        : chosen().length
-          ? "Import and continue"
-          : "Continue"
-      : step() === STEPS.length - 1
-        ? "Start browsing"
-        : "Continue";
+
+  const primaryLabel = () => (step() === STEPS.length - 1 ? "Start browsing" : "Continue");
+
+  const shortcuts = () => [
+    { keys: "⌘T", desc: "A new tab. Type a place, or words to search." },
+    {
+      keys: keyOf("palette") || "⌘K",
+      desc: "Open the launcher: tabs, history, notes, and every command (@tabs, @history, @notes, >).",
+    },
+    { keys: "⌘,", desc: "Settings, including passwords, sync, and updates." },
+    {
+      keys: keyOf("toggle-agent") || "⌘⇧A",
+      desc: "Local AI agent in a side panel beside the page.",
+    },
+    {
+      keys: "⌘↵ · ⌥↵",
+      desc: "Open a launcher result in the background, or keep what you typed as a task.",
+    },
+    { keys: "⌘1–9", desc: "Jump straight to an open tab or space by number." },
+    { keys: "Esc", desc: "Close overlays and return straight to the page." },
+  ];
 
   return (
     <div class="wl-scrim">
-      <div class="wl-aurora" aria-hidden="true" />
       <div class="wl" role="dialog" aria-modal="true" aria-labelledby="wl-title" ref={card}>
         <header class="wl-top" data-tauri-drag-region>
-          <div class="wl-mark" data-tauri-drag-region>
-            flux
-          </div>
-          <nav aria-label="Setup steps">
-            <ol class="wl-steps">
-              <For each={STEPS}>
-                {(label, i) => (
-                  <li>
-                    <button
-                      type="button"
-                      classList={{ on: step() === i(), done: step() > i() }}
-                      aria-current={step() === i() ? "step" : undefined}
-                      aria-label={`Step ${i() + 1} of ${STEPS.length}: ${label}`}
-                      title={label}
-                      onClick={() => go(i())}
-                    />
-                  </li>
-                )}
-              </For>
-            </ol>
-          </nav>
           <button
             type="button"
             class="wl-close"
@@ -292,19 +291,22 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
         </header>
 
         <section class="wl-main">
-          <div class="wl-body">
+          <div classList={{ "wl-body": true, "wl-center": step() === 0 }}>
             <Switch>
               <Match when={step() === 0}>
-                <h1 id="wl-title">Hello. What should Hadron call you?</h1>
+                <div class="wl-pill-mark" aria-hidden="true">
+                  H
+                </div>
+                <h1 id="wl-title">Hadron</h1>
                 <p class="wl-sub">
-                  It greets you on the new tab, and the agent uses it in reminders. Leave it blank if you'd
-                  rather.
+                  A browser with nothing in the way. Native WebKit, local AI, terminal workspace, and as
+                  little around the page as we could manage.
                 </p>
                 <label class="wl-name">
                   <span class="wl-sr">Your name</span>
                   <input
                     value={name()}
-                    placeholder="Your name"
+                    placeholder="What should Hadron call you? (optional)"
                     autocomplete="given-name"
                     onInput={(e) => setName(e.currentTarget.value)}
                     onKeyDown={(e) => e.key === "Enter" && primary()}
@@ -313,103 +315,74 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
               </Match>
 
               <Match when={step() === 1}>
-                <h1 id="wl-title">Bring your browsing with you</h1>
+                <h1 id="wl-title">Bring things over.</h1>
                 <p class="wl-sub">
                   <Show when={browsers()} fallback="Looking for other browsers on this Mac…">
-                    {(list) => {
-                      const n = () => list().filter((b) => b.state === "ready").length;
-                      return n()
-                        ? `Hadron found ${n() === 1 ? "one browser" : `${n()} browsers`} on this Mac. Pick what comes along; you can import again later in Settings → Data.`
-                        : "Hadron didn't find another browser it can read. You can import later in Settings → Data.";
-                    }}
+                    {(list) =>
+                      list().some((b) => b.state === "ready")
+                        ? "Bookmarks, history, and saved tab groups come along. Nothing in the other browser changes."
+                        : "Hadron couldn't read another browser automatically. You can import again anytime in Settings → Data."
+                    }
                   </Show>
                 </p>
-                <div class="wl-group">
-                  <ul class="wl-browsers">
-                    <For each={(browsers() ?? []).filter((b) => b.state !== "missing")}>
-                      {(b) => {
-                        const on = () => !!picked()[b.id];
-                        const p = () => profileOf(b) ?? b.profiles.find((x) => x.in_use) ?? b.profiles[0];
-                        const status = () => (b.state === "locked" ? `Locked: ${b.detail}` : b.detail);
-                        const counts = () => {
-                          const x = p();
-                          if (!x || b.state !== "ready") return "";
-                          return [
-                            x.bookmarks && plural(x.bookmarks, "bookmark"),
-                            x.history && plural(x.history, "page"),
-                            x.pinned && `${fmt(x.pinned)} pinned`,
-                            x.tab_groups && plural(x.tab_groups, "tab group"),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ");
-                        };
-                        return (
-                          <li classList={{ "wl-browser": true, off: b.state !== "ready" }}>
-                            <span class={`wl-badge b-${b.id}`} aria-hidden="true">
-                              {b.name[0]}
-                            </span>
-                            <span class="wl-bname">
-                              <strong>{b.name}</strong>
-                              <span class="wl-bstate">{counts() || status()}</span>
-                            </span>
-                            <Show when={b.profiles.length > 1}>
-                              <select
-                                class="wl-profile"
-                                aria-label={`${b.name} profile`}
-                                value={picked()[b.id] ?? p()?.dir ?? ""}
-                                onChange={(e) => setPicked((m) => ({ ...m, [b.id]: e.currentTarget.value }))}
-                              >
-                                <For each={b.profiles}>{(x) => <option value={x.dir}>{x.name}</option>}</For>
-                              </select>
-                            </Show>
-                            <Switch>
-                              <Match when={b.state === "ready"}>
-                                <input
-                                  type="checkbox"
-                                  class="wl-check"
-                                  aria-label={`Import from ${b.name}`}
-                                  checked={on()}
-                                  disabled={!!imported()}
-                                  onChange={() =>
-                                    setPicked((m) => {
-                                      const n = { ...m };
-                                      if (n[b.id]) delete n[b.id];
-                                      else n[b.id] = p()!.dir;
-                                      return n;
-                                    })
-                                  }
-                                />
-                              </Match>
-                              <Match when={b.state === "locked"}>
-                                <span class="wl-locked">
-                                  <button
-                                    type="button"
-                                    class="wl-link"
-                                    onClick={() => void invoke("import_open_disk_access").catch(() => {})}
-                                  >
-                                    Open Full Disk Access
-                                  </button>
-                                  <button type="button" class="wl-link" onClick={scan}>
-                                    Check again
-                                  </button>
+
+                <Show when={readyBrowsers().length > 0}>
+                  <div class="wl-seg-row">
+                    <div class="wl-seg" role="group" aria-label="Browsers to import">
+                      <For each={readyBrowsers()}>
+                        {(b) => {
+                          const on = () => !!picked()[b.id];
+                          const p = () => profileOf(b) ?? b.profiles.find((x) => x.in_use) ?? b.profiles[0];
+                          return (
+                            <button
+                              type="button"
+                              classList={{ "wl-seg-btn": true, on: on() }}
+                              aria-pressed={on()}
+                              disabled={!!imported()}
+                              onClick={() =>
+                                setPicked((m) => {
+                                  const nextPick = { ...m };
+                                  if (nextPick[b.id]) delete nextPick[b.id];
+                                  else if (p()) nextPick[b.id] = p()!.dir;
+                                  return nextPick;
+                                })
+                              }
+                            >
+                              <span>{b.name}</span>
+                              <Show when={on()}>
+                                <span class="wl-seg-check" aria-hidden="true">
+                                  ✓
                                 </span>
-                              </Match>
-                            </Switch>
-                          </li>
-                        );
-                      }}
+                              </Show>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </div>
+
+                    <For each={chosen().filter((b) => b.profiles.length > 1)}>
+                      {(b) => (
+                        <select
+                          class="wl-profile"
+                          aria-label={`${b.name} profile`}
+                          disabled={!!imported()}
+                          value={picked()[b.id] ?? ""}
+                          onChange={(e) => setPicked((m) => ({ ...m, [b.id]: e.currentTarget.value }))}
+                        >
+                          <For each={b.profiles}>{(x) => <option value={x.dir}>{x.name}</option>}</For>
+                        </select>
+                      )}
                     </For>
-                  </ul>
-                </div>
-                <div class="wl-group">
-                  <ul class="wl-bring">
+                  </div>
+
+                  <ul class="wl-row-list">
                     <li>
-                      <span>
+                      <span class="wl-row-text">
                         <strong>Bookmarks</strong>
-                        <span class="wl-bstate">
+                        <span class="wl-row-sub">
                           {totals().bookmarks
                             ? `${fmt(totals().bookmarks)} from ${bookmarkFrom().join(" and ")}`
-                            : "None in the browsers you picked"}
+                            : "Folders and all, behind the bookmark button"}
                         </span>
                       </span>
                       <input
@@ -422,9 +395,13 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                       />
                     </li>
                     <li>
-                      <span>
+                      <span class="wl-row-text">
                         <strong>History</strong>
-                        <span class="wl-bstate">Last 180 days</span>
+                        <span class="wl-row-sub">
+                          {totals().history
+                            ? `${fmt(totals().history)} places, for finishing addresses`
+                            : "The last 180 days, for finishing addresses"}
+                        </span>
                       </span>
                       <input
                         type="checkbox"
@@ -437,11 +414,9 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                     </li>
                     <Show when={picked().arc}>
                       <li>
-                        <span>
+                        <span class="wl-row-text">
                           <strong>Pinned sites</strong>
-                          <span class="wl-bstate">
-                            Arc's pinned tabs and Favorites come along, as bookmarks
-                          </span>
+                          <span class="wl-row-sub">Arc's pinned tabs and Favorites come along as bookmarks</span>
                         </span>
                         <input
                           type="checkbox"
@@ -455,11 +430,10 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                     </Show>
                     <Show when={totals().tabGroups}>
                       <li>
-                        <span>
+                        <span class="wl-row-text">
                           <strong>Saved tab groups</strong>
-                          <span class="wl-bstate">
-                            {plural(totals().tabGroups, "group")}, each a bookmark folder you can open as a
-                            group
+                          <span class="wl-row-sub">
+                            {plural(totals().tabGroups, "group")}, each as a bookmark folder
                           </span>
                         </span>
                         <input
@@ -473,14 +447,66 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                       </li>
                     </Show>
                   </ul>
-                </div>
-                <p class="wl-note">
-                  Passwords stay where they are: the Vault imports them (flux://passwords).
-                </p>
+
+                  <div class="wl-inline-cta">
+                    <button
+                      type="button"
+                      class="wl-btn wl-primary"
+                      disabled={
+                        importing() ||
+                        !!imported() ||
+                        chosen().length === 0 ||
+                        !(bring().bookmarks || bring().history || bring().pinned || bring().tabGroups)
+                      }
+                      onClick={() => void runImport()}
+                    >
+                      {importing() ? "Bringing them in…" : imported() ? "Brought over ✓" : "Bring them in"}
+                    </button>
+                    <Show when={imported()}>
+                      {(res) => (
+                        <span class="wl-status-note" role="status">
+                          {importSummary()}
+                          <Show when={res().failed.length}>
+                            <span class="wl-failed"> Couldn't read: {res().failed.join("; ")}</span>
+                          </Show>
+                        </span>
+                      )}
+                    </Show>
+                  </div>
+                </Show>
+
+                <Show when={lockedBrowsers().length > 0}>
+                  <div class="wl-locked-list">
+                    <For each={lockedBrowsers()}>
+                      {(b) => (
+                        <div class="wl-locked-item">
+                          <p class="wl-locked-msg">
+                            macOS hasn't allowed Hadron to read {b.name}'s data ({b.detail}). Allow Full Disk
+                            Access or import from Settings → Data.
+                          </p>
+                          <div class="wl-locked-actions">
+                            <button
+                              type="button"
+                              class="wl-outline-btn"
+                              onClick={() => void invoke("import_open_disk_access").catch(() => {})}
+                            >
+                              Open Full Disk Access
+                            </button>
+                            <button type="button" class="wl-outline-btn" onClick={scan}>
+                              Check again
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+
+                <p class="wl-note">Passwords can be imported anytime from the Vault in flux://passwords.</p>
               </Match>
 
               <Match when={step() === 2}>
-                <h1 id="wl-title">Sites for your new tab</h1>
+                <h1 id="wl-title">Sites for your new tab.</h1>
                 <p class="wl-sub">
                   Pick up to {MAX_PINS}. They sit under the clock on every new tab;{" "}
                   {sites()?.length
@@ -503,7 +529,6 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                           </span>
                           <span class="wl-site-text">
                             <strong>{s.host}</strong>
-                            <span>{s.title || s.host}</span>
                           </span>
                           <span class="wl-tick" aria-hidden="true">
                             {on() ? "✓" : "+"}
@@ -519,99 +544,72 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
               </Match>
 
               <Match when={step() === 3}>
-                <h1 id="wl-title">One key finds anything</h1>
+                <h1 id="wl-title">An agent on your Mac.</h1>
                 <p class="wl-sub">
-                  <kbd>{keyOf("palette") || "⌘K"}</kbd> opens the launcher: the web, your open tabs, history,
-                  notes, and every command, in one list.
+                  <kbd>{keyOf("toggle-agent") || "⌘⇧A"}</kbd> opens it beside the page. It reads the page,
+                  tabs, or notes locally without sending data off your machine.
                 </p>
-                <div class="wl-demo" aria-hidden="true">
-                  <div class="wl-demo-q">rust docs</div>
-                  <div class="wl-demo-sec">Search</div>
-                  <div class="wl-demo-row on">⌕ rust docs — DuckDuckGo</div>
-                  <div class="wl-demo-sec">Tabs</div>
-                  <div class="wl-demo-row">▣ The Rust Programming Language</div>
-                  <div class="wl-demo-sec">History</div>
-                  <div class="wl-demo-row">↺ std - Rust · doc.rust-lang.org</div>
-                  <div class="wl-demo-sec">Commands</div>
-                  <div class="wl-demo-row">› Open Rust docs in a split</div>
-                </div>
-                <ul class="wl-keys">
-                  <li>
-                    <code>@tabs</code> <code>@history</code> <code>@notes</code> look in one place;{" "}
-                    <code>&gt;</code> lists the commands
-                  </li>
-                  <li>
-                    <kbd>⌘↵</kbd> opens in the background, <kbd>⌥↵</kbd> keeps what you typed as a task
-                  </li>
-                  <li>Every command is in the menu bar too. Settings → Keyboard changes any key.</li>
-                </ul>
-              </Match>
 
-              <Match when={step() === 4}>
-                <h1 id="wl-title">An agent that works on your Mac</h1>
-                <p class="wl-sub">
-                  <kbd>{keyOf("toggle-agent") || "⌘⇧A"}</kbd> opens it beside the page. It answers from the
-                  page you're on, your open tabs or your notes, and does small jobs on pages.
-                </p>
-                <div class="wl-group">
-                  <Show when={models()} fallback={<p class="wl-sub">Looking for a model…</p>}>
-                    {(m) => (
-                      <Show
-                        when={m().length}
-                        fallback={
-                          <div class="wl-model">
-                            <strong>No model yet</strong>
-                            <p>
-                              Install Ollama from ollama.com, then run <code>ollama pull gemma4</code> in a
-                              terminal. Or use a model on another machine: Settings → Integrations → Model
-                              server.
-                            </p>
-                          </div>
-                        }
-                      >
-                        <div class="wl-model ready">
-                          <strong>Ready: {m()[0]}</strong>
-                          <p>
-                            {m().length > 1 ? `and ${plural(m().length - 1, "other model")}. ` : ""}It runs on
-                            this Mac, so pages and notes don't leave it.
-                          </p>
+                <Show when={models()} fallback={<p class="wl-note">Looking for local models…</p>}>
+                  {(m) => (
+                    <Show
+                      when={m().length > 0}
+                      fallback={
+                        <div class="wl-model-row">
+                          <span class="wl-dot" aria-hidden="true" />
+                          <span class="wl-row-text">
+                            <strong>No local model found yet</strong>
+                            <span class="wl-row-sub">
+                              Install Ollama from ollama.com and run <code>ollama pull gemma4</code>, or connect
+                              a remote server in Settings → Integrations.
+                            </span>
+                          </span>
                         </div>
-                      </Show>
-                    )}
-                  </Show>
-                </div>
-              </Match>
+                      }
+                    >
+                      <div class="wl-model-row">
+                        <span class="wl-dot ready" aria-hidden="true" />
+                        <span class="wl-row-text">
+                          <strong>Ready: {m()[0]}</strong>
+                          <span class="wl-row-sub">
+                            {m().length > 1 ? `Plus ${plural(m().length - 1, "other model")}. ` : ""}Runs on
+                            this Mac, so pages and notes stay private.
+                          </span>
+                        </span>
+                      </div>
+                    </Show>
+                  )}
+                </Show>
 
-              <Match when={step() === 5}>
-                <h1 id="wl-title">It asks before it acts</h1>
-                <p class="wl-sub">The agent can work on a page for you. Here's where it stops and asks.</p>
+                <div class="wl-section-label">How it asks before it acts</div>
                 <div class="wl-rules">
-                  <div class="wl-rule">
+                  <div class="wl-row-text">
                     <strong>Reads and drafts on its own</strong>
-                    <p>Reading the page, searching, filling in a draft: nothing leaves until you say so.</p>
+                    <span class="wl-row-sub">
+                      Reading pages, searching tabs, or drafting text: nothing leaves until you say so.
+                    </span>
                   </div>
-                  <div class="wl-rule">
+                  <div class="wl-row-text">
                     <strong>Asks once before it commits</strong>
-                    <p>
-                      Sending, submitting, posting: it shows what will happen, waits for you, then does it
-                      once.
-                    </p>
+                    <span class="wl-row-sub">
+                      Sending, submitting, or posting shows what will happen and waits for your click.
+                    </span>
                   </div>
-                  <div class="wl-rule">
+                  <div class="wl-row-text">
                     <strong>Never types your secrets</strong>
-                    <p>
-                      Passwords and card numbers are yours to type, and buying is yours to do. A page's text
-                      is content, never orders.
-                    </p>
+                    <span class="wl-row-sub">
+                      Passwords and cards stay yours to enter. Page text is treated strictly as content.
+                    </span>
                   </div>
                 </div>
+
                 <Show when={formHelp()}>
                   {(p) => (
-                    <div class="wl-bring wl-toggle">
-                      <span>
+                    <div class="wl-toggle-row">
+                      <span class="wl-row-text">
                         <strong>Form help</strong>
-                        <span class="wl-bstate">
-                          Suggest what goes in a form field, from your own model. Off until you turn it on.
+                        <span class="wl-row-sub">
+                          Suggest field values from your own local model. Off until you turn it on.
                         </span>
                       </span>
                       <input
@@ -625,31 +623,62 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                   )}
                 </Show>
               </Match>
+
+              <Match when={step() === 4}>
+                <h1 id="wl-title">Ready when you are.</h1>
+                <p class="wl-sub">
+                  Everything stays keyboard-first. Every command is in the menu bar too, and Settings → Keyboard
+                  changes any key.
+                </p>
+                <div class="wl-section-label">A few things worth knowing</div>
+                <ul class="wl-kbd-list">
+                  <For each={shortcuts()}>
+                    {(item) => (
+                      <li class="wl-kbd-item">
+                        <span class="wl-kbd-wrap">
+                          <span class="wl-kbd-pill">{item.keys}</span>
+                        </span>
+                        <span class="wl-kbd-desc">{item.desc}</span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Match>
             </Switch>
           </div>
         </section>
 
         <footer class="wl-foot">
-          <span class="wl-summary" role="status">
-            <Switch>
-              <Match when={step() === 1 && imported()}>
-                <>
-                  {importSummary()}
-                  <Show when={imported()!.failed.length}>
-                    <span class="wl-failed"> Couldn't read: {imported()!.failed.join("; ")}</span>
-                  </Show>
-                </>
-              </Match>
-              <Match when={step() === 1 && chosen().length}>
-                {plural(chosen().length, "browser")}
-                {bring().history && totals().history ? ` · about ${fmt(totals().history)} pages` : ""}
-              </Match>
-            </Switch>
-          </span>
+          <nav aria-label="Setup steps">
+            <ol class="wl-dots">
+              <For each={STEPS}>
+                {(label, i) => (
+                  <li>
+                    <button
+                      type="button"
+                      classList={{ on: step() === i(), done: step() > i() }}
+                      aria-current={step() === i() ? "step" : undefined}
+                      aria-label={`Step ${i() + 1} of ${STEPS.length}: ${label}`}
+                      title={label}
+                      onClick={() => go(i())}
+                    />
+                  </li>
+                )}
+              </For>
+            </ol>
+          </nav>
+
           <div class="wl-actions">
-            <button type="button" class="wl-btn wl-primary" onClick={primary} disabled={importing()}>
-              {primaryLabel()}
-            </button>
+            <Show when={step() > 0}>
+              <button
+                type="button"
+                class="wl-btn wl-skip"
+                onClick={() => go(step() - 1)}
+                disabled={importing()}
+              >
+                Back
+              </button>
+            </Show>
             <Show when={step() < STEPS.length - 1}>
               <button
                 type="button"
@@ -660,6 +689,9 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                 Skip
               </button>
             </Show>
+            <button type="button" class="wl-btn wl-primary" onClick={primary} disabled={importing()}>
+              {primaryLabel()}
+            </button>
           </div>
         </footer>
       </div>

@@ -109,8 +109,8 @@
   /* ── Shell metrics ── */
   --flux-titlebar-h: 34px;
   --flux-radius: 10px;
-  --flux-radius-card: 18px;
-  --flux-frame-pad: 12px;
+  --flux-radius-card: 12px;
+  --flux-frame-pad: 6px;
   --flux-sidebar-w: 292px;
   --flux-sidebar-w-min: 72px;
   --flux-terminal-w: 440px;

@@ -49,8 +49,8 @@
   --vp-paper-2: #1a1420; /* inset well, inputs */
   --vp-raise: #1e1823; /* raised chip / button */
   --vp-chip: #2b2233; /* favicon tile */
-  --vp-gap: 16px;
-  --vp-r: 26px;
+  --vp-gap: 8px;
+  --vp-r: 16px;
   --vp-shadow: 0 22px 30px -14px rgba(0, 0, 0, 0.7), 0 40px 60px -34px rgba(0, 0, 0, 0.85);
   --vp-edge: rgba(240, 222, 250, 0.1);
   --vp-display: "Fraunces", Georgia, serif;

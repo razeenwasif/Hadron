@@ -11,6 +11,7 @@ import {
 import "./interfacePreferences";
 import {
   launcherInitial,
+  launcherMode,
   launcherOpen,
   setLauncherOpen,
   setLauncherOpener,
@@ -207,7 +208,6 @@ import {
   setMapQuery,
   closeTab,
   reopenClosedTab,
-  createWorkspace,
   activePanel,
   activePanelId,
   activePanelIdB,
@@ -1339,10 +1339,10 @@ const App: Component = () => {
       }
     }
   };
+  const [newSpaceOpen, setNewSpaceOpen] = createSignal(false);
   const newWorkspace = async () => {
-    const palette = [0x9d8df1, 0x5bc0eb, 0x7cf5b0, 0xffcc66, 0xff8a8a, 0x2ff3ff];
-    const id = await createWorkspace("New space", palette[workspaces().length % palette.length]!);
-    if (id) await switchWorkspace(id);
+    setSidebarOpen(true);
+    setNewSpaceOpen(true);
   };
   const removeWorkspace = async (id: number) => {
     if (workspaces().length <= 1) return;
@@ -1591,7 +1591,8 @@ const App: Component = () => {
   const dispatch = (action: string): boolean => {
     switch (action) {
       case "new-tab":
-        void openTab("browser");
+        if (launcherOpen() && launcherMode() === "search") closeLauncher();
+        else setLauncherOpen(true, "", "search");
         return true;
       case "new-terminal":
         // A terminal tab brings the agent up beside it, not the terminal column.
@@ -1627,7 +1628,7 @@ const App: Component = () => {
         focusAddress();
         return true;
       case "palette":
-        if (launcherOpen()) closeLauncher();
+        if (launcherOpen() && launcherMode() === "full") closeLauncher();
         else setLauncherOpen(true);
         return true;
       case "find":
@@ -2017,6 +2018,8 @@ const App: Component = () => {
             }}
             onSwitchWorkspace={switchWorkspace}
             onNewWorkspace={newWorkspace}
+            newSpaceOpen={newSpaceOpen()}
+            onCloseNewSpace={() => setNewSpaceOpen(false)}
             onDeleteWorkspace={removeWorkspace}
             onSendTabToWorkspace={sendTabToWs}
             onSendGroupToWorkspace={sendGroupToWs}

@@ -1,0 +1,143 @@
+.ws-new-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  background: var(--vp-paper, var(--flux-bg, #1a1a1a));
+  color: #f2f2f2;
+  text-align: center;
+}
+
+.ws-new-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 10px;
+  color: #e5e5e5;
+}
+
+.ws-new-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #f2f2f2;
+}
+
+.ws-new-sub {
+  margin: 3px 0 14px;
+  font-size: 12px;
+  color: #8c8c8c;
+}
+
+.ws-new-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f2f2;
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+
+.ws-new-input:focus {
+  border-color: rgba(110, 168, 254, 0.75);
+  box-shadow: 0 0 0 2px rgba(110, 168, 254, 0.2);
+}
+
+.ws-new-input::placeholder {
+  color: #737373;
+}
+
+.ws-new-seg {
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ws-new-seg-btn {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8c8c8c;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ws-new-seg-btn:hover {
+  color: #e5e5e5;
+}
+
+.ws-new-seg-btn.on {
+  background: #141414;
+  color: #f2f2f2;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.ws-new-hint {
+  margin: 9px 0 14px;
+  max-width: 24ch;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #7e7e7e;
+}
+
+.ws-new-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ws-new-cancel,
+.ws-new-create {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ws-new-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: #d4d4d4;
+}
+
+.ws-new-cancel:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f2f2;
+}
+
+.ws-new-create {
+  border: 0;
+  background: #f2f2f2;
+  color: #141414;
+}
+
+.ws-new-create:hover {
+  background: #ffffff;
+}
+
+.ws-new-create:disabled,
+.ws-new-cancel:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

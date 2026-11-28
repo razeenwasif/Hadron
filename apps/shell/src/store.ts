@@ -1430,7 +1430,8 @@ export async function openTab(
   isPrivate?: boolean,
   background?: boolean,
 ): Promise<TabMeta> {
-  const tab = await tabCreate(kind, url, isPrivate, undefined, background);
+  const cid = !isPrivate && kind === "browser" ? Number(localStorage.getItem(`flux.ws.c.${activeWorkspace()}`)) || undefined : undefined;
+  const tab = await tabCreate(kind, url, isPrivate, cid, background);
   if (!background) setActiveId(tab.id); // background tabs (middle/Ctrl-click) don't steal focus
   await refreshTabs();
   return tab;
