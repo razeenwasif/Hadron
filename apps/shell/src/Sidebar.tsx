@@ -119,6 +119,7 @@ import { cardLayout, design } from "./design";
 import { mailUnread, panePageUrl, setTabMode, tabMode, SIDE_PANELS, TAB_MODES, type TabMode } from "./tabMode";
 import { visibleInterval } from "./poll";
 import { attachHScroll } from "./hscroll";
+type WsSwipeMod = typeof import("./workspaceSwipe");
 import RailTip, { hideTip, showTip } from "./RailTip";
 import Modal from "./Modal";
 import { latestQuery } from "./latestQuery";
@@ -387,6 +388,79 @@ const Sidebar: Component<SidebarProps> = (props) => {
   // A change of mode: the thumb stretches like liquid on its way and the
   // legend's new word fades in. Not on the first shape.
   let navEl: HTMLElement | undefined;
+  let wsCtrl: {
+    mru: ReturnType<WsSwipeMod["createWorkspaceMru"]>;
+    swipe: ReturnType<WsSwipeMod["createSwipeDetector"]>;
+  } | null = null;
+  let wsLoading = false;
+  let wsSettleTimer = 0;
+  createEffect(() => {
+    const id = activeWorkspace();
+    const ids = workspaces().map((w) => w.id);
+    if (ids.length <= 1) return;
+    if (wsCtrl) {
+      wsCtrl.mru.record(id, ids);
+      return;
+    }
+    if (wsLoading) return;
+    wsLoading = true;
+    void import("./workspaceSwipe").then((m) => {
+      const mru = m.createWorkspaceMru();
+      const swipe = m.createSwipeDetector({
+        onSwipe: (dir) => {
+          const wsList = workspaces();
+          const curIds = wsList.map((w) => w.id);
+          const nextId = mru.step(dir, activeWorkspace(), curIds);
+          if (nextId == null || nextId === activeWorkspace()) return;
+          clearTimeout(wsSettleTimer);
+          wsSettleTimer = window.setTimeout(() => {
+            mru.commit(activeWorkspace(), workspaces().map((w) => w.id));
+          }, 1450);
+          props.onSwitchWorkspace(nextId);
+          const name = wsList.find((w) => w.id === nextId)?.name;
+          if (name) props.onToast(`Workspace: ${name}`);
+        },
+      });
+      wsCtrl = { mru, swipe };
+      mru.record(activeWorkspace(), workspaces().map((w) => w.id));
+    });
+  });
+  const [copiedTabId, setCopiedTabId] = createSignal<number | null>(null);
+  let copiedTimer = 0;
+  const canCopyUrl = (tab: TabMeta) =>
+    tab.kind === "browser" && Boolean(tab.url) && !isStartUrl(tab.url);
+  const copyTabUrl = (tab: TabMeta) => {
+    if (!canCopyUrl(tab)) return;
+    void navigator.clipboard
+      .writeText(tab.url)
+      .then(() => {
+        setCopiedTabId(tab.id);
+        clearTimeout(copiedTimer);
+        copiedTimer = window.setTimeout(() => {
+          if (copiedTabId() === tab.id) setCopiedTabId(null);
+        }, 1400);
+        props.onToast("Link copied");
+      })
+      .catch(() => {});
+  };
+  onMount(() => {
+    const el = navEl;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (workspaces().length <= 1) return;
+      if (!props.collapsed && vp() && tabMode() !== "tabs") return;
+      const inHScroll = Boolean((e.target as HTMLElement | null)?.closest?.(".hscroll"));
+      if (wsCtrl?.swipe.handle({ deltaX: e.deltaX, deltaY: e.deltaY, ctrlKey: e.ctrlKey, inHScroll })) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    onCleanup(() => {
+      el.removeEventListener("wheel", onWheel);
+      clearTimeout(wsSettleTimer);
+      clearTimeout(copiedTimer);
+    });
+  });
   createEffect(
     on(
       tabMode,
@@ -778,16 +852,33 @@ const Sidebar: Component<SidebarProps> = (props) => {
           </span>
         </Show>
       </Show>
-      <button
-        class="close"
-        title="Close tab"
-        onClick={(e) => {
-          e.stopPropagation();
-          void closeTab(p.tab.id);
-        }}
-      >
-        ✕
-      </button>
+      <span class="tab-actions">
+        <Show when={canCopyUrl(p.tab)}>
+          <button
+            classList={{ "tab-copy": true, copied: copiedTabId() === p.tab.id }}
+            title={copiedTabId() === p.tab.id ? "Link copied" : "Copy link"}
+            aria-label="Copy link"
+            onClick={(e) => {
+              e.stopPropagation();
+              copyTabUrl(p.tab);
+            }}
+          >
+            <Show when={copiedTabId() === p.tab.id} fallback={<Icon name="link" size={12} />}>
+              ✓
+            </Show>
+          </button>
+        </Show>
+        <button
+          class="close"
+          title="Close tab"
+          onClick={(e) => {
+            e.stopPropagation();
+            void closeTab(p.tab.id);
+          }}
+        >
+          ✕
+        </button>
+      </span>
     </div>
   );
 
@@ -1997,6 +2088,16 @@ const Sidebar: Component<SidebarProps> = (props) => {
               ref={clampMenu}
               style={{ left: `${ctxPos().x}px`, top: `${ctxPos().y}px` }}
             >
+              <Show when={canCopyUrl(t())}>
+                <button
+                  onClick={() => {
+                    copyTabUrl(t());
+                    closeCtx();
+                  }}
+                >
+                  Copy link
+                </button>
+              </Show>
               <button
                 onClick={() => {
                   void togglePin(t());

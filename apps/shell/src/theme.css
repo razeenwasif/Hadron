@@ -2666,6 +2666,13 @@ body.resizing .panel-edge-resize::after {
   text-overflow: ellipsis;
   font-size: 12.5px;
 }
+.tab-row .tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.tab-row .tab-copy,
 .tab-row .close {
   opacity: 0;
   flex: none;
@@ -2679,12 +2686,18 @@ body.resizing .panel-edge-resize::after {
     opacity 0.18s var(--ease-soft),
     background 0.18s var(--ease-soft);
 }
+.tab-row:hover .tab-copy,
 .tab-row:hover .close {
   opacity: 1;
 }
+.tab-row .tab-copy:hover,
 .tab-row .close:hover {
   background: var(--flux-surface-2);
   color: var(--flux-text);
+}
+.tab-row .tab-copy.copied {
+  opacity: 1;
+  color: var(--flux-teal);
 }
 
 .tab-favicon {
