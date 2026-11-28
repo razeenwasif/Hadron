@@ -12,9 +12,9 @@
 .qs-box {
   width: min(680px, calc(100vw - 48px));
   border-radius: 14px;
-  background: #1c1c1c;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
   overflow: hidden;
   color: #ececec;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
@@ -35,12 +35,17 @@
   place-items: center;
 }
 
-.qs-input {
+.qs-head input.qs-input,
+.qs-head input.qs-input:focus {
   flex: 1;
   min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
+  padding: 0;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 0;
+  outline: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: #f2f2f2;
   font-size: 16px;
   font-weight: 500;
@@ -76,7 +81,7 @@
 
 .qs-row.on,
 .qs-row:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .qs-icon {
@@ -151,7 +156,7 @@
   height: 22px;
   border-radius: 6px;
   background: #8e8e93;
-  color: #1c1c1c;
+  color: #000000;
   font-size: 13px;
   font-weight: 700;
   line-height: 1;
