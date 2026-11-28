@@ -1,15 +1,11 @@
 import { createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { setNewSpaceOpen } from "./launcherOpen";
 import { createContainer, createWorkspace, workspaces } from "./store";
 import "./NewSpaceSheet.css";
 
 const PALETTE = [0x9d8df1, 0x5bc0eb, 0x7cf5b0, 0xffcc66, 0xff8a8a, 0x2ff3ff];
 
-export interface NewSpaceSheetProps {
-  onClose: () => void;
-  onCreated: (id: number) => void;
-}
-
-const NewSpaceSheet: Component<NewSpaceSheetProps> = (props) => {
+const NewSpaceSheet: Component<{ onCreated: (id: number) => void }> = (props) => {
   const [name, setName] = createSignal("");
   const [signedOut, setSignedOut] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -26,8 +22,8 @@ const NewSpaceSheet: Component<NewSpaceSheetProps> = (props) => {
         const cid = await createContainer(trimmed).catch(() => 0);
         if (cid) localStorage.setItem(`flux.ws.c.${id}`, String(cid));
       }
+      setNewSpaceOpen(false);
       if (id) props.onCreated(id);
-      else props.onClose();
     } finally {
       setBusy(false);
     }
@@ -39,7 +35,7 @@ const NewSpaceSheet: Component<NewSpaceSheetProps> = (props) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        props.onClose();
+        setNewSpaceOpen(false);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -99,7 +95,7 @@ const NewSpaceSheet: Component<NewSpaceSheetProps> = (props) => {
       </p>
 
       <div class="ws-new-actions">
-        <button type="button" class="ws-new-cancel" disabled={busy()} onClick={() => props.onClose()}>
+        <button type="button" class="ws-new-cancel" disabled={busy()} onClick={() => setNewSpaceOpen(false)}>
           Cancel
         </button>
         <button

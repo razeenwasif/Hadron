@@ -16,6 +16,7 @@ import {
   setLauncherOpen,
   setLauncherOpener,
   setLauncherShown,
+  setNewSpaceOpen,
 } from "./launcherOpen";
 import { setPageStill } from "./pageStill";
 /**
@@ -1339,7 +1340,6 @@ const App: Component = () => {
       }
     }
   };
-  const [newSpaceOpen, setNewSpaceOpen] = createSignal(false);
   const newWorkspace = async () => {
     setSidebarOpen(true);
     setNewSpaceOpen(true);
@@ -2018,8 +2018,6 @@ const App: Component = () => {
             }}
             onSwitchWorkspace={switchWorkspace}
             onNewWorkspace={newWorkspace}
-            newSpaceOpen={newSpaceOpen()}
-            onCloseNewSpace={() => setNewSpaceOpen(false)}
             onDeleteWorkspace={removeWorkspace}
             onSendTabToWorkspace={sendTabToWs}
             onSendGroupToWorkspace={sendGroupToWs}

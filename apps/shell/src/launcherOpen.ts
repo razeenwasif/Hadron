@@ -5,6 +5,7 @@ export type LauncherMode = "full" | "search";
 /** The launcher is up (Launcher.tsx or QuickSearch.tsx). */
 export const [launcherOpen, setLauncherShown] = createSignal(false);
 export const [launcherMode, setLauncherMode] = createSignal<LauncherMode>("full");
+export const [newSpaceOpen, setNewSpaceOpen] = createSignal(false);
 /** What its field starts with: ">" lists the commands. */
 export const [launcherInitial, setLauncherInitial] = createSignal("");
 

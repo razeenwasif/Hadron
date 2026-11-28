@@ -123,6 +123,7 @@ type WsSwipeMod = typeof import("./workspaceSwipe");
 import RailTip, { hideTip, showTip } from "./RailTip";
 import Modal from "./Modal";
 import { latestQuery } from "./latestQuery";
+import { newSpaceOpen } from "./launcherOpen";
 import { lastAccessForUrl } from "./store";
 import { Favicon, PanelIcon, clusterColor } from "./tabvisual";
 import { LAYOUT_LABEL, MAX_PANES, layoutsFor, stripRows, type StripRow } from "./tiles";
@@ -183,8 +184,6 @@ interface SidebarProps {
   onAiSearch: (query: string) => void;
   onSwitchWorkspace: (id: number) => void;
   onNewWorkspace: () => void;
-  newSpaceOpen?: boolean;
-  onCloseNewSpace?: () => void;
   onDeleteWorkspace: (id: number) => void;
   onSendTabToWorkspace: (tabId: number, ws: number) => void;
   onSendGroupToWorkspace: (groupId: number, ws: number) => void;
@@ -2857,15 +2856,9 @@ const Sidebar: Component<SidebarProps> = (props) => {
           />
         </Suspense>
       </Show>
-      <Show when={props.newSpaceOpen && !props.collapsed}>
+      <Show when={newSpaceOpen() && !props.collapsed}>
         <Suspense>
-          <NewSpaceSheet
-            onClose={() => props.onCloseNewSpace?.()}
-            onCreated={(id) => {
-              props.onCloseNewSpace?.();
-              props.onSwitchWorkspace(id);
-            }}
-          />
+          <NewSpaceSheet onCreated={props.onSwitchWorkspace} />
         </Suspense>
       </Show>
       </nav>

@@ -3,7 +3,7 @@
    and a pinned dot-and-pill footer. */
 
 .wl-scrim {
-  --wl-bg: #1a1a1a;
+  --wl-bg: #000000;
   --wl-ink: #f2f2f2;
   --wl-dim: #9a9a9a;
   --wl-mute: #737373;
@@ -19,6 +19,40 @@
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.wl-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.wl-glow::before {
+  content: "";
+  position: absolute;
+  left: -15%;
+  right: -15%;
+  bottom: -22%;
+  height: 46%;
+  background: radial-gradient(
+    58% 68% at 50% 82%,
+    rgba(255, 126, 48, 0.17),
+    rgba(235, 86, 24, 0.06) 52%,
+    transparent 78%
+  );
+  animation: wl-ember 16s ease-in-out infinite alternate;
+}
+
+@keyframes wl-ember {
+  from {
+    transform: translate3d(-4%, 2%, 0) scale(1);
+    opacity: 0.78;
+  }
+  to {
+    transform: translate3d(4%, -1%, 0) scale(1.06);
+    opacity: 1;
+  }
 }
 
 .wl {
@@ -119,20 +153,12 @@
   }
 }
 
-/* Minimalist white pill mark */
-.wl-pill-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 56px;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--wl-ink);
-  color: var(--wl-bg);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+/* Hadron logo */
+.wl-logo {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+  object-fit: contain;
   user-select: none;
 }
 
@@ -254,7 +280,7 @@
 }
 
 .wl-seg-btn.on {
-  background: #2b2b2b;
+  background: #1c1c1c;
   color: var(--wl-ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
@@ -690,6 +716,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .wl-glow::before,
   .wl-body > * {
     animation: none;
   }

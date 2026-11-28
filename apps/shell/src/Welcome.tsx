@@ -277,6 +277,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
 
   return (
     <div class="wl-scrim">
+      <div class="wl-glow" aria-hidden="true" />
       <div class="wl" role="dialog" aria-modal="true" aria-labelledby="wl-title" ref={card}>
         <header class="wl-top" data-tauri-drag-region>
           <button
@@ -294,9 +295,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
           <div classList={{ "wl-body": true, "wl-center": step() === 0 }}>
             <Switch>
               <Match when={step() === 0}>
-                <div class="wl-pill-mark" aria-hidden="true">
-                  H
-                </div>
+                <img class="wl-logo" src="/hadron-logo.png" alt="Hadron" />
                 <h1 id="wl-title">Hadron</h1>
                 <p class="wl-sub">
                   A browser with nothing in the way. Native WebKit, local AI, terminal workspace, and as
