@@ -3218,12 +3218,12 @@ body.resizing .panel-edge-resize::after {
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
-  background: linear-gradient(160deg, var(--velvet-700), var(--velvet-800));
-  box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.1) inset;
+  background: #0a0a0a;
+  box-shadow: none;
   font-size: 12.5px;
-  color: var(--flux-text);
+  color: #ececec;
 }
 /* Agent assessment on a permission prompt (ADR 0013, Pillar 2) — advisory. */
 .perm-note {
@@ -3247,12 +3247,12 @@ body.resizing .panel-edge-resize::after {
   height: auto;
   min-height: 38px;
   padding: 8px 12px;
-  border-color: rgba(255, 70, 70, 0.6);
-  background: linear-gradient(180deg, rgba(255, 70, 70, 0.2), rgba(255, 70, 70, 0.09));
+  border-color: rgba(240, 82, 82, 0.45);
+  background: #1a0909;
   box-shadow: none;
 }
 .perm-bar.danger .perm-ico {
-  color: #ffffff;
+  color: #f6b0b3;
 }
 .perm-bar.danger .perm-text {
   overflow: visible;
@@ -3260,22 +3260,27 @@ body.resizing .panel-edge-resize::after {
 }
 .perm-ico {
   flex: none;
+  display: grid;
+  place-items: center;
+  color: #a0a0a0;
   font-size: 15px;
 }
 .perm-text {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  color: #a0a0a0;
 }
 .perm-text b {
-  color: var(--flux-teal);
+  color: #f2f2f2;
   font-weight: 600;
 }
 .perm-more {
   flex: none;
   font-size: 11px;
-  color: var(--flux-text-mute);
+  color: #7e7e7e;
 }
 .perm-remember {
   flex: none;
@@ -3284,44 +3289,49 @@ body.resizing .panel-edge-resize::after {
   align-items: center;
   gap: 5px;
   font-size: 11.5px;
-  color: var(--flux-text-dim);
+  color: #a0a0a0;
   cursor: pointer;
   user-select: none;
 }
 .perm-remember input {
-  accent-color: var(--flux-teal);
+  accent-color: #f2f2f2;
 }
 .perm-btn {
   flex: none;
-  padding: 4px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-rim-soft);
-  background: var(--flux-surface-2);
-  color: var(--flux-text);
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #d4d4d4;
   font-size: 12px;
+  font-weight: 550;
   cursor: pointer;
 }
 .perm-btn.allow {
-  background: var(--flux-teal-dim);
-  border-color: rgba(var(--accent-rgb), 0.4);
+  background: #f2f2f2;
+  border-color: transparent;
+  color: #0a0a0a;
+  font-weight: 600;
 }
 .perm-btn.allow:hover {
-  background: rgba(var(--accent-rgb), 0.28);
+  background: #ffffff;
+  color: #0a0a0a;
 }
 .perm-btn.deny:hover {
-  background: #c0392b;
-  border-color: #c0392b;
-  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #f2f2f2;
 }
 .perm-btn.dismiss {
-  width: 26px;
-  padding: 4px 0;
-  color: var(--flux-text-mute);
-  background: none;
-  border: none;
+  width: auto;
+  min-width: 26px;
+  padding: 5px 8px;
+  color: #7e7e7e;
+  background: transparent;
+  border: 0;
 }
 .perm-btn.dismiss:hover {
-  color: var(--flux-text);
+  color: #f2f2f2;
 }
 /* Inert until armed (see VaultFillBar): a page can't time a bar under a click. */
 .perm-btn:disabled {
@@ -3331,11 +3341,11 @@ body.resizing .panel-edge-resize::after {
 .perm-select {
   flex: none;
   max-width: 240px;
-  padding: 3px 6px;
-  border-radius: 7px;
-  border: 1px solid var(--glass-rim-soft);
-  background: var(--flux-surface-2);
-  color: var(--flux-text);
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #141414;
+  color: #f2f2f2;
   font-size: 12px;
 }
 

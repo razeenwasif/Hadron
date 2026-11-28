@@ -260,9 +260,10 @@
       overflow: hidden; width: 100%; height: 100%; }
     .ghost.single { white-space: nowrap; display: flex; align-items: center; }
     .chip { position: fixed; z-index: 2147483647; pointer-events: none;
-      font: 500 10px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-      letter-spacing: .04em; padding: 3px 6px; border-radius: 4px;
-      background: rgba(28,28,32,.86); color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+      font: 500 10px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: .04em; padding: 4px 8px; border-radius: 6px;
+      background: rgba(10,10,10,.94); color: #f2f2f2; border: 1px solid rgba(255,255,255,.14);
+      box-shadow: 0 6px 20px rgba(0,0,0,.45); }
     .chip.error { background: rgba(150,40,40,.92); font-size: 11px; letter-spacing: 0; }
     .chip .dot { display: inline-block; width: 3px; height: 3px; border-radius: 50%;
       background: #fff; margin: 0 1px 1px; animation: p 1s infinite ease-in-out; }

@@ -72,7 +72,12 @@ const VaultFillBar: Component = () => {
     <Show when={req()}>
       {(r) => (
         <div class="perm-bar" role="alertdialog" aria-live="assertive">
-          <span class="perm-ico">🔑</span>
+          <span class="perm-ico" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="7" cy="11" r="3.5" />
+              <path d="M10 9.5L16.5 3M14 5.5l2 2" />
+            </svg>
+          </span>
           <Show
             when={confirming() && picked()}
             fallback={

@@ -154,15 +154,15 @@
     chip = document.createElement("div");
     chip.id = "__flux_pw_chip";
     chip.style.cssText =
-      "position:fixed;z-index:2147483646;display:flex;align-items:center;gap:7px;" +
-      "padding:7px 11px;border-radius:9px;font:12.5px system-ui,sans-serif;" +
-      "background:rgba(16,14,28,.96);color:#e8e6f4;border:1px solid rgba(47,243,255,.35);" +
-      "box-shadow:0 6px 24px rgba(0,0,0,.45);cursor:pointer;user-select:none;";
+      "position:fixed;z-index:2147483646;display:flex;align-items:center;gap:8px;" +
+      "padding:6px 11px;border-radius:999px;font:500 12px/1.2 -apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;" +
+      "background:rgba(10,10,10,.96);color:#f2f2f2;border:1px solid rgba(255,255,255,.14);" +
+      "box-shadow:0 8px 28px rgba(0,0,0,.55);cursor:pointer;user-select:none;";
     var main = document.createElement("span");
     main.textContent = icon + " " + label;
     var x = document.createElement("span");
     x.textContent = "✕";
-    x.style.cssText = "opacity:.55;padding-left:2px;";
+    x.style.cssText = "color:#8a8a8a;font-size:11px;padding-left:4px;line-height:1;";
     x.addEventListener("click", function (e) {
       e.stopPropagation();
       dismissed = true;

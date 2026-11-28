@@ -78,7 +78,12 @@ const SavePasswordBar: Component = () => {
             // into a site impersonating a brand you value. No save offered —
             // just the warning and what to do about it.
             <div class="perm-bar danger" role="alertdialog" aria-live="assertive">
-              <span class="perm-ico">⚠</span>
+              <span class="perm-ico" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 3.2L17.6 16.5H2.4L10 3.2z" />
+                  <path d="M10 8.2v3.6M10 14.3h.01" />
+                </svg>
+              </span>
               <span class="perm-text">
                 You just entered a password on <b>{prompt().host}</b>, which looks like{" "}
                 <b>{prompt().warning?.resembles}</b>. If that wasn't intentional, change your{" "}
@@ -91,7 +96,12 @@ const SavePasswordBar: Component = () => {
           }
         >
           <div class="perm-bar" role="alertdialog" aria-live="assertive">
-            <span class="perm-ico">🔑</span>
+            <span class="perm-ico" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="7" cy="11" r="3.5" />
+                <path d="M10 9.5L16.5 3M14 5.5l2 2" />
+              </svg>
+            </span>
             <span class="perm-text">
               {prompt().update ? "Update the saved password for " : "Save your password for "}
               <b>{prompt().host}</b>
