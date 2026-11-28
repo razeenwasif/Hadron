@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -15,8 +16,9 @@ use neutron_core::entry::{attr, SyncState};
 use neutron_core::places::Place;
 use neutron_core::{Entry, EntryKind, EntryList, Namespace, NodeId, SortSpec};
 use neutron_fuzzy::FuzzyMatcher;
-use neutron_remote::path::{join as remote_join, parent as remote_parent};
-use neutron_remote::{connect as remote_connect, site as remote_site, Transport};
+use neutron_remote::path::{join as remote_join, normalize as remote_normalize, parent as remote_parent};
+use neutron_remote::sftp::{shell_quote_posix, windows_path_from_sftp};
+use neutron_remote::{connect as remote_connect, site as remote_site, Protocol, Transport};
 use neutron_shell::fileops::{delete, rename as shell_rename, transfer, trash, Disposal, Transfer};
 use neutron_shell::fs::FsNamespace;
 use neutron_shell::open::{reveal as shell_reveal, shell_execute, Verb};
@@ -24,12 +26,13 @@ use neutron_shell::places::{cloud_folders, drives, known_folders};
 use neutron_shell::tags::{read as read_tags, toggle_color as toggle_tag_color};
 use neutron_shell::watch::{watch as fs_watch, Watcher};
 use parking_lot::Mutex;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FuzzyHit, ListOptions, NeutronEntry,
-    NeutronError, NeutronListing, NeutronPlace, NeutronPlaces, PreviewData, RecentFile,
-    RemoteStorageGroup, RemoteVolumeDto,
+    ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FolderVcsDto, FuzzyHit, ListOptions,
+    NeutronEntry, NeutronError, NeutronListing, NeutronPlace, NeutronPlaces, NtrInfoDto,
+    PreviewData, RecentFile, RemoteStorageGroup, RemoteVolumeDto, StorageEntryDto, StorageScanDto,
 };
 
 const MAX_ARCHIVE_CACHE: usize = 8;
@@ -38,6 +41,8 @@ const MAX_WALK_ENTRIES: usize = 25_000;
 const MAX_WALK_DEPTH: usize = 6;
 const WALK_CACHE_TTL: Duration = Duration::from_secs(15);
 const REMOTE_VOLUMES_TTL: Duration = Duration::from_secs(60);
+const VCS_CACHE_TTL: Duration = Duration::from_secs(20);
+const VCS_CHILD_REPO_CAP: usize = 40;
 const PREVIEW_TEXT_LIMIT: usize = 64 * 1024;
 const PREVIEW_IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_UNDO: usize = 50;
@@ -262,6 +267,7 @@ fn build_sort_spec(opts: &ListOptions) -> SortSpec {
 pub struct NeutronEngine {
     remotes: Mutex<HashMap<String, Box<dyn Transport>>>,
     remote_volumes_cache: Mutex<Option<(Instant, Vec<RemoteStorageGroup>)>>,
+    vcs_cache: Mutex<HashMap<String, (Instant, Option<FolderVcsDto>)>>,
     archives: Mutex<HashMap<(PathBuf, i64), Arc<ArchiveIndex>>>,
     walk_cache: Mutex<HashMap<PathBuf, (Instant, Vec<WalkItem>)>>,
     watchers: Mutex<HashMap<u64, (PathBuf, Watcher)>>,
@@ -280,6 +286,7 @@ impl NeutronEngine {
         Self {
             remotes: Mutex::new(HashMap::new()),
             remote_volumes_cache: Mutex::new(None),
+            vcs_cache: Mutex::new(HashMap::new()),
             archives: Mutex::new(HashMap::new()),
             walk_cache: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
@@ -929,23 +936,184 @@ impl NeutronEngine {
         Ok(out)
     }
 
+    /// Inspects Git and Neutrino (`ntr`) status for a local or SFTP folder,
+    /// using a short TTL cache to keep rapid directory navigation responsive.
+    pub fn vcs_status(&self, location: &str) -> Result<Option<FolderVcsDto>, NeutronError> {
+        let key = location.trim().to_string();
+        {
+            let guard = self.vcs_cache.lock();
+            if let Some((at, cached)) = guard.get(&key) {
+                if at.elapsed() < VCS_CACHE_TTL {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+        let computed = match parse_location(location)? {
+            ParsedLocation::Local(dir) => probe_local_vcs(&dir),
+            ParsedLocation::Remote { site, path } => self.probe_remote_vcs(&site, &path),
+            ParsedLocation::Archive { .. } => None,
+        };
+        let mut guard = self.vcs_cache.lock();
+        if guard.len() > 128 {
+            guard.clear();
+        }
+        guard.insert(key, (Instant::now(), computed.clone()));
+        Ok(computed)
+    }
+
+    fn probe_remote_vcs(&self, site_id: &str, remote_path: &str) -> Option<FolderVcsDto> {
+        let sites = remote_site::load().ok()?;
+        let site = sites.get(site_id)?;
+        if site.protocol != Protocol::Sftp || windows_path_from_sftp(remote_path).is_some() {
+            return None;
+        }
+        let norm = remote_normalize(remote_path);
+        let q_dir = shell_quote_posix(&norm);
+        let script = concat!(
+            r#"d="$1"; "#,
+            r#"if p=$(git -C "$d" rev-parse --show-prefix 2>/dev/null); then "#,
+            r#"  printf "__P__\n%s\n__S__\n" "$p"; "#,
+            r#"  git -C "$d" status --porcelain=v2 --branch 2>/dev/null; "#,
+            r#"  printf "__R__\n"; "#,
+            r#"  u=$(git -C "$d" config --get remote.origin.url 2>/dev/null); "#,
+            r#"  printf "%s\n" "$u"; "#,
+            r#"  ntr_bin="$HOME/.neutrino/bin/ntr"; [ -x "$ntr_bin" ] || ntr_bin=$(command -v ntr 2>/dev/null || true); "#,
+            r#"  case "$u" in */.neutrino/repos/*) "#,
+            r#"    if [ -n "$ntr_bin" ]; then "#,
+            r#"      slug=$(printf "%s" "$u" | sed -E 's|.*/\.neutrino/repos/([^/]+)(\.git)?/?$|\1|' | tr '[:upper:]' '[:lower:]'); "#,
+            r#"      printf "__N__\n%s\n__RUNS__\n" "$slug"; "#,
+            r#"      "$ntr_bin" -r "$slug" runs 2>/dev/null | head -n 3; "#,
+            r#"      printf "__PR__\n"; "#,
+            r#"      "$ntr_bin" -r "$slug" pr list 2>/dev/null; "#,
+            r#"      printf "__MIR__\n"; "#,
+            r#"      "$ntr_bin" mirror 2>/dev/null; "#,
+            r#"    fi ;; "#,
+            r#"  esac; "#,
+            r#"else "#,
+            r#"  printf "__CHILDREN__\n"; "#,
+            r#"  n=0; for c in "$d"/*/; do "#,
+            r#"    [ -d "$c/.git" ] || continue; "#,
+            r#"    n=$((n+1)); [ "$n" -le 40 ] || break; "#,
+            r#"    bn=$(basename "$c"); "#,
+            r#"    if [ -n "$(git -C "$c" status --porcelain 2>/dev/null | head -n 1)" ]; then printf "D\t%s\n" "$bn"; else printf "C\t%s\n" "$bn"; fi; "#,
+            r#"  done; "#,
+            r#"fi"#
+        );
+        let cmd = format!("sh -c {} _ {}", shell_quote_posix(script), q_dir);
+        let stdout = self
+            .with_remote(site_id, |tr| tr.exec(&cmd, Duration::from_secs(6)))
+            .ok()?;
+        parse_remote_vcs_output(&stdout)
+    }
+
+    /// Measures immediate child disk usage for a local or SFTP folder, flagging heavy caches.
+    pub fn storage_lens(&self, location: &str) -> Result<StorageScanDto, NeutronError> {
+        match parse_location(location)? {
+            ParsedLocation::Local(dir) => Ok(scan_local_storage(&dir)),
+            ParsedLocation::Remote { site, path } => Ok(self.scan_remote_storage(&site, &path)),
+            ParsedLocation::Archive { .. } => Err(NeutronError::Invalid(
+                "storage lens is not supported inside archives".into(),
+            )),
+        }
+    }
+
+    fn scan_remote_storage(&self, site_id: &str, remote_path: &str) -> StorageScanDto {
+        let norm = remote_normalize(remote_path);
+        let root_uri = format!("remote://{site_id}{norm}");
+        let label = if norm == "/" {
+            format!("{site_id}: /")
+        } else {
+            norm.rsplit('/').next().unwrap_or(&norm).to_string()
+        };
+        let sites = match remote_site::load() {
+            Ok(s) => s,
+            Err(e) => {
+                return StorageScanDto {
+                    root: root_uri,
+                    label,
+                    total_bytes: 0,
+                    entries: Vec::new(),
+                    error: Some(e),
+                };
+            }
+        };
+        let Some(site) = sites.get(site_id) else {
+            return StorageScanDto {
+                root: root_uri,
+                label,
+                total_bytes: 0,
+                entries: Vec::new(),
+                error: Some(format!("Unknown server `{site_id}`.")),
+            };
+        };
+        if site.protocol != Protocol::Sftp {
+            return StorageScanDto {
+                root: root_uri,
+                label,
+                total_bytes: 0,
+                entries: Vec::new(),
+                error: Some("Storage Lens requires a local folder or SFTP server.".into()),
+            };
+        }
+
+        if let Some(win_path) = windows_path_from_sftp(&norm) {
+            let escaped = win_path.replace('\'', "''");
+            let ps = format!(
+                "powershell -NoProfile -NonInteractive -Command \"$p = '{escaped}'; Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue | ForEach-Object {{ if ($_.PSIsContainer) {{ $s = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum; if ($null -eq $s) {{ $s = 0 }}; Write-Output ('D' + [char]9 + [int64]$s + [char]9 + $_.Name) }} else {{ Write-Output ('F' + [char]9 + [int64]$_.Length + [char]9 + $_.Name) }} }}\""
+            );
+            return match self.with_remote(site_id, |tr| tr.exec(&ps, Duration::from_secs(30))) {
+                Ok(out) => {
+                    let entries = parse_windows_du_output(&out, site_id, &norm);
+                    let total_bytes = entries.iter().map(|e| e.size).fold(0u64, u64::saturating_add);
+                    StorageScanDto {
+                        root: root_uri,
+                        label,
+                        total_bytes,
+                        entries,
+                        error: None,
+                    }
+                }
+                Err(e) => StorageScanDto {
+                    root: root_uri,
+                    label,
+                    total_bytes: 0,
+                    entries: Vec::new(),
+                    error: Some(e.to_string()),
+                },
+            };
+        }
+
+        let q = shell_quote_posix(&norm);
+        let cmd = format!(
+            "sh -c 'd={q}; for f in \"$d\"/* \"$d\"/.[!.]* \"$d\"/..?*; do [ -e \"$f\" ] || continue; s=$(du -sk \"$f\" 2>/dev/null | cut -f1); [ -n \"$s\" ] || s=0; if [ -d \"$f\" ]; then t=D; else t=F; fi; printf \"%s\\t%s\\t%s\\n\" \"$t\" \"$s\" \"${{f##*/}}\"; done'"
+        );
+        match self.with_remote(site_id, |tr| tr.exec(&cmd, Duration::from_secs(30))) {
+            Ok(out) => {
+                let entries = parse_posix_du_output(&out, site_id, &norm);
+                let total_bytes = entries.iter().map(|e| e.size).fold(0u64, u64::saturating_add);
+                StorageScanDto {
+                    root: root_uri,
+                    label,
+                    total_bytes,
+                    entries,
+                    error: None,
+                }
+            }
+            Err(e) => StorageScanDto {
+                root: root_uri,
+                label,
+                total_bytes: 0,
+                entries: Vec::new(),
+                error: Some(e.to_string()),
+            },
+        }
+    }
+
     pub fn preview(&self, location: &str) -> Result<PreviewData, NeutronError> {
         let path = match parse_location(location)? {
             ParsedLocation::Local(p) => p,
             ParsedLocation::Remote { .. } | ParsedLocation::Archive { .. } => {
-                return Ok(PreviewData {
-                    kind: "binary".into(),
-                    text: None,
-                    data_url: None,
-                    mime: None,
-                    size: 0,
-                    modified_ms: 0,
-                    created_ms: 0,
-                    readonly: true,
-                    tags: Vec::new(),
-                    child_count: None,
-                    truncated: false,
-                });
+                return Ok(base_preview("binary", 0, 0, 0, true, Vec::new()));
             }
         };
 
@@ -959,19 +1127,9 @@ impl NeutronEngine {
             let count = fs::read_dir(&path)
                 .map(|rd| rd.take(5000).count())
                 .unwrap_or(0);
-            return Ok(PreviewData {
-                kind: "dir".into(),
-                text: None,
-                data_url: None,
-                mime: None,
-                size: 0,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: Some(count),
-                truncated: false,
-            });
+            let mut p = base_preview("dir", 0, modified_ms, created_ms, readonly, tags);
+            p.child_count = Some(count);
+            return Ok(p);
         }
 
         let size = meta.len();
@@ -982,52 +1140,45 @@ impl NeutronEngine {
             .unwrap_or_default();
 
         if ext == "pdf" {
-            return Ok(PreviewData {
-                kind: "pdf".into(),
-                text: None,
-                data_url: None,
-                mime: Some("application/pdf".into()),
-                size,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: None,
-                truncated: false,
-            });
+            let mut p = base_preview("pdf", size, modified_ms, created_ms, readonly, tags);
+            p.mime = Some("application/pdf".into());
+            return Ok(p);
+        }
+
+        if ext == "safetensors" {
+            if let Ok(summary) = format_safetensors_summary(&path, size) {
+                let mut p = base_preview("text", size, modified_ms, created_ms, readonly, tags);
+                p.format = Some("safetensors".into());
+                p.language = Some("Safetensors".into());
+                p.text = Some(summary);
+                p.mime = Some("text/plain".into());
+                return Ok(p);
+            }
+        }
+
+        if ext == "gguf" {
+            if let Ok(summary) = format_gguf_summary(&path, size) {
+                let mut p = base_preview("text", size, modified_ms, created_ms, readonly, tags);
+                p.format = Some("gguf".into());
+                p.language = Some("GGUF".into());
+                p.text = Some(summary);
+                p.mime = Some("text/plain".into());
+                return Ok(p);
+            }
         }
 
         if let Some(mime) = image_mime(&ext) {
             if size <= PREVIEW_IMAGE_LIMIT {
                 let bytes = fs::read(&path)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                return Ok(PreviewData {
-                    kind: "image".into(),
-                    text: None,
-                    data_url: Some(format!("data:{mime};base64,{b64}")),
-                    mime: Some(mime.to_string()),
-                    size,
-                    modified_ms,
-                    created_ms,
-                    readonly,
-                    tags,
-                    child_count: None,
-                    truncated: false,
-                });
+                let mut p = base_preview("image", size, modified_ms, created_ms, readonly, tags);
+                p.data_url = Some(format!("data:{mime};base64,{b64}"));
+                p.mime = Some(mime.to_string());
+                return Ok(p);
             }
-            return Ok(PreviewData {
-                kind: "too_large".into(),
-                text: None,
-                data_url: None,
-                mime: Some(mime.to_string()),
-                size,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: None,
-                truncated: false,
-            });
+            let mut p = base_preview("too_large", size, modified_ms, created_ms, readonly, tags);
+            p.mime = Some(mime.to_string());
+            return Ok(p);
         }
 
         let mut f = File::open(&path)?;
@@ -1038,48 +1189,21 @@ impl NeutronEngine {
 
         let scan_len = n.min(8192);
         if buf[..scan_len].contains(&0) {
-            return Ok(PreviewData {
-                kind: "binary".into(),
-                text: None,
-                data_url: None,
-                mime: None,
-                size,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: None,
-                truncated: false,
-            });
+            return Ok(base_preview("binary", size, modified_ms, created_ms, readonly, tags));
         }
 
         match String::from_utf8(buf) {
-            Ok(text) => Ok(PreviewData {
-                kind: "text".into(),
-                text: Some(text),
-                data_url: None,
-                mime: Some("text/plain".into()),
-                size,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: None,
-                truncated: size as usize > PREVIEW_TEXT_LIMIT,
-            }),
-            Err(_) => Ok(PreviewData {
-                kind: "binary".into(),
-                text: None,
-                data_url: None,
-                mime: None,
-                size,
-                modified_ms,
-                created_ms,
-                readonly,
-                tags,
-                child_count: None,
-                truncated: false,
-            }),
+            Ok(text) => {
+                let (format, language) = detect_text_format(&ext, &path);
+                let mut p = base_preview("text", size, modified_ms, created_ms, readonly, tags);
+                p.format = Some(format.to_string());
+                p.language = language.map(str::to_string);
+                p.text = Some(text);
+                p.mime = Some("text/plain".into());
+                p.truncated = size as usize > PREVIEW_TEXT_LIMIT;
+                Ok(p)
+            }
+            Err(_) => Ok(base_preview("binary", size, modified_ms, created_ms, readonly, tags)),
         }
     }
 
@@ -1090,6 +1214,7 @@ impl NeutronEngine {
                 let target = dir.join(name);
                 fs::create_dir(&target)?;
                 self.walk_cache.lock().clear();
+                self.vcs_cache.lock().clear();
                 Ok(target.to_string_lossy().into_owned())
             }
             ParsedLocation::Remote { site, path } => {
@@ -1110,6 +1235,7 @@ impl NeutronEngine {
                 let target = dir.join(name);
                 OpenOptions::new().write(true).create_new(true).open(&target)?;
                 self.walk_cache.lock().clear();
+                self.vcs_cache.lock().clear();
                 Ok(target.to_string_lossy().into_owned())
             }
             _ => Err(NeutronError::Invalid(
@@ -1202,6 +1328,7 @@ impl NeutronEngine {
             self.push_undo(UndoAction::Trashed(pairs));
         }
         self.walk_cache.lock().clear();
+        self.vcs_cache.lock().clear();
         Ok(())
     }
 
@@ -1382,6 +1509,886 @@ impl NeutronEngine {
             stack.drain(0..drain);
         }
     }
+}
+
+fn base_preview(
+    kind: &str,
+    size: u64,
+    modified_ms: i64,
+    created_ms: i64,
+    readonly: bool,
+    tags: Vec<String>,
+) -> PreviewData {
+    PreviewData {
+        kind: kind.to_string(),
+        format: None,
+        language: None,
+        text: None,
+        data_url: None,
+        mime: None,
+        size,
+        modified_ms,
+        created_ms,
+        readonly,
+        tags,
+        child_count: None,
+        truncated: false,
+    }
+}
+
+fn detect_text_format(ext: &str, path: &Path) -> (&'static str, Option<&'static str>) {
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if fname == "dockerfile" {
+        return ("code", Some("Dockerfile"));
+    }
+    if fname == "makefile" {
+        return ("code", Some("Makefile"));
+    }
+    match ext {
+        "md" | "markdown" | "mdx" => ("markdown", Some("Markdown")),
+        "json" | "jsonc" => ("json", Some("JSON")),
+        "csv" => ("csv", Some("CSV")),
+        "tsv" => ("tsv", Some("TSV")),
+        "jsonl" | "ndjson" => ("jsonl", Some("JSONL")),
+        "rs" => ("code", Some("Rust")),
+        "ts" => ("code", Some("TypeScript")),
+        "tsx" => ("code", Some("TSX")),
+        "js" | "mjs" | "cjs" => ("code", Some("JavaScript")),
+        "jsx" => ("code", Some("JSX")),
+        "py" | "pyi" => ("code", Some("Python")),
+        "toml" => ("code", Some("TOML")),
+        "yaml" | "yml" => ("code", Some("YAML")),
+        "sh" | "bash" | "zsh" => ("code", Some("Shell")),
+        "css" | "scss" => ("code", Some("CSS")),
+        "html" | "htm" => ("code", Some("HTML")),
+        "sql" => ("code", Some("SQL")),
+        "go" => ("code", Some("Go")),
+        "c" | "h" => ("code", Some("C")),
+        "cpp" | "cc" | "cxx" | "hpp" => ("code", Some("C++")),
+        "swift" => ("code", Some("Swift")),
+        "java" => ("code", Some("Java")),
+        "kt" | "kts" => ("code", Some("Kotlin")),
+        "rb" => ("code", Some("Ruby")),
+        "zig" => ("code", Some("Zig")),
+        "xml" | "svg" => ("code", Some("XML")),
+        _ => ("plain", None),
+    }
+}
+
+/// Parses `.safetensors` 8-byte little-endian header length + JSON header without reading tensor weights.
+pub fn format_safetensors_summary(path: &Path, file_size: u64) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut len_buf = [0u8; 8];
+    f.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
+    let header_len = u64::from_le_bytes(len_buf);
+    if header_len == 0 || header_len > 8 * 1024 * 1024 {
+        return Err(format!("Safetensors header out of bounds ({header_len} bytes)"));
+    }
+    let mut raw = vec![0u8; header_len as usize];
+    f.read_exact(&mut raw).map_err(|e| e.to_string())?;
+    let root: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    let obj = root
+        .as_object()
+        .ok_or_else(|| "Safetensors header is not a JSON object".to_string())?;
+
+    let mut metadata: Vec<(String, String)> = Vec::new();
+    let mut tensors: Vec<(String, String, Vec<u64>, u64)> = Vec::new();
+    let mut by_dtype: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    let mut total_params = 0u64;
+
+    for (key, val) in obj {
+        if key == "__metadata__" {
+            if let Some(m) = val.as_object() {
+                for (mk, mv) in m {
+                    let s = match mv {
+                        serde_json::Value::String(v) => v.clone(),
+                        other => other.to_string(),
+                    };
+                    metadata.push((mk.clone(), s));
+                }
+            }
+            continue;
+        }
+        let Some(t) = val.as_object() else { continue };
+        let dtype = t
+            .get("dtype")
+            .and_then(|v| v.as_str())
+            .unwrap_or("UNKNOWN")
+            .to_string();
+        let shape: Vec<u64> = t
+            .get("shape")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_u64()).collect())
+            .unwrap_or_default();
+        let params = if shape.is_empty() {
+            1
+        } else {
+            shape.iter().copied().fold(1u64, u64::saturating_mul)
+        };
+        total_params = total_params.saturating_add(params);
+        let entry = by_dtype.entry(dtype.clone()).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.saturating_add(params);
+        tensors.push((key.clone(), dtype, shape, params));
+    }
+
+    metadata.sort_by(|a, b| a.0.cmp(&b.0));
+    tensors.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = format!(
+        "Safetensors · {} tensors · {} params · {} bytes\n",
+        tensors.len(),
+        format_param_count(total_params),
+        file_size
+    );
+    if !by_dtype.is_empty() {
+        let parts: Vec<String> = by_dtype
+            .iter()
+            .map(|(dt, (cnt, p))| format!("{dt} × {cnt} ({})", format_param_count(*p)))
+            .collect();
+        out.push_str(&format!("Dtypes: {}\n", parts.join(", ")));
+    }
+    if !metadata.is_empty() {
+        out.push_str("\nMetadata:\n");
+        for (k, v) in metadata.iter().take(12) {
+            out.push_str(&format!("  {k}: {v}\n"));
+        }
+    }
+    out.push_str("\nTensors:\n");
+    for (name, dtype, shape, _) in tensors.iter().take(32) {
+        let dims: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
+        out.push_str(&format!("  {name}  [{dtype} ({})]\n", dims.join(" × ")));
+    }
+    if tensors.len() > 32 {
+        out.push_str(&format!("  … and {} more tensor(s)\n", tensors.len() - 32));
+    }
+    Ok(out)
+}
+
+/// Parses GGUF binary header (version, tensor_count, kv_count, sample KV pairs, sample tensors).
+pub fn format_gguf_summary(path: &Path, file_size: u64) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic != b"GGUF" {
+        return Err("Not a GGUF file".into());
+    }
+    let version = read_u32_le(&mut f)?;
+    if !(2..=3).contains(&version) {
+        return Err(format!("Unsupported GGUF version {version}"));
+    }
+    let tensor_count = read_u64_le(&mut f)?.min(200_000);
+    let kv_count = read_u64_le(&mut f)?.min(200_000);
+
+    let mut metadata: Vec<(String, String)> = Vec::new();
+    for _ in 0..kv_count {
+        let key = read_gguf_str(&mut f)?;
+        let vtype = read_u32_le(&mut f)?;
+        let val = read_gguf_val(&mut f, vtype, 0)?;
+        if metadata.len() < 16 {
+            metadata.push((key, val));
+        }
+    }
+
+    let mut out = format!(
+        "GGUF v{version} · {tensor_count} tensors · {kv_count} metadata KV · {file_size} bytes\n"
+    );
+    if !metadata.is_empty() {
+        out.push_str("\nMetadata:\n");
+        for (k, v) in &metadata {
+            out.push_str(&format!("  {k}: {v}\n"));
+        }
+    }
+    let preview_tensors = (tensor_count as usize).min(24);
+    if preview_tensors > 0 {
+        out.push_str("\nTensors (head):\n");
+        for _ in 0..preview_tensors {
+            let Ok(name) = read_gguf_str(&mut f) else { break };
+            let Ok(n_dims) = read_u32_le(&mut f) else { break };
+            let dims_cap = n_dims.min(16) as usize;
+            let mut dims = Vec::with_capacity(dims_cap);
+            for _ in 0..dims_cap {
+                let Ok(d) = read_u64_le(&mut f) else { break };
+                dims.push(d.to_string());
+            }
+            let Ok(gtype) = read_u32_le(&mut f) else { break };
+            if read_u64_le(&mut f).is_err() {
+                break;
+            }
+            out.push_str(&format!("  {name}  [{} ({})]\n", ggml_type_label(gtype), dims.join(" × ")));
+        }
+        if tensor_count as usize > preview_tensors {
+            out.push_str(&format!("  … and {} more tensor(s)\n", tensor_count as usize - preview_tensors));
+        }
+    }
+    Ok(out)
+}
+
+fn format_param_count(n: u64) -> String {
+    if n >= 1_000_000_000 {
+        format!("{:.2}B", n as f64 / 1_000_000_000.0)
+    } else if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+fn read_u32_le<R: Read>(r: &mut R) -> Result<u32, String> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b).map_err(|e| e.to_string())?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn read_u64_le<R: Read>(r: &mut R) -> Result<u64, String> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b).map_err(|e| e.to_string())?;
+    Ok(u64::from_le_bytes(b))
+}
+
+fn read_gguf_str<R: Read>(r: &mut R) -> Result<String, String> {
+    let len = read_u64_le(r)?;
+    if len > 4 * 1024 * 1024 {
+        return Err(format!("GGUF string too large ({len})"));
+    }
+    let mut buf = vec![0u8; len as usize];
+    r.read_exact(&mut buf).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn read_gguf_val<R: Read + Seek>(r: &mut R, vtype: u32, depth: usize) -> Result<String, String> {
+    if depth > 4 {
+        return Err("Nested GGUF array too deep".into());
+    }
+    let mut b1 = [0u8; 1];
+    let mut b2 = [0u8; 2];
+    let mut b4 = [0u8; 4];
+    let mut b8 = [0u8; 8];
+    match vtype {
+        0 => { r.read_exact(&mut b1).map_err(|e| e.to_string())?; Ok(b1[0].to_string()) }
+        1 => { r.read_exact(&mut b1).map_err(|e| e.to_string())?; Ok((b1[0] as i8).to_string()) }
+        2 => { r.read_exact(&mut b2).map_err(|e| e.to_string())?; Ok(u16::from_le_bytes(b2).to_string()) }
+        3 => { r.read_exact(&mut b2).map_err(|e| e.to_string())?; Ok(i16::from_le_bytes(b2).to_string()) }
+        4 => { r.read_exact(&mut b4).map_err(|e| e.to_string())?; Ok(u32::from_le_bytes(b4).to_string()) }
+        5 => { r.read_exact(&mut b4).map_err(|e| e.to_string())?; Ok(i32::from_le_bytes(b4).to_string()) }
+        6 => { r.read_exact(&mut b4).map_err(|e| e.to_string())?; Ok(format!("{:.4}", f32::from_le_bytes(b4))) }
+        7 => { r.read_exact(&mut b1).map_err(|e| e.to_string())?; Ok((b1[0] != 0).to_string()) }
+        8 => read_gguf_str(r),
+        9 => {
+            let elem_t = read_u32_le(r)?;
+            let count = read_u64_le(r)?;
+            let elem_sz = match elem_t {
+                0 | 1 | 7 => Some(1u64),
+                2 | 3 => Some(2),
+                4..=6 => Some(4),
+                10..=12 => Some(8),
+                _ => None,
+            };
+            if let Some(sz) = elem_sz {
+                let skip = (sz as i64).saturating_mul(count as i64);
+                r.seek(SeekFrom::Current(skip)).map_err(|e| e.to_string())?;
+                return Ok(format!("[{count} items]"));
+            }
+            let mut preview = Vec::new();
+            for i in 0..count {
+                let s = read_gguf_val(r, elem_t, depth + 1)?;
+                if i < 3 {
+                    preview.push(s);
+                }
+            }
+            if count > 3 {
+                Ok(format!("[{}, … ({count})]", preview.join(", ")))
+            } else {
+                Ok(format!("[{}]", preview.join(", ")))
+            }
+        }
+        10 => { r.read_exact(&mut b8).map_err(|e| e.to_string())?; Ok(u64::from_le_bytes(b8).to_string()) }
+        11 => { r.read_exact(&mut b8).map_err(|e| e.to_string())?; Ok(i64::from_le_bytes(b8).to_string()) }
+        12 => { r.read_exact(&mut b8).map_err(|e| e.to_string())?; Ok(format!("{:.4}", f64::from_le_bytes(b8))) }
+        other => Err(format!("Unsupported GGUF value type {other}")),
+    }
+}
+
+fn ggml_type_label(t: u32) -> &'static str {
+    match t {
+        0 => "F32",
+        1 => "F16",
+        2 => "Q4_0",
+        3 => "Q4_1",
+        6 => "Q5_0",
+        7 => "Q5_1",
+        8 => "Q8_0",
+        9 => "Q8_1",
+        10 => "Q2_K",
+        11 => "Q3_K",
+        12 => "Q4_K",
+        13 => "Q5_K",
+        14 => "Q6_K",
+        15 => "Q8_K",
+        24 => "I8",
+        25 => "I16",
+        26 => "I32",
+        27 => "I64",
+        28 => "F64",
+        30 => "BF16",
+        _ => "GGML",
+    }
+}
+
+/// Checks if a directory name is a common build output, dependency, or cache folder.
+pub fn is_heavy_cache_name(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules"
+            | "target"
+            | ".git"
+            | "venv"
+            | ".venv"
+            | "dist"
+            | "build"
+            | "__pycache__"
+            | "DerivedData"
+            | ".cache"
+            | ".next"
+            | ".turbo"
+            | "Pods"
+    )
+}
+
+fn scan_local_storage(dir: &Path) -> StorageScanDto {
+    let root_str = dir.to_string_lossy().into_owned();
+    let label = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| root_str.clone());
+
+    let read_dir = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            return StorageScanDto {
+                root: root_str,
+                label,
+                total_bytes: 0,
+                entries: Vec::new(),
+                error: Some(format!("Could not read {}: {e}", dir.display())),
+            };
+        }
+    };
+
+    let mut files: Vec<StorageEntryDto> = Vec::new();
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    for item in read_dir.flatten() {
+        let child = item.path();
+        let name = item.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = fs::symlink_metadata(&child) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            dirs.push((name, child));
+        } else {
+            files.push(StorageEntryDto {
+                is_heavy_cache: false,
+                name,
+                path: child.to_string_lossy().into_owned(),
+                size: meta.len(),
+                is_dir: false,
+            });
+        }
+    }
+
+    let dir_entries: Vec<StorageEntryDto> = dirs
+        .into_par_iter()
+        .map(|(name, child)| {
+            let size = dir_size_local(&child);
+            StorageEntryDto {
+                is_heavy_cache: is_heavy_cache_name(&name),
+                name,
+                path: child.to_string_lossy().into_owned(),
+                size,
+                is_dir: true,
+            }
+        })
+        .collect();
+
+    let mut entries = files;
+    entries.extend(dir_entries);
+    entries.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+    let total_bytes = entries.iter().map(|e| e.size).fold(0u64, u64::saturating_add);
+
+    StorageScanDto {
+        root: root_str,
+        label,
+        total_bytes,
+        entries,
+        error: None,
+    }
+}
+
+fn dir_size_local(root: &Path) -> u64 {
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let p = item.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.file_type().is_dir() {
+                stack.push(p);
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn parse_posix_du_output(stdout: &str, site_id: &str, base_path: &str) -> Vec<StorageEntryDto> {
+    let base_trimmed = base_path.trim_end_matches('/');
+    let mut entries = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(3, '\t');
+        let (Some(first), Some(second), third) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (is_dir, kib, name) = if let Some(name) = third {
+            let Ok(kib) = second.trim().parse::<u64>() else { continue };
+            (first == "D", kib, name.to_string())
+        } else {
+            let Ok(kib) = first.trim().parse::<u64>() else { continue };
+            let child = second.trim_end_matches('/');
+            if child == base_trimmed || child == "." {
+                continue;
+            }
+            (true, kib, child.rsplit('/').next().unwrap_or(child).to_string())
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+        let joined = if base_trimmed.is_empty() {
+            format!("/{name}")
+        } else {
+            format!("{base_trimmed}/{name}")
+        };
+        entries.push(StorageEntryDto {
+            is_heavy_cache: is_dir && is_heavy_cache_name(&name),
+            name,
+            path: format!("remote://{site_id}{joined}"),
+            size: kib.saturating_mul(1024),
+            is_dir,
+        });
+    }
+    entries.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+    entries
+}
+
+fn parse_windows_du_output(stdout: &str, site_id: &str, base_path: &str) -> Vec<StorageEntryDto> {
+    let base_trimmed = base_path.trim_end_matches('/');
+    let mut entries = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(3, '\t');
+        let (Some(kind), Some(size_str), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(size) = size_str.trim().parse::<u64>() else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let is_dir = kind == "D";
+        entries.push(StorageEntryDto {
+            is_heavy_cache: is_dir && is_heavy_cache_name(name),
+            name: name.to_string(),
+            path: format!("remote://{site_id}{base_trimmed}/{name}"),
+            size,
+            is_dir,
+        });
+    }
+    entries.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+    entries
+}
+
+fn probe_local_vcs(dir: &Path) -> Option<FolderVcsDto> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let prefix_out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-prefix"])
+        .output()
+        .ok();
+    if let Some(out) = prefix_out {
+        if out.status.success() {
+            let rel_prefix = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let status_out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["status", "--porcelain=v2", "--branch"])
+                .output()
+                .ok()?;
+            if !status_out.status.success() {
+                return None;
+            }
+            let mut vcs = parse_git_porcelain_v2(&String::from_utf8_lossy(&status_out.stdout), &rel_prefix);
+            if let Ok(remote_out) = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["config", "--get", "remote.origin.url"])
+                .output()
+            {
+                if remote_out.status.success() {
+                    let url = String::from_utf8_lossy(&remote_out.stdout);
+                    if let Some(slug) = extract_ntr_slug(url.trim()) {
+                        vcs.ntr = probe_local_ntr(&slug);
+                    }
+                }
+            }
+            return Some(vcs);
+        }
+    }
+
+    let mut entries = HashMap::new();
+    let rd = fs::read_dir(dir).ok()?;
+    let mut checked = 0usize;
+    for item in rd.flatten() {
+        if checked >= VCS_CHILD_REPO_CAP {
+            break;
+        }
+        let child = item.path();
+        if !child.is_dir() || !child.join(".git").exists() {
+            continue;
+        }
+        checked += 1;
+        let name = item.file_name().to_string_lossy().into_owned();
+        let dirty = Command::new("git")
+            .arg("-C")
+            .arg(&child)
+            .args(["status", "--porcelain"])
+            .output()
+            .ok()
+            .is_some_and(|o| o.status.success() && !o.stdout.is_empty());
+        entries.insert(
+            name,
+            if dirty { "repo_dirty" } else { "repo_clean" }.to_string(),
+        );
+    }
+    if entries.is_empty() {
+        None
+    } else {
+        Some(FolderVcsDto {
+            entries,
+            ..Default::default()
+        })
+    }
+}
+
+fn find_ntr_bin() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME") {
+        for rel in [".neutrino/bin/ntr", ".local/bin/ntr", ".cargo/bin/ntr"] {
+            let p = PathBuf::from(&home).join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join("ntr");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn probe_local_ntr(slug: &str) -> Option<NtrInfoDto> {
+    let ntr = find_ntr_bin()?;
+    let runs_out = Command::new(&ntr)
+        .args(["-r", slug, "runs"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let pr_out = Command::new(&ntr)
+        .args(["-r", slug, "pr", "list"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mirror_out = Command::new(&ntr)
+        .arg("mirror")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+
+    let (ci_name, ci_state) = match parse_ntr_runs(&runs_out) {
+        Some((id, st)) => (Some(id), Some(st.to_string())),
+        None => (None, None),
+    };
+    Some(NtrInfoDto {
+        slug: slug.to_string(),
+        ci_name,
+        ci_state,
+        open_prs: parse_ntr_open_prs(&pr_out),
+        mirror_ok: parse_ntr_mirror_ok(&mirror_out, slug),
+    })
+}
+
+fn parse_remote_vcs_output(stdout: &str) -> Option<FolderVcsDto> {
+    if stdout.contains("__CHILDREN__") {
+        let mut entries = HashMap::new();
+        let after = stdout.split("__CHILDREN__").nth(1).unwrap_or("");
+        for line in after.lines() {
+            let Some((flag, name)) = line.trim_end_matches('\r').split_once('\t') else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            entries.insert(
+                name.to_string(),
+                if flag == "D" { "repo_dirty" } else { "repo_clean" }.to_string(),
+            );
+        }
+        return (!entries.is_empty()).then_some(FolderVcsDto {
+            entries,
+            ..Default::default()
+        });
+    }
+
+    let (_, after_p) = stdout.split_once("__P__\n")?;
+    let (prefix_raw, after_s) = after_p.split_once("\n__S__\n")?;
+    let (status_raw, after_r) = after_s.split_once("\n__R__\n")?;
+    let mut vcs = parse_git_porcelain_v2(status_raw, prefix_raw.trim());
+
+    let (remote_url, rest) = if let Some((u, r)) = after_r.split_once("\n__N__\n") {
+        (u.trim(), Some(r))
+    } else {
+        (after_r.trim(), None)
+    };
+    if let (Some(slug), Some(ntr_sec)) = (extract_ntr_slug(remote_url), rest) {
+        let (slug_line, after_runs) = ntr_sec.split_once("\n__RUNS__\n").unwrap_or((&slug, ""));
+        let (runs_raw, after_pr) = after_runs.split_once("\n__PR__\n").unwrap_or((after_runs, ""));
+        let (pr_raw, mirror_raw) = after_pr.split_once("\n__MIR__\n").unwrap_or((after_pr, ""));
+        let s = slug_line.trim();
+        let slug_use = if s.is_empty() { slug } else { s.to_string() };
+        let (ci_name, ci_state) = match parse_ntr_runs(runs_raw) {
+            Some((id, st)) => (Some(id), Some(st.to_string())),
+            None => (None, None),
+        };
+        vcs.ntr = Some(NtrInfoDto {
+            ci_name,
+            ci_state,
+            open_prs: parse_ntr_open_prs(pr_raw),
+            mirror_ok: parse_ntr_mirror_ok(mirror_raw, &slug_use),
+            slug: slug_use,
+        });
+    }
+    Some(vcs)
+}
+
+fn vcs_status_rank(code: &str) -> u8 {
+    match code {
+        "U" => 6,
+        "D" => 5,
+        "M" => 4,
+        "R" => 3,
+        "A" => 2,
+        "?" => 1,
+        _ => 0,
+    }
+}
+
+/// Parses `git status --porcelain=v2 --branch` output into [`FolderVcsDto`],
+/// mapping changed paths relative to `rel_prefix` onto immediate children.
+pub fn parse_git_porcelain_v2(stdout: &str, rel_prefix: &str) -> FolderVcsDto {
+    let mut out = FolderVcsDto::default();
+    let mut head_oid = None::<String>;
+    let prefix = rel_prefix.trim_matches('/');
+
+    let mut insert_path = |repo_path: &str, code: &str| {
+        let p = repo_path.trim_matches('"');
+        let rel = if prefix.is_empty() {
+            p
+        } else if let Some(rest) = p.strip_prefix(prefix).and_then(|r| r.strip_prefix('/')) {
+            rest
+        } else {
+            return;
+        };
+        let child = rel.split('/').next().unwrap_or("");
+        if child.is_empty() {
+            return;
+        }
+        out.entries
+            .entry(child.to_string())
+            .and_modify(|existing| {
+                if vcs_status_rank(code) > vcs_status_rank(existing) {
+                    *existing = code.to_string();
+                }
+            })
+            .or_insert_with(|| code.to_string());
+    };
+
+    for raw in stdout.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("# branch.head ") {
+            let b = rest.trim();
+            if b != "(detached)" {
+                out.branch = Some(b.to_string());
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("# branch.oid ") {
+            let oid = rest.trim();
+            if oid != "(initial)" && oid.len() >= 7 {
+                head_oid = Some(oid[..7].to_string());
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("# branch.ab ") {
+            for tok in rest.split_whitespace() {
+                if let Some(n) = tok.strip_prefix('+') {
+                    out.ahead = n.parse().unwrap_or(0);
+                } else if let Some(n) = tok.strip_prefix('-') {
+                    out.behind = n.parse().unwrap_or(0);
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        out.dirty_count += 1;
+
+        if let Some(path) = line.strip_prefix("? ") {
+            insert_path(path.trim(), "?");
+        } else if line.starts_with("1 ") {
+            let mut parts = line.splitn(9, ' ');
+            let _tag = parts.next();
+            let xy = parts.next().unwrap_or("..");
+            for _ in 0..6 {
+                parts.next();
+            }
+            if let Some(path) = parts.next() {
+                let code = if xy.ends_with('D') || xy.starts_with('D') {
+                    "D"
+                } else if xy.contains('M') {
+                    "M"
+                } else if xy.starts_with('A') {
+                    "A"
+                } else {
+                    "M"
+                };
+                insert_path(path.trim(), code);
+            }
+        } else if line.starts_with("2 ") {
+            let mut parts = line.splitn(10, ' ');
+            for _ in 0..9 {
+                parts.next();
+            }
+            if let Some(path_pair) = parts.next() {
+                let new_path = path_pair.split('\t').next().unwrap_or(path_pair);
+                insert_path(new_path.trim(), "R");
+            }
+        } else if line.starts_with("u ") {
+            let mut parts = line.splitn(11, ' ');
+            for _ in 0..10 {
+                parts.next();
+            }
+            if let Some(path) = parts.next() {
+                insert_path(path.trim(), "U");
+            }
+        }
+    }
+
+    if out.branch.is_none() {
+        out.branch = head_oid;
+    }
+    out
+}
+
+fn extract_ntr_slug(remote_url: &str) -> Option<String> {
+    let (_, after) = remote_url.trim().split_once("/.neutrino/repos/")?;
+    let clean = after
+        .trim_end_matches('/')
+        .strip_suffix(".git")
+        .unwrap_or(after.trim_end_matches('/'));
+    if clean.is_empty() || clean.contains('/') {
+        None
+    } else {
+        Some(clean.to_ascii_lowercase())
+    }
+}
+
+fn parse_ntr_runs(stdout: &str) -> Option<(String, &'static str)> {
+    let first = stdout.lines().find(|l| !l.trim().is_empty())?;
+    let mut toks = first.split_whitespace();
+    let run_id = toks.next()?.to_string();
+    let status = toks.next()?.to_ascii_lowercase();
+    let state = match status.as_str() {
+        "success" | "pass" | "passed" | "ok" => "pass",
+        "failure" | "failed" | "error" => "fail",
+        "running" | "queued" | "pending" | "in_progress" => "running",
+        _ => "unknown",
+    };
+    Some((run_id, state))
+}
+
+fn parse_ntr_open_prs(stdout: &str) -> usize {
+    stdout
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty()
+                && trimmed
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("open"))
+        })
+        .count()
+}
+
+fn parse_ntr_mirror_ok(stdout: &str, slug: &str) -> Option<bool> {
+    for line in stdout.lines() {
+        let mut toks = line.split_whitespace();
+        let Some(status) = toks.next() else { continue };
+        let Some(repo) = toks.next() else { continue };
+        if repo.eq_ignore_ascii_case(slug) {
+            return Some(status.eq_ignore_ascii_case("ok"));
+        }
+    }
+    None
 }
 
 fn validate_leaf_name(name: &str) -> Result<(), NeutronError> {

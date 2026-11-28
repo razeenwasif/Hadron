@@ -8,9 +8,9 @@ mod real {
     use std::sync::Arc;
 
     use flux_neutron::{
-        ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FuzzyHit, ListOptions,
+        ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FolderVcsDto, FuzzyHit, ListOptions,
         NeutronEngine, NeutronError, NeutronListing, NeutronPlaces, PreviewData, RecentFile,
-        RemoteStorageGroup, SortBy, SortDir,
+        RemoteStorageGroup, SortBy, SortDir, StorageScanDto,
     };
     use tauri::{AppHandle, Emitter, State};
 
@@ -277,6 +277,24 @@ mod real {
         let eng = manager.engine();
         run_blocking(move || eng.archive_create(&sources, dest.as_deref())).await
     }
+
+    #[tauri::command]
+    pub async fn neutron_vcs(
+        manager: State<'_, NeutronManager>,
+        location: String,
+    ) -> Result<Option<FolderVcsDto>, String> {
+        let eng = manager.engine();
+        run_blocking(move || eng.vcs_status(&location)).await
+    }
+
+    #[tauri::command]
+    pub async fn neutron_storage_lens(
+        manager: State<'_, NeutronManager>,
+        location: String,
+    ) -> Result<StorageScanDto, String> {
+        let eng = manager.engine();
+        run_blocking(move || eng.storage_lens(&location)).await
+    }
 }
 #[cfg(desktop)]
 pub use real::*;
@@ -350,6 +368,8 @@ mod stub {
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct PreviewData {
         pub kind: String,
+        pub format: Option<String>,
+        pub language: Option<String>,
         pub text: Option<String>,
         pub data_url: Option<String>,
         pub mime: Option<String>,
@@ -360,6 +380,25 @@ mod stub {
         pub tags: Vec<String>,
         pub child_count: Option<usize>,
         pub truncated: bool,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct FolderVcsDto {
+        pub branch: Option<String>,
+        pub ahead: u32,
+        pub behind: u32,
+        pub dirty_count: usize,
+        pub entries: std::collections::HashMap<String, String>,
+        pub ntr: Option<serde_json::Value>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct StorageScanDto {
+        pub root: String,
+        pub label: String,
+        pub total_bytes: u64,
+        pub entries: Vec<serde_json::Value>,
+        pub error: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,6 +627,22 @@ mod stub {
         _sources: Vec<String>,
         _dest: Option<String>,
     ) -> Result<ArchiveSummaryDto, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn neutron_vcs(
+        _manager: State<'_, NeutronManager>,
+        _location: String,
+    ) -> Result<Option<FolderVcsDto>, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn neutron_storage_lens(
+        _manager: State<'_, NeutronManager>,
+        _location: String,
+    ) -> Result<StorageScanDto, String> {
         Err(UNAVAILABLE.into())
     }
 }

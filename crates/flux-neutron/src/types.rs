@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -153,6 +155,10 @@ pub struct FuzzyHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreviewData {
     pub kind: String,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
     pub text: Option<String>,
     pub data_url: Option<String>,
     pub mime: Option<String>,
@@ -163,6 +169,43 @@ pub struct PreviewData {
     pub tags: Vec<String>,
     pub child_count: Option<usize>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NtrInfoDto {
+    pub slug: String,
+    pub ci_name: Option<String>,
+    pub ci_state: Option<String>,
+    pub open_prs: usize,
+    pub mirror_ok: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderVcsDto {
+    pub branch: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub dirty_count: usize,
+    pub entries: HashMap<String, String>,
+    pub ntr: Option<NtrInfoDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorageEntryDto {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub is_dir: bool,
+    pub is_heavy_cache: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorageScanDto {
+    pub root: String,
+    pub label: String,
+    pub total_bytes: u64,
+    pub entries: Vec<StorageEntryDto>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

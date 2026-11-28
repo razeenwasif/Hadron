@@ -164,3 +164,229 @@ export function highlightFuzzyName(
   if (buf) segs.push({ text: buf, hit: curHit });
   return segs;
 }
+
+export type MdBlock =
+  | { type: "heading"; level: number; text: string }
+  | { type: "code"; lang: string; code: string }
+  | { type: "bullet"; indent: number; text: string }
+  | { type: "quote"; text: string }
+  | { type: "rule" }
+  | { type: "paragraph"; text: string };
+
+export function parseMarkdownBlocks(text: string): MdBlock[] {
+  const blocks: MdBlock[] = [];
+  let para: string[] = [];
+  let inCode = false;
+  let codeLang = "";
+  let codeLines: string[] = [];
+
+  const flushPara = () => {
+    const joined = para.join(" ").trim();
+    if (joined) blocks.push({ type: "paragraph", text: joined });
+    para = [];
+  };
+
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trimStart();
+    if (trimmed.startsWith("```")) {
+      if (inCode) {
+        blocks.push({ type: "code", lang: codeLang, code: codeLines.join("\n") });
+        codeLines = [];
+        codeLang = "";
+        inCode = false;
+      } else {
+        flushPara();
+        codeLang = trimmed.slice(3).trim();
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(raw);
+      continue;
+    }
+    if (!trimmed) {
+      flushPara();
+      continue;
+    }
+    if (/^(---|\*\*\*|___)$/.test(trimmed)) {
+      flushPara();
+      blocks.push({ type: "rule" });
+      continue;
+    }
+    const hm = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (hm) {
+      flushPara();
+      blocks.push({ type: "heading", level: hm[1]!.length, text: hm[2]!.trim() });
+      continue;
+    }
+    if (trimmed.startsWith("> ")) {
+      flushPara();
+      blocks.push({ type: "quote", text: trimmed.slice(2).trim() });
+      continue;
+    }
+    const indent = Math.floor((raw.length - trimmed.length) / 2);
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      flushPara();
+      blocks.push({ type: "bullet", indent, text: trimmed.slice(2).trim() });
+      continue;
+    }
+    const nm = /^(\d+)\.\s+(.+)$/.exec(trimmed);
+    if (nm) {
+      flushPara();
+      blocks.push({ type: "bullet", indent, text: `${nm[1]}. ${nm[2]!.trim()}` });
+      continue;
+    }
+    para.push(trimmed);
+  }
+  if (inCode) {
+    blocks.push({ type: "code", lang: codeLang, code: codeLines.join("\n") });
+  } else {
+    flushPara();
+  }
+  return blocks;
+}
+
+export interface MdSpan {
+  kind: "text" | "code" | "bold";
+  text: string;
+}
+
+export function parseInlineMd(text: string): MdSpan[] {
+  const spans: MdSpan[] = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) spans.push({ kind: "text", text: text.slice(last, idx) });
+    const tok = m[0];
+    if (tok.startsWith("`")) spans.push({ kind: "code", text: tok.slice(1, -1) });
+    else spans.push({ kind: "bold", text: tok.slice(2, -2) });
+    last = idx + tok.length;
+  }
+  if (last < text.length) spans.push({ kind: "text", text: text.slice(last) });
+  return spans.length ? spans : [{ kind: "text", text }];
+}
+
+export interface DelimitedTable {
+  columns: string[];
+  rows: string[][];
+  truncated: boolean;
+}
+
+export function parseDelimitedTable(
+  text: string,
+  delimiter: "," | "\t",
+  maxRows = 40,
+): DelimitedTable {
+  const records: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+  let truncated = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && cell.length === 0) {
+      inQuotes = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      row.push(cell);
+      cell = "";
+      continue;
+    }
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      cell = "";
+      if (row.length > 1 || row[0] !== "") {
+        records.push(row);
+        if (records.length > maxRows + 1) {
+          truncated = true;
+          row = [];
+          break;
+        }
+      }
+      row = [];
+      continue;
+    }
+    cell += ch;
+  }
+  if (!truncated && (cell.length > 0 || row.length > 0)) {
+    row.push(cell);
+    records.push(row);
+  }
+  const columns = records.length ? records.shift()! : [];
+  const maxCols = Math.max(columns.length, ...records.map((r) => r.length), 0);
+  while (columns.length < maxCols) columns.push(`col_${columns.length + 1}`);
+  const rows = records.map((r) => {
+    const padded = r.slice(0, maxCols);
+    while (padded.length < maxCols) padded.push("");
+    return padded;
+  });
+  return { columns, rows, truncated };
+}
+
+export function parseJsonlTable(text: string, maxRows = 25): DelimitedTable {
+  const colIndex = new Map<string, number>();
+  const columns: string[] = [];
+  const rawMaps: [number, string][][] = [];
+  let truncated = false;
+
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (rawMaps.length >= maxRows) {
+      truncated = true;
+      break;
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const pairs: [number, string][] = [];
+        for (const [k, v] of Object.entries(parsed)) {
+          let idx = colIndex.get(k);
+          if (idx === undefined) {
+            idx = columns.length;
+            colIndex.set(k, idx);
+            columns.push(k);
+          }
+          const str = v === null ? "null" : typeof v === "string" ? v : JSON.stringify(v);
+          pairs.push([idx, str]);
+        }
+        rawMaps.push(pairs);
+      }
+    } catch {
+      // Skip malformed partial trailing line on truncated files.
+    }
+  }
+
+  const rows = rawMaps.map((pairs) => {
+    const r = new Array<string>(columns.length).fill("");
+    for (const [i, val] of pairs) r[i] = val;
+    return r;
+  });
+  return { columns, rows, truncated };
+}
+
+export function prettyJsonPreview(text: string): string | null {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return null;
+  }
+}

@@ -24,8 +24,14 @@ import {
   hasTagColor,
   highlightFuzzyName,
   parseBreadcrumbs,
+  parseDelimitedTable,
+  parseInlineMd,
+  parseJsonlTable,
+  parseMarkdownBlocks,
+  prettyJsonPreview,
 } from "./neutron/format";
 import {
+  type FolderVcsDto,
   type FuzzyHit,
   type NeutronEntry,
   type NeutronListing,
@@ -36,6 +42,8 @@ import {
   type RemoteStorageGroup,
   type SortBy,
   type SortDir,
+  type StorageEntryDto,
+  type StorageScanDto,
   neutronArchiveCreate,
   neutronArchiveExtract,
   neutronBatchRename,
@@ -54,10 +62,12 @@ import {
   neutronRemoteVolumes,
   neutronRename,
   neutronReveal,
+  neutronStorageLens,
   neutronTagToggle,
   neutronTrash,
   neutronUndo,
   neutronUnwatch,
+  neutronVcs,
   neutronWatch,
   onNeutronWatch,
 } from "./neutron/ipc";
@@ -316,6 +326,44 @@ const ServerGlyph: Component = () => (
   </svg>
 );
 
+function vcsBadgeMeta(code: string | undefined): { label: string; tone: string } | null {
+  if (!code) return null;
+  if (code === "repo_dirty") return { label: "●", tone: "modified" };
+  if (code === "repo_clean") return { label: "✓", tone: "clean" };
+  if (code === "M") return { label: "M", tone: "modified" };
+  if (code === "A" || code === "R") return { label: code, tone: "added" };
+  if (code === "?") return { label: "?", tone: "untracked" };
+  if (code === "D" || code === "U") return { label: code, tone: "danger" };
+  return { label: code, tone: "modified" };
+}
+
+const VcsEntryBadge: Component<{ code?: string }> = (p) => {
+  const meta = createMemo(() => vcsBadgeMeta(p.code));
+  return (
+    <Show when={meta()}>
+      {(m) => (
+        <span class={`nv-vcs-badge tone-${m().tone}`} title={`Git status: ${m().label}`}>
+          {m().label}
+        </span>
+      )}
+    </Show>
+  );
+};
+
+const MdInlineText: Component<{ text: string }> = (p) => (
+  <For each={parseInlineMd(p.text)}>
+    {(span) =>
+      span.kind === "code" ? (
+        <code class="nv-md-code-inline">{span.text}</code>
+      ) : span.kind === "bold" ? (
+        <strong>{span.text}</strong>
+      ) : (
+        <>{span.text}</>
+      )
+    }
+  </For>
+);
+
 const NeutronView: Component<NeutronViewProps> = (props) => {
   let rootEl!: HTMLDivElement;
   let scrollEl!: HTMLDivElement;
@@ -399,10 +447,21 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   const [batchPrefix, setBatchPrefix] = createSignal("");
   const [batchSuffix, setBatchSuffix] = createSignal("");
 
+  // Git & Neutrino awareness + Storage Lens + Rich Preview state
+  const [vcs, setVcs] = createSignal<FolderVcsDto | null>(null);
+  const [lensOpen, setLensOpen] = createSignal(false);
+  const [lensData, setLensData] = createSignal<StorageScanDto | null>(null);
+  const [lensLoading, setLensLoading] = createSignal(false);
+  const [lensHistory, setLensHistory] = createSignal<string[]>([]);
+  const [lensConfirmTrash, setLensConfirmTrash] = createSignal<string | null>(null);
+  const [mdRaw, setMdRaw] = createSignal(false);
+
   let activeWatchId: number | null = null;
   let watchPath: string | null = null;
   let watchGen = 0;
   let loadGen = 0;
+  let vcsGen = 0;
+  let lensGen = 0;
   let lastReportedPath = "";
   let disposed = false;
   let previewTimer: number | null = null;
@@ -503,6 +562,10 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   };
 
   const openDashboard = () => {
+    vcsGen++;
+    lensGen++;
+    setVcs(null);
+    setLensOpen(false);
     setMenu(null);
     setEditingPath(false);
     setErr(null);
@@ -511,6 +574,92 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     void refreshPlaces();
     void refreshRecent();
     void refreshRemoteStorage();
+  };
+
+  const openStorageLens = async (
+    targetLoc: string,
+    opts?: { pushHistory?: boolean; resetHistory?: boolean },
+  ) => {
+    const loc = targetLoc.trim();
+    if (!loc) return;
+    const prevRoot = lensData()?.root;
+    if (opts?.resetHistory) {
+      setLensHistory([]);
+    } else if (opts?.pushHistory && prevRoot && prevRoot !== loc) {
+      setLensHistory((h) => [...h.slice(-24), prevRoot]);
+    }
+    const gen = ++lensGen;
+    setMenu(null);
+    setShowDashboard(false);
+    setLensOpen(true);
+    setLensLoading(true);
+    setLensConfirmTrash(null);
+    try {
+      const scan = await neutronStorageLens(loc);
+      if (disposed || gen !== lensGen) return;
+      setLensData(scan);
+    } catch (e) {
+      if (disposed || gen !== lensGen) return;
+      setLensData({
+        root: loc,
+        label: loc,
+        total_bytes: 0,
+        entries: [],
+        error: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      if (!disposed && gen === lensGen) setLensLoading(false);
+    }
+  };
+
+  const closeStorageLens = () => {
+    lensGen++;
+    setLensOpen(false);
+    setLensConfirmTrash(null);
+    if (!listing()) {
+      openDashboard();
+    }
+  };
+
+  const goLensUp = () => {
+    const hist = lensHistory();
+    if (hist.length > 0) {
+      const prev = hist[hist.length - 1]!;
+      setLensHistory(hist.slice(0, -1));
+      void openStorageLens(prev);
+      return;
+    }
+    const root = lensData()?.root ?? "";
+    if (!root || root === "/") return;
+    if (root.startsWith("remote://")) {
+      const rest = root.slice("remote://".length).replace(/\/+$/, "");
+      const idx = rest.lastIndexOf("/");
+      if (idx > rest.indexOf("/")) {
+        void openStorageLens(`remote://${rest.slice(0, idx)}`);
+      }
+      return;
+    }
+    const trimmed = root.replace(/\/+$/, "");
+    const slash = trimmed.lastIndexOf("/");
+    const parent = slash > 0 ? trimmed.slice(0, slash) : "/";
+    if (parent !== root) void openStorageLens(parent);
+  };
+
+  const trashLensEntry = async (entry: StorageEntryDto) => {
+    if (entry.path.startsWith("remote://")) return;
+    if (lensConfirmTrash() !== entry.path) {
+      setLensConfirmTrash(entry.path);
+      return;
+    }
+    setLensConfirmTrash(null);
+    try {
+      await neutronTrash([entry.path]);
+      setStatusNote(`Moved ${entry.name} to Trash`);
+      const root = lensData()?.root;
+      if (root) await openStorageLens(root);
+    } catch (e) {
+      setErr(String(e));
+    }
   };
 
   const loadDirectory = async (
@@ -556,6 +705,19 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       if (scrollEl) scrollEl.scrollTop = 0;
 
       void syncWatch(res.location, res.scheme);
+      if (res.scheme !== "archive") {
+        const vGen = ++vcsGen;
+        void neutronVcs(res.location)
+          .then((info) => {
+            if (!disposed && vGen === vcsGen) setVcs(info);
+          })
+          .catch(() => {
+            if (!disposed && vGen === vcsGen) setVcs(null);
+          });
+      } else {
+        vcsGen++;
+        setVcs(null);
+      }
     } catch (e) {
       if (!disposed && gen === loadGen) {
         setErr(e instanceof Error ? e.message : String(e));
@@ -613,6 +775,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     if (!showInspector() || showDashboard()) return;
     const item = primarySelected();
     const target = item?.path ?? currentLocation();
+    setMdRaw(false);
     if (previewTimer !== null) clearTimeout(previewTimer);
     previewTimer = window.setTimeout(async () => {
       try {
@@ -697,6 +860,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   const navigate = (loc: string, pushHistory = true) => {
     setMenu(null);
     setEditingPath(false);
+    setLensOpen(false);
     void loadDirectory(loc, { pushHistory });
   };
 
@@ -974,6 +1138,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       if (batchOpen()) return setBatchOpen(false);
       if (confirmDelete()) return setConfirmDelete(null);
       if (promptState()) return setPromptState(null);
+      if (lensOpen()) return closeStorageLens();
       if (editingPath()) return setEditingPath(false);
       if (filter()) return setFilter("");
       return;
@@ -1605,6 +1770,20 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                 </button>
               </Show>
 
+              <Show when={currentScheme() !== "archive"}>
+                <button
+                  type="button"
+                  classList={{ "nv-chip-btn": true, active: lensOpen() }}
+                  title="Inspect folder disk usage (Storage Lens)"
+                  onClick={() => {
+                    if (lensOpen()) closeStorageLens();
+                    else void openStorageLens(currentLocation(), { resetHistory: true });
+                  }}
+                >
+                  Lens
+                </button>
+              </Show>
+
               <div class="nv-seg" role="group" aria-label="View mode">
                 <button
                   type="button"
@@ -1671,9 +1850,43 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
 
           <div class="nv-pane-content">
             <main class="nv-main">
-              <Show when={!showDashboard()}>
+              <Show when={!showDashboard() && !lensOpen()}>
                 <div class="nv-pane-title-row">
-                  <h1 class="nv-pane-title">{breadcrumbs().at(-1)?.label ?? "/"}</h1>
+                  <div class="nv-pane-title-left">
+                    <h1 class="nv-pane-title">{breadcrumbs().at(-1)?.label ?? "/"}</h1>
+                    <Show when={vcs()}>
+                      {(v) => (
+                        <div class="nv-vcs-strip">
+                          <Show when={v().branch}>
+                            <span class="nv-vcs-pill branch">⎇ {v().branch}</span>
+                          </Show>
+                          <Show when={v().ahead > 0 || v().behind > 0}>
+                            <span class="nv-vcs-pill">
+                              {v().ahead > 0 ? `↑${v().ahead}` : ""}
+                              {v().ahead > 0 && v().behind > 0 ? " " : ""}
+                              {v().behind > 0 ? `↓${v().behind}` : ""}
+                            </span>
+                          </Show>
+                          <Show when={v().dirty_count > 0}>
+                            <span class="nv-vcs-pill dirty">{v().dirty_count} dirty</span>
+                          </Show>
+                          <Show when={v().ntr}>
+                            {(ntr) => (
+                              <span
+                                class={`nv-vcs-pill ntr-${ntr().ci_state ?? "unknown"}`}
+                                title={`Neutrino ${ntr().slug}`}
+                              >
+                                {ntr().slug}
+                                {ntr().ci_state ? ` · ${ntr().ci_state}` : ""}
+                                {ntr().open_prs > 0 ? ` · ${ntr().open_prs} PR` : ""}
+                                {ntr().mirror_ok === false ? " · mirror!" : ""}
+                              </span>
+                            )}
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
                   <span class="nv-pane-count">{entries().length} items</span>
                 </div>
               </Show>
@@ -1724,6 +1937,25 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                               <i class="nv-dot free" />
                               {formatBytes(free())} free
                             </span>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              class="nv-dash-inspect-pill"
+                              title={`Inspect storage usage for ${drv().path}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openStorageLens(drv().path, { resetHistory: true });
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  void openStorageLens(drv().path, { resetHistory: true });
+                                }
+                              }}
+                            >
+                              Inspect
+                            </span>
                           </div>
                         </div>
                       </button>
@@ -1762,6 +1994,29 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                                     </div>
                                   </div>
                                   <span class="nv-dash-badge">{pct}%</span>
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    class="nv-dash-inspect-pill"
+                                    title={`Inspect storage on ${grp.label}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void openStorageLens(`remote://${grp.site_id}${vol.path}`, {
+                                        resetHistory: true,
+                                      });
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        void openStorageLens(`remote://${grp.site_id}${vol.path}`, {
+                                          resetHistory: true,
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    Inspect
+                                  </span>
                                 </div>
                                 <div class="nv-dash-bar">
                                   <div class="nv-dash-bar-fill" style={{ width: `${pct}%` }} />
@@ -1974,6 +2229,167 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               </div>
             }
           >
+          <Show
+            when={!lensOpen()}
+            fallback={
+              <div class="nv-lens">
+                <div class="nv-lens-head">
+                  <div class="nv-lens-title-col">
+                    <span class="nv-lens-kicker">STORAGE LENS</span>
+                    <div class="nv-lens-title">
+                      {lensData()?.root ?? currentLocation()}
+                    </div>
+                  </div>
+                  <div class="nv-lens-actions">
+                    <button
+                      type="button"
+                      class="nv-chip-btn"
+                      onClick={goLensUp}
+                    >
+                      ← Up
+                    </button>
+                    <button
+                      type="button"
+                      class="nv-chip-btn"
+                      onClick={() => {
+                        const root = lensData()?.root ?? currentLocation();
+                        void openStorageLens(root);
+                      }}
+                    >
+                      Rescan
+                    </button>
+                    <Show when={lensData()?.root}>
+                      {(root) => (
+                        <button
+                          type="button"
+                          class="nv-chip-btn"
+                          onClick={() => navigate(root(), true)}
+                        >
+                          Open Folder
+                        </button>
+                      )}
+                    </Show>
+                    <button
+                      type="button"
+                      class="nv-chip-btn"
+                      onClick={closeStorageLens}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+
+                <Show
+                  when={!lensLoading()}
+                  fallback={
+                    <div class="nv-empty">
+                      <span>Scanning storage usage…</span>
+                    </div>
+                  }
+                >
+                  <Show when={lensData()}>
+                    {(scan) => (
+                      <Show
+                        when={!scan().error}
+                        fallback={
+                          <div class="nv-empty">
+                            <span class="nv-status-error">{scan().error}</span>
+                          </div>
+                        }
+                      >
+                        <div class="nv-lens-summary">
+                          <span>
+                            {scan().label} · {formatBytes(scan().total_bytes)} across{" "}
+                            {scan().entries.length} item(s)
+                          </span>
+                        </div>
+                        <div class="nv-lens-list">
+                          <Show
+                            when={scan().entries.length > 0}
+                            fallback={<div class="nv-empty"><span>Empty folder</span></div>}
+                          >
+                            <For each={scan().entries}>
+                              {(ent) => {
+                                const maxBytes = () => scan().entries[0]?.size || 1;
+                                const barPct = () =>
+                                  ent.size > 0
+                                    ? Math.max(2, Math.round((ent.size / maxBytes()) * 100))
+                                    : 0;
+                                const totalPct = () =>
+                                  scan().total_bytes > 0
+                                    ? ((ent.size / scan().total_bytes) * 100).toFixed(1)
+                                    : "0.0";
+                                const isRemoteEntry = () => ent.path.startsWith("remote://");
+                                return (
+                                  <div
+                                    class="nv-lens-row"
+                                    classList={{ clickable: ent.is_dir }}
+                                    onClick={() => {
+                                      if (ent.is_dir) {
+                                        void openStorageLens(ent.path, { pushHistory: true });
+                                      }
+                                    }}
+                                  >
+                                    <div class="nv-lens-row-main">
+                                      <div class="nv-lens-row-top">
+                                        <span class="nv-lens-name-wrap">
+                                          <EntryIcon kind={ent.is_dir ? "dir" : "file"} size={14} />
+                                          <span class="nv-lens-name">{ent.name}</span>
+                                          <Show when={ent.is_heavy_cache}>
+                                            <span class="nv-lens-cache">cache</span>
+                                          </Show>
+                                        </span>
+                                        <span class="nv-lens-size">
+                                          {formatBytes(ent.size)} ({totalPct()}%)
+                                        </span>
+                                      </div>
+                                      <div class="nv-lens-bar-track">
+                                        <div
+                                          class="nv-lens-bar-fill"
+                                          classList={{ cache: ent.is_heavy_cache }}
+                                          style={{ width: `${barPct()}%` }}
+                                        />
+                                      </div>
+                                    </div>
+                                    <div
+                                      class="nv-lens-row-btns"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <Show when={ent.is_dir}>
+                                        <button
+                                          type="button"
+                                          class="nv-chip-btn"
+                                          onClick={() => navigate(ent.path, true)}
+                                        >
+                                          Open
+                                        </button>
+                                      </Show>
+                                      <Show when={!isRemoteEntry()}>
+                                        <button
+                                          type="button"
+                                          classList={{
+                                            "nv-chip-btn": true,
+                                            danger: lensConfirmTrash() === ent.path,
+                                          }}
+                                          onClick={() => void trashLensEntry(ent)}
+                                        >
+                                          {lensConfirmTrash() === ent.path ? "Confirm Trash" : "Trash"}
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  </div>
+                                );
+                              }}
+                            </For>
+                          </Show>
+                        </div>
+                      </Show>
+                    )}
+                  </Show>
+                </Show>
+              </div>
+            }
+          >
           <Show when={promptState()}>
             {(ps) => (
               <div class="nv-inline-prompt">
@@ -2081,6 +2497,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                             >
                               <EntryIcon kind={entry.kind} size={28} />
                               <span class="nv-tile-name">{entry.name}</span>
+                              <VcsEntryBadge code={vcs()?.entries[entry.name]} />
                             </div>
                           )}
                         </For>
@@ -2115,6 +2532,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                             <div class="nv-cell-name">
                               <EntryIcon kind={item.entry.kind} />
                               <span class="nv-name-text">{item.entry.name}</span>
+                              <VcsEntryBadge code={vcs()?.entries[item.entry.name]} />
                               <Show when={item.entry.tag_mask > 0}>
                                 <span class="nv-tags">
                                   <For each={FINDER_TAG_COLORS}>
@@ -2182,6 +2600,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             </Show>
           </Show>
           </Show>
+          </Show>
         </main>
 
         <Show when={showInspector() && !showDashboard()}>
@@ -2205,8 +2624,148 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                   </Show>
 
                   <Show when={pv().kind === "text" && pv().text !== null}>
-                    <div class="nv-preview-box">
-                      <pre class="nv-preview-text">{pv().text}</pre>
+                    <Show when={pv().language || pv().format}>
+                      <div class="nv-pv-head">
+                        <span class="nv-pv-lang">{pv().language ?? pv().format}</span>
+                        <Show when={pv().format === "markdown"}>
+                          <button
+                            type="button"
+                            class="nv-pv-toggle"
+                            onClick={() => setMdRaw((v) => !v)}
+                          >
+                            {mdRaw() ? "Rendered" : "Raw"}
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
+                    <div class="nv-preview-box rich">
+                      <Show
+                        when={!(pv().format === "markdown" && !mdRaw())}
+                        fallback={
+                          <div class="nv-md-view">
+                            <For each={parseMarkdownBlocks(pv().text!)}>
+                              {(blk) => {
+                                if (blk.type === "heading") {
+                                  return (
+                                    <div class={`nv-md-h nv-md-h${Math.min(blk.level, 3)}`}>
+                                      <MdInlineText text={blk.text} />
+                                    </div>
+                                  );
+                                }
+                                if (blk.type === "code") {
+                                  return (
+                                    <pre class="nv-md-code">{blk.code}</pre>
+                                  );
+                                }
+                                if (blk.type === "bullet") {
+                                  return (
+                                    <div
+                                      class="nv-md-bullet"
+                                      style={{ "padding-left": `${blk.indent * 10 + 10}px` }}
+                                    >
+                                      <MdInlineText text={blk.text} />
+                                    </div>
+                                  );
+                                }
+                                if (blk.type === "quote") {
+                                  return (
+                                    <blockquote class="nv-md-quote">
+                                      <MdInlineText text={blk.text} />
+                                    </blockquote>
+                                  );
+                                }
+                                if (blk.type === "rule") {
+                                  return <hr class="nv-md-rule" />;
+                                }
+                                return (
+                                  <p class="nv-md-p">
+                                    <MdInlineText text={blk.text} />
+                                  </p>
+                                );
+                              }}
+                            </For>
+                          </div>
+                        }
+                      >
+                        <Show
+                          when={
+                            pv().format === "csv" ||
+                            pv().format === "tsv" ||
+                            pv().format === "jsonl"
+                          }
+                          fallback={
+                            <Show
+                              when={pv().format === "json"}
+                              fallback={
+                                <Show
+                                  when={pv().format === "code"}
+                                  fallback={
+                                    <pre
+                                      classList={{
+                                        "nv-preview-text": true,
+                                        "nv-tensor-card":
+                                          pv().format === "safetensors" ||
+                                          pv().format === "gguf",
+                                      }}
+                                    >
+                                      {pv().text}
+                                    </pre>
+                                  }
+                                >
+                                  <div class="nv-code-lines">
+                                    <For each={pv().text!.split(/\r?\n/).slice(0, 220)}>
+                                      {(line, i) => (
+                                        <div class="nv-code-row">
+                                          <span class="nv-code-ln">{i() + 1}</span>
+                                          <span class="nv-code-txt">{line || " "}</span>
+                                        </div>
+                                      )}
+                                    </For>
+                                  </div>
+                                </Show>
+                              }
+                            >
+                              <pre class="nv-preview-text">
+                                {prettyJsonPreview(pv().text!) ?? pv().text}
+                              </pre>
+                            </Show>
+                          }
+                        >
+                          {(() => {
+                            const tbl =
+                              pv().format === "jsonl"
+                                ? parseJsonlTable(pv().text!, 25)
+                                : parseDelimitedTable(
+                                    pv().text!,
+                                    pv().format === "tsv" ? "\t" : ",",
+                                    40,
+                                  );
+                            if (!tbl.columns.length) {
+                              return <pre class="nv-preview-text">{pv().text}</pre>;
+                            }
+                            return (
+                              <div class="nv-csv-wrap">
+                                <table class="nv-csv-table">
+                                  <thead>
+                                    <tr>
+                                      <For each={tbl.columns}>{(c) => <th>{c}</th>}</For>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    <For each={tbl.rows}>
+                                      {(row) => (
+                                        <tr>
+                                          <For each={row}>{(cell) => <td>{cell}</td>}</For>
+                                        </tr>
+                                      )}
+                                    </For>
+                                  </tbody>
+                                </table>
+                              </div>
+                            );
+                          })()}
+                        </Show>
+                      </Show>
                     </div>
                   </Show>
 

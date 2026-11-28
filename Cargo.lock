@@ -4296,7 +4296,7 @@ dependencies = [
 [[package]]
 name = "neutron-archive"
 version = "0.1.0"
-source = "git+https://github.com/razeenwasif/Neutron.git?rev=ff2d4340dec718e02da69bf80808e201af37d67e#ff2d4340dec718e02da69bf80808e201af37d67e"
+source = "git+https://github.com/razeenwasif/Neutron.git?rev=c50975094d3bffd5ef0bd2fb58790587a92446f9#c50975094d3bffd5ef0bd2fb58790587a92446f9"
 dependencies = [
  "flate2",
  "libc",
@@ -4309,7 +4309,7 @@ dependencies = [
 [[package]]
 name = "neutron-core"
 version = "0.1.0"
-source = "git+https://github.com/razeenwasif/Neutron.git?rev=ff2d4340dec718e02da69bf80808e201af37d67e#ff2d4340dec718e02da69bf80808e201af37d67e"
+source = "git+https://github.com/razeenwasif/Neutron.git?rev=c50975094d3bffd5ef0bd2fb58790587a92446f9#c50975094d3bffd5ef0bd2fb58790587a92446f9"
 dependencies = [
  "memchr",
  "rayon",
@@ -4320,7 +4320,7 @@ dependencies = [
 [[package]]
 name = "neutron-fuzzy"
 version = "0.1.0"
-source = "git+https://github.com/razeenwasif/Neutron.git?rev=ff2d4340dec718e02da69bf80808e201af37d67e#ff2d4340dec718e02da69bf80808e201af37d67e"
+source = "git+https://github.com/razeenwasif/Neutron.git?rev=c50975094d3bffd5ef0bd2fb58790587a92446f9#c50975094d3bffd5ef0bd2fb58790587a92446f9"
 dependencies = [
  "nucleo-matcher",
 ]
@@ -4328,7 +4328,7 @@ dependencies = [
 [[package]]
 name = "neutron-remote"
 version = "0.1.0"
-source = "git+https://github.com/razeenwasif/Neutron.git?rev=ff2d4340dec718e02da69bf80808e201af37d67e#ff2d4340dec718e02da69bf80808e201af37d67e"
+source = "git+https://github.com/razeenwasif/Neutron.git?rev=c50975094d3bffd5ef0bd2fb58790587a92446f9#c50975094d3bffd5ef0bd2fb58790587a92446f9"
 dependencies = [
  "neutron-core",
  "neutron-shell",
@@ -4349,7 +4349,7 @@ dependencies = [
 [[package]]
 name = "neutron-shell"
 version = "0.1.0"
-source = "git+https://github.com/razeenwasif/Neutron.git?rev=ff2d4340dec718e02da69bf80808e201af37d67e#ff2d4340dec718e02da69bf80808e201af37d67e"
+source = "git+https://github.com/razeenwasif/Neutron.git?rev=c50975094d3bffd5ef0bd2fb58790587a92446f9#c50975094d3bffd5ef0bd2fb58790587a92446f9"
 dependencies = [
  "block2",
  "crossbeam-channel",

@@ -60,6 +60,8 @@ export interface FuzzyHit {
 
 export interface PreviewData {
   kind: "text" | "image" | "pdf" | "dir" | "binary" | "too_large";
+  format?: string | null;
+  language?: string | null;
   text: string | null;
   data_url: string | null;
   mime: string | null;
@@ -70,6 +72,39 @@ export interface PreviewData {
   tags: string[];
   child_count: number | null;
   truncated: boolean;
+}
+
+export interface NtrInfoDto {
+  slug: string;
+  ci_name: string | null;
+  ci_state: string | null;
+  open_prs: number;
+  mirror_ok: boolean | null;
+}
+
+export interface FolderVcsDto {
+  branch: string | null;
+  ahead: number;
+  behind: number;
+  dirty_count: number;
+  entries: Record<string, string>;
+  ntr: NtrInfoDto | null;
+}
+
+export interface StorageEntryDto {
+  name: string;
+  path: string;
+  size: number;
+  is_dir: boolean;
+  is_heavy_cache: boolean;
+}
+
+export interface StorageScanDto {
+  root: string;
+  label: string;
+  total_bytes: number;
+  entries: StorageEntryDto[];
+  error: string | null;
 }
 
 export interface BatchRenamePair {
@@ -190,6 +225,12 @@ export const neutronArchiveCreate = (sources: string[], dest?: string | null) =>
     sources,
     dest: dest ?? null,
   });
+
+export const neutronVcs = (location: string) =>
+  invoke<FolderVcsDto | null>("neutron_vcs", { location });
+
+export const neutronStorageLens = (location: string) =>
+  invoke<StorageScanDto>("neutron_storage_lens", { location });
 
 export const onNeutronWatch = (
   cb: (payload: { path: string }) => void,

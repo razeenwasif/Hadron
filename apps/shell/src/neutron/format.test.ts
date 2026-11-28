@@ -5,6 +5,11 @@ import {
   formatBytes,
   highlightFuzzyName,
   parseBreadcrumbs,
+  parseDelimitedTable,
+  parseInlineMd,
+  parseJsonlTable,
+  parseMarkdownBlocks,
+  prettyJsonPreview,
 } from "./format";
 
 describe("neutron formatting helpers", () => {
@@ -74,5 +79,36 @@ describe("neutron formatting helpers", () => {
       { text: "t", hit: true },
       { text: "sx", hit: false },
     ]);
+  });
+
+  it("parses markdown blocks and inline spans safely", () => {
+    const blocks = parseMarkdownBlocks("# Title\n\nHi **you** with `code`.\n\n- one\n\n```ts\nlet x = 1;\n```\n\n---");
+    expect(blocks[0]).toEqual({ type: "heading", level: 1, text: "Title" });
+    expect(blocks[1]).toEqual({ type: "paragraph", text: "Hi **you** with `code`." });
+    expect(blocks[2]).toEqual({ type: "bullet", indent: 0, text: "one" });
+    expect(blocks[3]).toEqual({ type: "code", lang: "ts", code: "let x = 1;" });
+    expect(blocks[4]).toEqual({ type: "rule" });
+    expect(parseInlineMd("Hi **you** with `code`")).toEqual([
+      { kind: "text", text: "Hi " },
+      { kind: "bold", text: "you" },
+      { kind: "text", text: " with " },
+      { kind: "code", text: "code" },
+    ]);
+  });
+
+  it("parses CSV, JSONL, and pretty JSON previews", () => {
+    const csv = parseDelimitedTable('name,note\nalpha,"hello, world"\n', ",");
+    expect(csv.columns).toEqual(["name", "note"]);
+    expect(csv.rows).toEqual([["alpha", "hello, world"]]);
+
+    const jsonl = parseJsonlTable('{"a":1,"b":"x"}\n{"a":2,"c":true}\n');
+    expect(jsonl.columns).toEqual(["a", "b", "c"]);
+    expect(jsonl.rows).toEqual([
+      ["1", "x", ""],
+      ["2", "", "true"],
+    ]);
+
+    expect(prettyJsonPreview('{"k":1}')).toBe('{\n  "k": 1\n}');
+    expect(prettyJsonPreview("not json")).toBeNull();
   });
 });
