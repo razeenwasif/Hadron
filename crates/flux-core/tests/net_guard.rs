@@ -37,6 +37,7 @@ const FIXED: &[(&str, &str)] = &[
         "the embedding model's server and the user's own Scroll",
     ),
     ("lens.rs", "the vision model's server"),
+    ("license.rs", "Hadron+ billing and entitlement API endpoint"),
     ("mail.rs", "the mail server the user set up"),
     ("netproxy.rs", "local HTTP proxy forwarding standard-tab tunnels (bypassed for Tor tabs)"),
     ("netspeed.rs", "the speed test's host"),

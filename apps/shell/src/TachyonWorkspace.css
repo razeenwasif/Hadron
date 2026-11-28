@@ -1431,3 +1431,598 @@
   font-size: 11.5px;
   padding: 8px 6px;
 }
+
+/* ── Dedicated Tachyon Neutrino Card ── */
+.tw-ntr {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tw-ntr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tw-ntr-top-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.tw-ntr-ci-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10.5px;
+  color: #a9adbb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tw-ntr-ci-pill.ok {
+  border-color: rgba(76, 196, 140, 0.25);
+  color: #b7e8d0;
+}
+
+.tw-ntr-ci-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #696a6d;
+}
+
+.tw-ntr-ci-pill.ok .tw-ntr-ci-dot {
+  background: #4cc48c;
+}
+
+.tw-ntr-note {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(118, 168, 255, 0.12);
+  border: 1px solid rgba(118, 168, 255, 0.28);
+  color: #d6e4ff;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tw-ntr-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tw-ntr-sec-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f0f1f5;
+  letter-spacing: -0.01em;
+}
+
+.tw-ntr-repo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tw-ntr-branch {
+  font-size: 13px;
+  font-weight: 700;
+  color: #eeeeef;
+}
+
+.tw-ntr-repo-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-ntr-mirror-pill {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.tw-ntr-mirror-pill.ok {
+  color: #4cc48c;
+  border-color: rgba(76, 196, 140, 0.3);
+  background: rgba(76, 196, 140, 0.1);
+}
+
+.tw-ntr-mirror-pill.fail {
+  color: #f08a8d;
+  border-color: rgba(229, 107, 111, 0.35);
+  background: rgba(229, 107, 111, 0.12);
+}
+
+.tw-ntr-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #8b8f9c;
+  flex-wrap: wrap;
+}
+
+.tw-ntr-clean {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #6f7380;
+}
+
+.tw-ntr-git-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-ntr-mirror-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #13151b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tw-ntr-changes-toggle {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  padding: 1px 0;
+  color: #c5c9d6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tw-ntr-files {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tw-ntr-file-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tw-ntr-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.tw-ntr-xy {
+  width: 18px;
+  flex-shrink: 0;
+  color: #ebb64e;
+  font-weight: 600;
+}
+
+.tw-ntr-xy.staged {
+  color: #4cc48c;
+}
+
+.tw-ntr-xy.untracked {
+  color: #8c909d;
+}
+
+.tw-ntr-file-path {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #d6dae6;
+}
+
+.tw-mini-btn {
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #aeb2bf;
+  font-size: 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tw-mini-btn:hover,
+.tw-mini-btn.active {
+  background: rgba(118, 168, 255, 0.16);
+  border-color: rgba(118, 168, 255, 0.4);
+  color: #eeeeef;
+}
+
+.tw-ntr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tw-ntr-run-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tw-ntr-pr-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tw-ntr-pr-row .tw-ntr-row {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tw-ntr-row,
+.tw-ntr-approve-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #d7dbe6;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tw-ntr-row:hover,
+.tw-ntr-row.active {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tw-ntr-glyph {
+  width: 13px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 11px;
+}
+
+.tw-ntr-glyph.ok {
+  color: #4cc48c;
+}
+
+.tw-ntr-glyph.fail {
+  color: #e56b6f;
+}
+
+.tw-ntr-glyph.running {
+  color: #76a8ff;
+}
+
+.tw-ntr-glyph.warn {
+  color: #ebb64e;
+}
+
+.tw-ntr-glyph.muted {
+  color: #7a7f8d;
+}
+
+.tw-ntr-row-main {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tw-ntr-repo-tag {
+  color: #8ea8db;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.tw-ntr-row-meta {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #7a7f8d;
+}
+
+.tw-ntr-peek {
+  margin-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tw-ntr-peek-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tw-ntr-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-ntr-fail-badge {
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(229, 107, 111, 0.22);
+  color: #f4999c;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.tw-ntr-changes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tw-ntr-commit-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tw-ntr-commit-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0a0b0e;
+  color: #eeeeef;
+  font-size: 11px;
+  outline: none;
+}
+
+.tw-ntr-commit-input:focus {
+  border-color: rgba(118, 168, 255, 0.55);
+}
+
+.tw-ntr-sha-btn {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(118, 168, 255, 0.1);
+  color: #9ec0ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.tw-ntr-sha-btn:hover {
+  background: rgba(118, 168, 255, 0.22);
+}
+
+.tw-ntr-wf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #13151b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tw-ntr-wf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.tw-ntr-mirror-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: #13151b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tw-ntr-mirror-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-ntr-mirror-card-top .tw-ntr-row {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tw-ntr-ci-dot.ok {
+  background: #4cc48c;
+}
+
+.tw-ntr-ci-dot.fail {
+  background: #e56b6f;
+}
+
+.tw-mini-btn.danger:hover,
+.tw-mini-btn.danger.active {
+  background: rgba(229, 107, 111, 0.18);
+  border-color: rgba(229, 107, 111, 0.45);
+  color: #f6b0b3;
+}
+
+.tw-ntr-branch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e6edf3;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tw-ntr-branch-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.tw-ntr-branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  margin-top: 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(12, 14, 18, 0.92);
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.tw-ntr-branch-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #c9d1d9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tw-ntr-branch-opt:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.tw-ntr-branch-opt.active {
+  color: #7ee787;
+  background: rgba(126, 231, 135, 0.08);
+}
+
+.tw-ntr-commit-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.tw-ntr-commit-sha {
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #8b949e;
+}
+
+.tw-ntr-commit-subj {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #d0d7de;
+}
+
+.tw-ntr-commit-ago {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #7d8590;
+}
+
+.tw-ntr-filter {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(12, 14, 18, 0.72);
+  color: #e6edf3;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.tw-ntr-filter:focus {
+  border-color: rgba(126, 179, 255, 0.45);
+}
+
+.tw-ntr-repo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.tw-ntr-repo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tw-ntr-repo-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f0f6fc;
+}
+
+.tw-ntr-repo-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #8b949e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tw-ntr-repo-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}

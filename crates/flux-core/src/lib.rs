@@ -111,6 +111,8 @@ pub mod stt;
 pub mod sync;
 pub mod tabsleep;
 pub mod tachyon;
+#[cfg(desktop)]
+pub mod tachyon_neutrino;
 pub mod taskmgr;
 pub mod todos;
 pub mod tombstone;
@@ -1439,6 +1441,10 @@ pub fn run(intent: cli::LaunchIntent) {
             tachyon::tachyon_rewind_list,
             tachyon::tachyon_rewind_frame,
             tachyon::tachyon_subscribe,
+            tachyon::tachyon_neutrino_snapshot,
+            tachyon::tachyon_neutrino_run_detail,
+            tachyon::tachyon_neutrino_git_diff,
+            tachyon::tachyon_neutrino_action,
             webview::webview_open,
             webview::webview_set_bounds,
             webview::webview_set_corner_radius,
@@ -1711,6 +1717,7 @@ pub fn run(intent: cli::LaunchIntent) {
             sync::sync_unlock,
             sync::sync_lock,
             sync::sync_set_relay,
+            sync::sync_connect_hadron_cloud,
             sync::sync_now,
             sync::sync_set_auto,
             sync::sync_crdt_stats,
@@ -1832,6 +1839,11 @@ pub fn run(intent: cli::LaunchIntent) {
             license::license_activate,
             license::license_clear,
             license::license_set_account_email,
+            license::license_cloud_health,
+            license::license_start_checkout,
+            license::license_claim_checkout,
+            license::license_refresh,
+            license::license_billing_portal,
             vault::vault_why,
             vault::vault_status,
             vault::vault_list,

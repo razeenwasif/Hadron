@@ -28,7 +28,7 @@ describe("stageKey & layoutSignature", () => {
 
   it("returns different keys when switching between two hosts with identical window and block IDs", () => {
     const win = makeWindow("w1", { type: "leaf", block_id: "b1" });
-    expect(stageKey("local", win)).not.toBe(stageKey("kagutsuchi", win));
+    expect(stageKey("local", win)).not.toBe(stageKey("remote-a", win));
   });
 
   it("keeps the same key across snapshot object refreshes and split ratio changes", () => {

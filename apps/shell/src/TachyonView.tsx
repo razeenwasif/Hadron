@@ -77,7 +77,7 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
   let selAnchor: { col: number; row: number } | null = null;
   let currentSel: SelectionRange | null = null;
 
-  const transparentBg = () => (props.background ?? true) || props.persist === "off";
+  const transparentBg = () => props.background ?? false;
 
   const focusView = () => {
     rootEl?.focus({ preventScroll: true });
@@ -433,7 +433,7 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
       }}
       onFocusOut={() => renderer?.setFocused(false)}
     >
-      <Show when={props.background ?? true}>
+      <Show when={props.background ?? false}>
         <div class="tachyon-backdrop">
           <LiquidBackground active={() => props.active ?? true} glass={true} />
         </div>

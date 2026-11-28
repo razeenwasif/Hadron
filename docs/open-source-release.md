@@ -20,14 +20,19 @@ Trait extension points live in [`crates/flux-core/src/plus.rs`](../crates/flux-c
 - `BoostRegistry` (`LocalBoostRegistry` / curated inert gallery vs. signed CDN manifests)
 - `EntitlementVerifier` (offline Ed25519 verification with 30-day grace + server-side validation)
 
-## 2. Pre-Publish Audit Gate
+## 2. Pre-Publish Source & Binary Audit Gate
 
 Before pushing to a public repository or cutting a release:
 
 ```sh
 node scripts/oss-audit.mjs
 node --test scripts/oss-audit.test.mjs
+
+# Also audit compiled release binaries prior to local Apple Development codesigning
+node scripts/oss-audit.mjs --binary /tmp/hadron-release-target/release/bundle/macos/Hadron.app/Contents/MacOS/flux
 ```
+
+Release scripts (`scripts/install-macos.sh`, `scripts/release.sh`, `scripts/build-ios.sh`) set `--remap-path-prefix` and a home-free `CARGO_TARGET_DIR=/tmp/hadron-release-target` so workstation paths and usernames never leak into compiled binaries.
 
 If this repository had private history containing local logs or `.claude/` scratch artifacts, create a clean public snapshot or scrub git history before switching repository visibility:
 
@@ -47,8 +52,11 @@ git add -A && node scripts/oss-audit.mjs && git commit -m "Hadron Core open-sour
 # Smoke-test release packaging without Keychain signing keys
 bash scripts/release.sh --verify-pack /Applications/Hadron.app 0.3.0 /tmp/hadron-pack-check
 
-# Full signed release build + updater archive (Flux_<version>_<arch>.app.tar.gz)
+# Optional: pin the live Hadron+ Ed25519 verifying key in release builds
+export HADRON_PLUS_PUBKEY_HEX="d93501c60eb6cbdecedf745bebb4062d1423a630f2c3c9a95a4bae80ea8b8891"
+
+# Full signed release build + updater archive (Hadron_<version>_<arch>.app.tar.gz)
 bash scripts/release.sh 0.3.1 "Release notes"
 ```
 
-Note that auto-update archives keep the `Flux_<version>_<arch>.app.tar.gz` filename prefix verified by `update::signed_for` in `crates/flux-core/src/update.rs`.
+Auto-update archives ship as `Hadron_<version>_<arch>.app.tar.gz` and are signed by your password-protected Minisign key (`~/.tauri/flux-updater.key`, passphrase read from macOS Keychain item `flux-updater-key`). See [`docs/hadron-cloud-deploy.md`](./hadron-cloud-deploy.md) for operating the live `hadron-browser` Firebase backend.

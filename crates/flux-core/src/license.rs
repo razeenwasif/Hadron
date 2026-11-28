@@ -232,7 +232,7 @@ impl EntitlementVerifier for Ed25519Verifier {
     }
 }
 
-#[derive(Clone, Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct LicenseStatus {
     pub tier: String,
     pub active: bool,
@@ -295,10 +295,50 @@ impl LicenseStatus {
     }
 }
 
+pub const DEFAULT_CLOUD_API_BASE: &str = "https://hadron-browser.web.app";
+
+pub fn cloud_api_base() -> String {
+    if let Ok(url) = std::env::var("HADRON_CLOUD_URL") {
+        let trimmed = url.trim().trim_end_matches('/').to_string();
+        if trimmed.starts_with("https://")
+            || trimmed.starts_with("http://127.0.0.1")
+            || trimmed.starts_with("http://localhost")
+        {
+            return trimmed;
+        }
+    }
+    DEFAULT_CLOUD_API_BASE.to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct CloudHealth {
+    pub online: bool,
+    pub base_url: String,
+    pub stripe: bool,
+    pub paypal: bool,
+    pub pubkey_hex: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct CheckoutSessionInfo {
+    pub session_id: String,
+    pub provider: String,
+    pub checkout_url: String,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct CheckoutClaimResult {
+    pub status: String,
+    pub license: Option<LicenseStatus>,
+}
+
 pub struct LicenseState {
     verifier: Arc<dyn EntitlementVerifier>,
     status: RwLock<LicenseStatus>,
     token_entitlement: RwLock<Option<(Entitlement, bool)>>,
+    raw_token: RwLock<Option<String>>,
     account_email: RwLock<Option<String>>,
     admin_hashes: Vec<String>,
     data_dir: Option<PathBuf>,
@@ -311,6 +351,7 @@ impl Default for LicenseState {
             verifier: Arc::new(Ed25519Verifier::default()),
             status: RwLock::new(LicenseStatus::default()),
             token_entitlement: RwLock::new(None),
+            raw_token: RwLock::new(None),
             account_email: RwLock::new(None),
             admin_hashes: default_admin_hashes(),
             data_dir: None,
@@ -332,12 +373,14 @@ impl LicenseState {
         keyring_enabled: bool,
     ) -> Self {
         let mut token_entitlement = None;
+        let mut raw_token = None;
         if keyring_enabled {
             let verifier = Ed25519Verifier::default();
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT) {
                 if let Ok(token) = entry.get_password() {
                     if let Ok((ent, in_grace)) = verifier.verify_token(&token, now_secs()) {
                         token_entitlement = Some((ent, in_grace));
+                        raw_token = Some(token.trim().to_string());
                     }
                 }
             }
@@ -347,6 +390,7 @@ impl LicenseState {
             verifier: Arc::new(Ed25519Verifier::default()),
             status: RwLock::new(LicenseStatus::default()),
             token_entitlement: RwLock::new(token_entitlement),
+            raw_token: RwLock::new(raw_token),
             account_email: RwLock::new(account_email),
             admin_hashes,
             data_dir,
@@ -362,6 +406,7 @@ impl LicenseState {
             verifier,
             status: RwLock::new(LicenseStatus::default()),
             token_entitlement: RwLock::new(None),
+            raw_token: RwLock::new(None),
             account_email: RwLock::new(None),
             admin_hashes: default_admin_hashes(),
             data_dir: None,
@@ -380,6 +425,7 @@ impl LicenseState {
             verifier,
             status: RwLock::new(LicenseStatus::default()),
             token_entitlement: RwLock::new(None),
+            raw_token: RwLock::new(None),
             account_email: RwLock::new(account_email),
             admin_hashes,
             data_dir,
@@ -388,6 +434,10 @@ impl LicenseState {
         let next = state.recompute_status();
         *state.status.write() = next;
         state
+    }
+
+    pub fn raw_token(&self) -> Option<String> {
+        self.raw_token.read().clone()
     }
 
     fn recompute_status(&self) -> LicenseStatus {
@@ -410,13 +460,15 @@ impl LicenseState {
     }
 
     pub fn activate(&self, token: &str) -> Result<LicenseStatus, String> {
-        let (ent, in_grace) = self.verifier.verify_token(token, now_secs())?;
+        let trimmed = token.trim().to_string();
+        let (ent, in_grace) = self.verifier.verify_token(&trimmed, now_secs())?;
         if self.keyring_enabled {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT) {
-                let _ = entry.set_password(token.trim());
+                let _ = entry.set_password(&trimmed);
             }
         }
         *self.token_entitlement.write() = Some((ent, in_grace));
+        *self.raw_token.write() = Some(trimmed);
         let next = self.recompute_status();
         *self.status.write() = next.clone();
         Ok(next)
@@ -429,6 +481,7 @@ impl LicenseState {
             }
         }
         *self.token_entitlement.write() = None;
+        *self.raw_token.write() = None;
         let next = self.recompute_status();
         *self.status.write() = next.clone();
         next
@@ -484,6 +537,226 @@ pub fn license_set_account_email(
     email: String,
 ) -> Result<LicenseStatus, String> {
     state.set_account_email(&email)
+}
+
+fn http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+}
+
+fn url_encode_param(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+pub fn cloud_health_with_base(base: &str) -> CloudHealth {
+    let url = format!("{}/api/v1/health", base.trim_end_matches('/'));
+    match http_agent().get(&url).call() {
+        Ok(resp) => match resp.into_json::<serde_json::Value>() {
+            Ok(v) => CloudHealth {
+                online: v["ok"].as_bool().unwrap_or(false),
+                base_url: base.to_string(),
+                stripe: v["providers"]["stripe"].as_bool().unwrap_or(false),
+                paypal: v["providers"]["paypal"].as_bool().unwrap_or(false),
+                pubkey_hex: v["pubkey_hex"].as_str().map(String::from),
+                error: None,
+            },
+            Err(e) => CloudHealth {
+                online: false,
+                base_url: base.to_string(),
+                stripe: false,
+                paypal: false,
+                pubkey_hex: None,
+                error: Some(format!("invalid health response: {e}")),
+            },
+        },
+        Err(e) => CloudHealth {
+            online: false,
+            base_url: base.to_string(),
+            stripe: false,
+            paypal: false,
+            pubkey_hex: None,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+pub fn start_checkout_with_base(
+    base: &str,
+    email: &str,
+    interval: &str,
+    provider: &str,
+    promo_code: Option<&str>,
+) -> Result<CheckoutSessionInfo, String> {
+    let url = format!("{}/api/v1/checkout/session", base.trim_end_matches('/'));
+    let body = serde_json::json!({
+        "email": email.trim(),
+        "interval": interval.trim(),
+        "provider": provider.trim(),
+        "promo_code": promo_code.map(str::trim).filter(|s| !s.is_empty()),
+    });
+    let resp = http_agent()
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_json(body)
+        .map_err(|e| format!("checkout session failed: {e}"))?;
+    resp.into_json::<CheckoutSessionInfo>()
+        .map_err(|e| format!("invalid checkout session response: {e}"))
+}
+
+#[derive(Deserialize)]
+struct RawCheckoutStatus {
+    status: String,
+    #[serde(default)]
+    token: Option<String>,
+}
+
+fn fetch_checkout_status_with_base(
+    base: &str,
+    session_id: &str,
+) -> Result<RawCheckoutStatus, String> {
+    let url = format!(
+        "{}/api/v1/checkout/status?session_id={}",
+        base.trim_end_matches('/'),
+        url_encode_param(session_id.trim())
+    );
+    let resp = http_agent()
+        .get(&url)
+        .call()
+        .map_err(|e| format!("checkout status failed: {e}"))?;
+    resp.into_json::<RawCheckoutStatus>()
+        .map_err(|e| format!("invalid checkout status response: {e}"))
+}
+
+fn refresh_token_with_base(base: &str, bearer: &str) -> Result<String, String> {
+    let url = format!("{}/api/v1/license/refresh", base.trim_end_matches('/'));
+    let resp = http_agent()
+        .post(&url)
+        .set("Authorization", &format!("Bearer {bearer}"))
+        .send_string("")
+        .map_err(|e| format!("license refresh failed: {e}"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("invalid refresh response: {e}"))?;
+    val["token"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "refresh response missing token".to_string())
+}
+
+fn billing_portal_with_base(base: &str, bearer: &str) -> Result<String, String> {
+    let url = format!("{}/api/v1/billing/portal", base.trim_end_matches('/'));
+    let resp = http_agent()
+        .post(&url)
+        .set("Authorization", &format!("Bearer {bearer}"))
+        .send_string("")
+        .map_err(|e| format!("billing portal failed: {e}"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("invalid billing portal response: {e}"))?;
+    val["portal_url"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://127.0.0.1"))
+        .ok_or_else(|| "billing portal response missing url".to_string())
+}
+
+#[tauri::command]
+pub async fn license_cloud_health() -> CloudHealth {
+    tauri::async_runtime::spawn_blocking(move || cloud_health_with_base(&cloud_api_base()))
+        .await
+        .unwrap_or_else(|e| CloudHealth {
+            online: false,
+            base_url: cloud_api_base(),
+            stripe: false,
+            paypal: false,
+            pubkey_hex: None,
+            error: Some(e.to_string()),
+        })
+}
+
+#[tauri::command]
+pub async fn license_start_checkout(
+    email: String,
+    interval: String,
+    provider: String,
+    promo_code: Option<String>,
+) -> Result<CheckoutSessionInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        start_checkout_with_base(
+            &cloud_api_base(),
+            &email,
+            &interval,
+            &provider,
+            promo_code.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn license_claim_checkout(
+    state: State<'_, LicenseState>,
+    session_id: String,
+) -> Result<CheckoutClaimResult, String> {
+    let base = cloud_api_base();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        fetch_checkout_status_with_base(&base, &session_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if res.status == "completed" {
+        if let Some(tok) = res.token {
+            let st = state.activate(&tok)?;
+            return Ok(CheckoutClaimResult {
+                status: res.status,
+                license: Some(st),
+            });
+        }
+    }
+    Ok(CheckoutClaimResult {
+        status: res.status,
+        license: None,
+    })
+}
+
+#[tauri::command]
+pub async fn license_refresh(state: State<'_, LicenseState>) -> Result<LicenseStatus, String> {
+    let bearer = state
+        .raw_token()
+        .ok_or_else(|| "No active Hadron+ entitlement token to refresh".to_string())?;
+    let base = cloud_api_base();
+    let next_tok = tauri::async_runtime::spawn_blocking(move || {
+        refresh_token_with_base(&base, &bearer)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.activate(&next_tok)
+}
+
+#[tauri::command]
+pub async fn license_billing_portal(state: State<'_, LicenseState>) -> Result<String, String> {
+    let bearer = state
+        .raw_token()
+        .ok_or_else(|| "No active Hadron+ entitlement token".to_string())?;
+    let base = cloud_api_base();
+    tauri::async_runtime::spawn_blocking(move || billing_portal_with_base(&base, &bearer))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -631,5 +904,108 @@ mod tests {
         assert_eq!(restored.tier, "admin");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cross_language_node_ed25519_vector_verifies_in_rust() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let rust_pub = sk.verifying_key().to_bytes();
+        let node_pub =
+            decode_hex32("ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c")
+                .expect("32-byte pubkey hex");
+        assert_eq!(rust_pub, node_pub);
+
+        let node_token = "hadron1.eyJzdWIiOiJub2RlX3VzZXJfMSIsInBsYW4iOiJwbHVzIiwiZmVhdHVyZXMiOlsiY2xvdWQtc3luYyIsInByaXZhY3ktcmVsYXkiXSwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImdyYWNlX2RheXMiOjMwfQ.Z_5x0NVAsXRvzGCrT0baweNJYmc_W6J6VcNuIpE-7yOP9N_nlByKP076rwLQauh5UhG4AJrswUsC8LQSdAo1DQ";
+        let verifier = Ed25519Verifier::with_key(node_pub);
+        let (ent, in_grace) = verifier.verify_token(node_token, 1_800_000_100).unwrap();
+        assert!(!in_grace);
+        assert_eq!(ent.sub, "node_user_1");
+        assert_eq!(ent.plan, "plus");
+        assert_eq!(ent.features, vec!["cloud-sync", "privacy-relay"]);
+    }
+
+    #[test]
+    fn cloud_billing_http_roundtrip_and_token_activation() {
+        use std::io::{Read as _, Write as _};
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pub_bytes = sk.verifying_key().to_bytes();
+        let pub_hex = {
+            let mut s = String::with_capacity(64);
+            for b in pub_bytes {
+                use std::fmt::Write as _;
+                let _ = write!(&mut s, "{b:02x}");
+            }
+            s
+        };
+        let now = now_secs();
+        let issued_tok = sign_test_token(&sk, &sample_ent(now + 86_400, 30));
+        let refreshed_tok = sign_test_token(&sk, &sample_ent(now + 172_800, 30));
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv_handle = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let body = if first.starts_with("GET /api/v1/health ") {
+                    format!(
+                        r#"{{"ok":true,"providers":{{"stripe":true,"paypal":true}},"pubkey_hex":"{pub_hex}"}}"#
+                    )
+                } else if first.starts_with("POST /api/v1/checkout/session ") {
+                    r#"{"session_id":"hcs_1","provider":"stripe","checkout_url":"https://checkout.stripe.com/c/pay/cs_1","mode":"live"}"#.to_string()
+                } else if first.starts_with("GET /api/v1/checkout/status?session_id=hcs_1 ") {
+                    format!(r#"{{"status":"completed","token":"{issued_tok}"}}"#)
+                } else if first.starts_with("POST /api/v1/license/refresh ") {
+                    assert!(req.contains(&format!("Authorization: Bearer {issued_tok}")));
+                    format!(r#"{{"token":"{refreshed_tok}"}}"#)
+                } else if first.starts_with("POST /api/v1/billing/portal ") {
+                    assert!(req.contains(&format!("Authorization: Bearer {refreshed_tok}")));
+                    r#"{"portal_url":"https://billing.stripe.com/p/session/1"}"#.to_string()
+                } else {
+                    panic!("unexpected HTTP request: {first}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let health = cloud_health_with_base(&base);
+        assert!(health.online);
+        assert!(health.stripe);
+        assert!(health.paypal);
+
+        let started =
+            start_checkout_with_base(&base, "user@example.test", "annual", "stripe", None).unwrap();
+        assert_eq!(started.mode, "live");
+        assert_eq!(started.session_id, "hcs_1");
+
+        let claimed = fetch_checkout_status_with_base(&base, &started.session_id).unwrap();
+        assert_eq!(claimed.status, "completed");
+
+        let st = LicenseState::with_verifier(Arc::new(Ed25519Verifier::with_key(pub_bytes)));
+        let activated = st.activate(claimed.token.as_deref().unwrap()).unwrap();
+        assert!(activated.active);
+        assert_eq!(st.raw_token(), claimed.token);
+
+        let next_tok = refresh_token_with_base(&base, st.raw_token().as_deref().unwrap()).unwrap();
+        let updated = st.activate(&next_tok).unwrap();
+        assert!(updated.active);
+        assert_eq!(st.raw_token().as_deref(), Some(next_tok.as_str()));
+
+        let portal = billing_portal_with_base(&base, st.raw_token().as_deref().unwrap()).unwrap();
+        assert_eq!(portal, "https://billing.stripe.com/p/session/1");
+
+        let cleared = st.clear();
+        assert!(!cleared.active);
+        assert_eq!(st.raw_token(), None);
+
+        srv_handle.join().unwrap();
     }
 }

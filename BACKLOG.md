@@ -463,3 +463,10 @@ Claude Code, Codex and Antigravity subscriptions and the DeepSeek API.
 | # | P | Item |
 |---|---|---|
 | 230 | ◐ | **Full rebrand from Flux to Hadron** — _Done:_ user-facing & runtime rebrand across UI/Rust copy (`Hadron` / `Hadron Agent` / `Hadron Notes`), internal pages (`hadron://` with `flux://` backwards-compatibility), `hadron` CLI shim (+ `flux` alias), `Hadron_<ver>_<arch>.app.tar.gz` release archives, and the custom black-background Hybrid Hadron app icon suite (`crates/flux-core/icons/`, `site/assets/hadron-icon.png`), while preserving Keychain/bundle-ID data. _Remaining (optional/breaking):_ bundle ID (`dev.flux.browser` → `dev.hadron.browser`) with Keychain/app-data migration, Rust crate renames (`crates/flux-*`), and iOS `project.pbxproj`. |
+
+## Epic: Hadron+ Cloud (Firebase)
+
+| # | P | Item |
+|---|---|---|
+| 234 | P1 | **Pin production Hadron+ Ed25519 verifying key in release builds**: pass `HADRON_PLUS_PUBKEY_HEX=d93501c60eb6cbdecedf745bebb4062d1423a630f2c3c9a95a4bae80ea8b8891` when building official desktop/iOS releases so offline/Keychain verification trusts tokens minted by `https://hadron-browser.web.app`. |
+| 235 | P1 | **Configure live Stripe & PayPal billing credentials on `hadron-browser`**: replace the `UNSET` placeholders in Firebase Secret Manager (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`), set `STRIPE_PRICE_MONTHLY`/`STRIPE_PRICE_ANNUAL`/`PAYPAL_PLAN_MONTHLY`/`PAYPAL_PLAN_ANNUAL` in `functions/.env.hadron-browser`, redeploy `functions`, and register Stripe & PayPal webhook URLs per `docs/hadron-cloud-deploy.md`. |

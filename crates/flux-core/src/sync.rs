@@ -346,6 +346,23 @@ pub fn sync_set_relay(
     Ok(state.status())
 }
 
+/// Configure Hadron+ managed E2E Cloud Sync using the active Keychain entitlement token.
+#[tauri::command]
+pub fn sync_connect_hadron_cloud(
+    state: State<'_, SyncState>,
+    license: State<'_, crate::license::LicenseState>,
+) -> Result<SyncStatus, String> {
+    let tok = license
+        .raw_token()
+        .ok_or_else(|| "Activate a Hadron+ entitlement token first".to_string())?;
+    let endpoint = format!("{}/api/v1/sync/blob", crate::license::cloud_api_base());
+    *state.relay_url.write() = Some(endpoint);
+    *state.relay_bearer.write() = Some(tok);
+    *state.key.write() = None;
+    state.persist_config();
+    Ok(state.status())
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

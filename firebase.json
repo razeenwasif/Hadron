@@ -1,4 +1,24 @@
 {
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "src",
+        "test",
+        "*.test.*"
+      ]
+    }
+  ],
   "hosting": {
     "public": "site",
     "ignore": [
@@ -8,6 +28,15 @@
     ],
     "cleanUrls": true,
     "trailingSlash": false,
+    "rewrites": [
+      {
+        "source": "/api/**",
+        "function": {
+          "functionId": "hadronApi",
+          "region": "us-central1"
+        }
+      }
+    ],
     "headers": [
       {
         "source": "/assets/**",

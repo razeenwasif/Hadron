@@ -2298,6 +2298,31 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
                   class="set-link-btn"
                   onClick={() => {
                     setLicMsg("");
+                    void invoke<ReturnType<typeof license>>("license_refresh")
+                      .then((st) => {
+                        setLicense(st);
+                        setLicMsg("Refreshed entitlement token.");
+                      })
+                      .catch((e) => setLicMsg(String(e)));
+                  }}
+                >
+                  Refresh
+                </button>
+                <button
+                  class="set-link-btn"
+                  onClick={() => {
+                    setLicMsg("");
+                    void invoke<string>("license_billing_portal")
+                      .then((url) => props.onNavigate(url))
+                      .catch((e) => setLicMsg(String(e)));
+                  }}
+                >
+                  Manage billing
+                </button>
+                <button
+                  class="set-link-btn"
+                  onClick={() => {
+                    setLicMsg("");
                     void invoke<ReturnType<typeof license>>("license_clear")
                       .then((st) => {
                         setLicense(st);

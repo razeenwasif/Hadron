@@ -2,16 +2,16 @@
 
 **An AI-native browser with a built-in GPU terminal and a fully local agent.**
 
-Hadron Core is **free & open source under `MPL-2.0`** ([LICENSE](LICENSE) · [TRADEMARK.md](TRADEMARK.md) · [Open-Source & Release Guide](docs/open-source-release.md)). Optional server-backed **Hadron+** cloud features plug in cleanly behind trait boundaries (`--features hadron-plus`).
+Hadron Core is **free & open source under `MPL-2.0`** ([Website](https://hadron-browser.web.app) · [LICENSE](LICENSE) · [TRADEMARK.md](TRADEMARK.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Open-Source & Release Guide](docs/open-source-release.md) · [Cloud Deploy](docs/hadron-cloud-deploy.md)). Optional server-backed **Hadron+** cloud features plug in cleanly behind trait boundaries (`--features hadron-plus`).
 
-Rust + Tauri v2 core · native OS webviews · SolidJS chrome · xterm.js terminal (WebGL) ·
-llama.cpp (Gemma-class 12B) on-device inference. See
+Rust + Tauri v2 core · native OS webviews · SolidJS chrome · Tachyon GPU terminal (Canvas) ·
+Neutron file explorer · llama.cpp (Gemma-class 12B) & BYOK on-device inference. See
 [ADR 0001](docs/adr/0001-architecture-and-performance-budgets.md) for the
 architecture rationale and the CI-enforced performance budgets.
 
-![Flux's start page in Liquid Silk, full screen around the notch, the Opal wallpaper moving](docs/media/start-waves.gif)
+![Hadron's start page in Liquid Silk, full screen around the notch, the Opal wallpaper moving](docs/media/start-waves.gif)
 
-| Start page | Fairy in the agent panel |
+| Start page | Baryon / local agent panel |
 |---|---|
 | ![Start page](docs/media/start.jpg) | ![Agent panel](docs/media/agent.jpg) |
 
@@ -25,15 +25,24 @@ flux/
 ├── package.json               # npm workspace root (Tauri CLI, scripts)
 ├── BACKLOG.md                 # stable-numbered unimplemented work (code refs: BACKLOG #n)
 ├── CHANGELOG.md               # Keep-a-Changelog; updated in the same commit as code
+├── CONTRIBUTING.md            # Contributor workflow, perf budgets & OSS publish gates
+├── CODE_OF_CONDUCT.md         # Community standards
+├── SECURITY.md                # Coordinated vulnerability disclosure & hardening posture
 ├── docs/adr/                  # Architecture Decision Records (0001 perf, 0002 UI)
 ├── apps/
-│   └── shell/                 # SolidJS chrome (Arc-style vertical sidebar shell)
+│   └── shell/                 # SolidJS chrome (vertical sidebar, Graphite/Silk/Paper UI)
+├── functions/                 # Standalone Hadron+ Firebase Functions v2 API (Node 22)
+├── site/                      # Static landing page & checkout return pages (hadron-browser.web.app)
 └── crates/
     ├── flux-core/             # Tauri daemon: windows, FluxState, zero-copy IPC, CLI entry
     ├── flux-agent/            # Local LLM planner → structured DOM actions → JS
-    ├── flux-embed/            # Embeddings + greedy clustering for tab groups
-    ├── flux-import/           # Chrome import: bookmarks, extension inventory
-    └── flux-search/           # Pluggable search backend: engines + URL resolution
+    ├── flux-embed/            # Embeddings + mmap VecStore / Indexer semantic clustering
+    ├── flux-filter/           # Network/adblock filter engine
+    ├── flux-import/           # Chrome/Firefox import: bookmarks, extensions
+    ├── flux-neutron/          # Headless Neutron file explorer & SFTP bridge
+    ├── flux-search/           # Pluggable search backend: engines + URL resolution
+    ├── flux-tachyon/          # Tachyon Mux v2 terminal daemon & protocol client
+    └── flux-vault/            # Encrypted password & passkey storage
 ```
 
 ## Setup

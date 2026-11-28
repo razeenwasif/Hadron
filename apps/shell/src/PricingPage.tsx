@@ -8,7 +8,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
 import { Portal } from "solid-js/web";
-import type { LicenseStatus } from "./bindings.gen";
+import type {
+  CheckoutClaimResult,
+  CheckoutSessionInfo,
+  CloudHealth,
+  LicenseStatus,
+} from "./bindings.gen";
 import { PRICING_URL, SETTINGS_URL } from "./ipc";
 import { titleInternalTab } from "./store";
 import "./PricingPage.css";
@@ -138,6 +143,17 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
   const [checkoutMsg, setCheckoutMsg] = createSignal<{ text: string; error: boolean } | null>(null);
   const [accountInput, setAccountInput] = createSignal("");
   const [accountMsg, setAccountMsg] = createSignal("");
+  const [cloudHealth, setCloudHealth] = createSignal<CloudHealth | null>(null);
+  const [pendingSession, setPendingSession] = createSignal<CheckoutSessionInfo | null>(null);
+  const [busyCheckout, setBusyCheckout] = createSignal(false);
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+  const stopCheckoutPoll = () => {
+    if (pollTimer !== undefined) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+  };
 
   const syncFromLicense = (st: LicenseStatus) => {
     setLicense(st);
@@ -148,19 +164,49 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
     }
   };
 
+  const checkPendingSession = (sessionId: string) => {
+    void invoke<CheckoutClaimResult>("license_claim_checkout", { sessionId })
+      .then((res) => {
+        if (res.status === "completed" && res.license) {
+          stopCheckoutPoll();
+          setPendingSession(null);
+          syncFromLicense(res.license);
+          setCheckoutMsg({
+            text: "Payment confirmed — Hadron+ is now activated on this device.",
+            error: false,
+          });
+        } else if (res.status === "expired") {
+          stopCheckoutPoll();
+          setPendingSession(null);
+          setCheckoutMsg({
+            text: "Checkout session expired before payment completed.",
+            error: true,
+          });
+        }
+      })
+      .catch(() => {});
+  };
+
   onMount(() => {
     titleInternalTab(PRICING_URL, "Hadron+ Pricing");
     void invoke<LicenseStatus>("license_status")
       .then(syncFromLicense)
       .catch(() => {});
+    void invoke<CloudHealth>("license_cloud_health")
+      .then(setCloudHealth)
+      .catch(() => {});
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && checkoutOpen()) {
+        stopCheckoutPoll();
         setCheckoutOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+    onCleanup(() => {
+      stopCheckoutPoll();
+      window.removeEventListener("keydown", onKeyDown);
+    });
   });
 
   createEffect(() => {
@@ -198,12 +244,21 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
 
   const openCheckout = (tierId: TierId) => {
     if (tierId === "core") return;
+    stopCheckoutPoll();
+    setPendingSession(null);
     setSelectedTier(tierId);
     setCheckoutMsg(null);
     if (!billingEmail().trim() && license().account_email) {
       setBillingEmail(license().account_email ?? "");
     }
     setCheckoutOpen(true);
+  };
+
+  const selectedProvider = () => (payMethod() === "paypal" ? "paypal" : "stripe");
+  const liveProviderReady = () => {
+    const h = cloudHealth();
+    if (!h?.online) return false;
+    return selectedProvider() === "paypal" ? h.paypal : h.stripe;
   };
 
   const handleSaveAccount = (e: Event) => {
@@ -230,6 +285,47 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
       setCheckoutMsg({ text: "Enter a valid billing email address.", error: true });
       return;
     }
+
+    if (liveProviderReady()) {
+      setBusyCheckout(true);
+      setCheckoutMsg(null);
+      void invoke<CheckoutSessionInfo>("license_start_checkout", {
+        email,
+        interval: billing(),
+        provider: selectedProvider(),
+        promoCode: promoCode().trim() || null,
+      })
+        .then((res) => {
+          if (res.mode === "live" && res.checkout_url) {
+            setPendingSession(res);
+            props.onNavigate(res.checkout_url);
+            setCheckoutMsg({
+              text: "Hosted checkout opened. Complete payment there — Hadron activates automatically when done.",
+              error: false,
+            });
+            stopCheckoutPoll();
+            let polls = 0;
+            pollTimer = setInterval(() => {
+              polls += 1;
+              if (polls > 75) {
+                stopCheckoutPoll();
+                return;
+              }
+              checkPendingSession(res.session_id);
+            }, 4000);
+          } else {
+            const methodLabel = PAY_METHOD_LABELS[payMethod()];
+            setCheckoutMsg({
+              text: `Checkout preview (${methodLabel}) — provider keys are not configured on ${cloudHealth()?.base_url ?? "cloud"} yet. No charge was made.`,
+              error: false,
+            });
+          }
+        })
+        .catch((err) => setCheckoutMsg({ text: String(err), error: true }))
+        .finally(() => setBusyCheckout(false));
+      return;
+    }
+
     if (payMethod() === "card") {
       if (!cardName().trim()) {
         setCheckoutMsg({ text: "Enter the cardholder name for UI preview.", error: true });
@@ -246,7 +342,7 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
     }
     const methodLabel = PAY_METHOD_LABELS[payMethod()];
     setCheckoutMsg({
-      text: `Checkout UI preview complete (${methodLabel}) — payment backend is not wired yet. No charge was made.`,
+      text: `Checkout UI preview complete (${methodLabel}) — backend not deployed yet. No charge was made.`,
       error: false,
     });
   };
@@ -268,6 +364,33 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
         </div>
 
         <div class="hp-top-actions">
+          <Show when={license().active && !license().is_admin}>
+            <button
+              type="button"
+              class="hp-ghost-btn"
+              onClick={() => {
+                void invoke<LicenseStatus>("license_refresh")
+                  .then((st) => {
+                    syncFromLicense(st);
+                    setAccountMsg("License token refreshed.");
+                  })
+                  .catch((err) => setAccountMsg(String(err)));
+              }}
+            >
+              Refresh License
+            </button>
+            <button
+              type="button"
+              class="hp-ghost-btn"
+              onClick={() => {
+                void invoke<string>("license_billing_portal")
+                  .then((url) => props.onNavigate(url))
+                  .catch((err) => setAccountMsg(String(err)));
+              }}
+            >
+              Manage Billing
+            </button>
+          </Show>
           <div class="hp-billing-toggle" role="group" aria-label="Billing interval">
             <button
               type="button"
@@ -460,12 +583,21 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
             <div class="hp-checkout-top">
               <div>
                 <h2 id="hp-checkout-title">Checkout · {activeTierObj().name}</h2>
-                <p>UI preview only — payment backend will be wired in a future update.</p>
+                <p>
+                  {liveProviderReady()
+                    ? `Live billing connected (${cloudHealth()?.base_url})`
+                    : cloudHealth()?.online
+                      ? "Cloud online — provider keys pending configuration (UI preview)."
+                      : "Preview Mode — cloud backend not deployed yet."}
+                </p>
               </div>
               <button
                 type="button"
                 class="hp-ghost-btn"
-                onClick={() => setCheckoutOpen(false)}
+                onClick={() => {
+                  stopCheckoutPoll();
+                  setCheckoutOpen(false);
+                }}
               >
                 Close
               </button>
@@ -558,16 +690,20 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                 </label>
 
                 <Show
-                  when={payMethod() === "card"}
+                  when={payMethod() === "card" && !liveProviderReady()}
                   fallback={
                     <p style={{ margin: "6px 0", "font-size": "12.5px", color: "var(--hp-dim)", "line-height": 1.45 }}>
-                      {payMethod() === "apple"
-                        ? "Apple Pay express sheet will authorize payment once the billing backend is connected."
-                        : payMethod() === "google"
-                          ? "Google Pay express checkout will open your saved Google Wallet once the billing backend is connected."
-                          : payMethod() === "paypal"
-                            ? "PayPal checkout window will redirect to authorize your PayPal account once the billing backend is connected."
-                            : "Link 1-click checkout will authenticate your saved billing profile once the payment backend is wired."}
+                      {liveProviderReady()
+                        ? payMethod() === "paypal"
+                          ? "PayPal hosted subscription checkout will open in a secure Hadron tab."
+                          : "Stripe hosted Checkout supports Card, Apple Pay, Google Pay, and Link with zero card data stored on Hadron."
+                        : payMethod() === "apple"
+                          ? "Apple Pay express sheet will authorize payment once live billing keys are configured."
+                          : payMethod() === "google"
+                            ? "Google Pay express checkout will open your saved Google Wallet once live billing keys are configured."
+                            : payMethod() === "paypal"
+                              ? "PayPal checkout window will redirect to authorize your PayPal account once live billing keys are configured."
+                              : "Link 1-click checkout will authenticate your saved billing profile once live billing keys are configured."}
                     </p>
                   }
                 >
@@ -656,8 +792,35 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                   )}
                 </Show>
 
-                <button type="submit" class="hp-tier-btn is-primary">
-                  Complete Checkout (Preview)
+                <Show when={pendingSession()}>
+                  {(sess) => (
+                    <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                      <button
+                        type="button"
+                        class="hp-ghost-btn"
+                        onClick={() => checkPendingSession(sess().session_id)}
+                      >
+                        I&apos;ve completed payment — Activate
+                      </button>
+                      <Show when={sess().checkout_url}>
+                        <button
+                          type="button"
+                          class="hp-ghost-btn"
+                          onClick={() => props.onNavigate(sess().checkout_url)}
+                        >
+                          Re-open Checkout
+                        </button>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+
+                <button type="submit" class="hp-tier-btn is-primary" disabled={busyCheckout()}>
+                  {busyCheckout()
+                    ? "Starting Checkout…"
+                    : liveProviderReady()
+                      ? `Continue to ${PAY_METHOD_LABELS[payMethod()]} →`
+                      : "Complete Checkout (Preview)"}
                 </button>
 
                 <button

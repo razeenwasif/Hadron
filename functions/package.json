@@ -1,0 +1,24 @@
+{
+  "name": "hadron-cloud-functions",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Hadron+ Firebase Functions v2 backend (Stripe/PayPal billing, Ed25519 tokens, E2E Cloud Sync, Cloud Watchers, Boosts)",
+  "main": "dist/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "keygen": "npm run build && node dist/keygen.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.2.0",
+    "firebase-functions": "^6.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  }
+}

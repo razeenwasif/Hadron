@@ -1,0 +1,25 @@
+name: Feature Request
+description: Propose a new feature or workflow improvement for Hadron Core
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Workflow Need
+      description: What workflow or limitation does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: How should this behave in Hadron?
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Fit Check
+      options:
+        - label: Fits Hadron Core (offline-capable, no telemetry, respects perf budgets)

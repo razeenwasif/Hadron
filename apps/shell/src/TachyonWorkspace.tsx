@@ -47,6 +47,7 @@ import { ratioAtPath, stageKey } from "./tachyon/layoutKey";
 
 const TachyonView = lazy(() => import("./TachyonView"));
 const TachyonSysMon = lazy(() => import("./tachyon/TachyonSysMon"));
+const TachyonNeutrino = lazy(() => import("./tachyon/TachyonNeutrino"));
 
 const HOST_KEY = "flux.tachyon.workspaceHost";
 const SIDEBAR_KEY = "flux.tachyon.workspaceSidebar";
@@ -252,7 +253,6 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   const [modal, setModal] = createSignal<ModalKind>(null);
   const [missionFilter, setMissionFilter] = createSignal<"all" | "working" | "attention">("all");
   const [missionPreview, setMissionPreview] = createSignal("");
-  const [neutrinoOut, setNeutrinoOut] = createSignal("");
   const [fairyMsgs, setFairyMsgs] = createSignal<FairyMsg[]>([]);
   const [fairyInput, setFairyInput] = createSignal("");
   const [fairyBusy, setFairyBusy] = createSignal(false);
@@ -304,7 +304,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   const hostLabel = (alias: string): string => {
     if (alias !== "local") return alias;
     const raw = snapshotsByHost()["local"]?.host?.hostname?.replace(/\.local$/i, "") ?? "";
-    if (!raw || raw.toLowerCase() === "localhost") return "Tsukuyomi";
+    if (!raw || raw.toLowerCase() === "localhost") return "local";
     return raw;
   };
 
@@ -632,10 +632,6 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
     const bid = activeBlockId();
     if (!bid) return;
     await tachyonSend(host(), bid, new TextEncoder().encode(`${cmd}\n`)).catch(() => {});
-    window.setTimeout(async () => {
-      const cap = await tachyonCapture(host(), bid, 36, false).catch(() => "");
-      if (!disposed) setNeutrinoOut(cap);
-    }, 350);
   };
 
   const askFairy = async (question: string) => {
@@ -1543,7 +1539,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 <div
                   classList={{
                     "tw-corner-card": true,
-                    wide: m() === "cheatsheet" || m() === "mission",
+                    wide: m() === "cheatsheet" || m() === "mission" || m() === "neutrino",
                     compact: m() === "settings",
                     "above-drawer": drawerOpen(),
                   }}
@@ -1624,18 +1620,14 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                     </Show>
 
                     <Show when={m() === "neutrino"}>
-                      <div class="tw-tabs">
-                        <button type="button" class="tw-btn" onClick={() => void runNeutrinoCmd("ntr status")}>
-                          ntr status
-                        </button>
-                        <button type="button" class="tw-btn" onClick={() => void runNeutrinoCmd("ntr mirror status")}>
-                          ntr mirror status
-                        </button>
-                        <button type="button" class="tw-btn" onClick={() => void runNeutrinoCmd("git status -sb")}>
-                          git status -sb
-                        </button>
-                      </div>
-                      <pre class="tw-pre">{neutrinoOut() || "Click a command above to run it in the focused pane and preview output."}</pre>
+                      <Suspense fallback={<div class="tw-empty">Reading git &amp; Neutrino status…</div>}>
+                        <TachyonNeutrino
+                          host={host()}
+                          cwd={activeBlockId() ? (blocksById().get(activeBlockId()!)?.cwd ?? null) : null}
+                          onRunInTerminal={(cmd) => void runNeutrinoCmd(cmd)}
+                          onOpenUrl={props.onNavigate}
+                        />
+                      </Suspense>
                     </Show>
 
                     <Show when={m() === "cheatsheet"}>

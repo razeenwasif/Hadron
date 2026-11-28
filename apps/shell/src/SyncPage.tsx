@@ -81,6 +81,10 @@ const SyncPage: Component = () => {
   const [status, setStatus] = createSignal<SyncStatus | null>(null);
   const [crdt, setCrdt] = createSignal<CrdtStatsView | null>(null);
   const [folder, setFolder] = createSignal("");
+  const [relayMode, setRelayMode] = createSignal<"local" | "cloud">("local");
+  const [customRelay, setCustomRelay] = createSignal(false);
+  const [relayUrl, setRelayUrl] = createSignal("");
+  const [relayBearer, setRelayBearer] = createSignal("");
   const [pass, setPass] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [msg, setMsg] = createSignal<string | null>(null);
@@ -91,6 +95,9 @@ const SyncPage: Component = () => {
       .then((s) => {
         setStatus(s);
         setFolder(s.folder ?? "");
+        const rel = s.relay_url ?? "";
+        setRelayUrl(rel);
+        if (rel) setRelayMode("cloud");
       })
       .catch(() => {});
     void invoke<CrdtStatsView>("sync_crdt_stats")
@@ -121,6 +128,48 @@ const SyncPage: Component = () => {
     setErr(null);
     setMsg(null);
     refresh();
+  };
+  const connectHadronCloud = async () => {
+    setErr(null);
+    setMsg(null);
+    try {
+      const s = await invoke<SyncStatus>("sync_connect_hadron_cloud");
+      setStatus(s);
+      setRelayMode("cloud");
+      setMsg("Connected to Hadron+ E2E Cloud Sync. Enter your shared passphrase below to unlock.");
+      refresh();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+  const saveCustomRelay = async () => {
+    setErr(null);
+    setMsg(null);
+    try {
+      const s = await invoke<SyncStatus>("sync_set_relay", {
+        url: relayUrl().trim(),
+        bearer: relayBearer().trim() || null,
+      });
+      setStatus(s);
+      setRelayBearer("");
+      setMsg("Saved custom HTTPS relay endpoint. Unlock below with your passphrase.");
+      refresh();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+  const disconnectCloud = async () => {
+    setErr(null);
+    setMsg(null);
+    try {
+      const s = await invoke<SyncStatus>("sync_set_relay", { url: "", bearer: null });
+      setStatus(s);
+      setRelayMode("local");
+      setMsg("Disconnected cloud relay — using local folder transport.");
+      refresh();
+    } catch (e) {
+      setErr(String(e));
+    }
   };
   const unlock = async () => {
     setErr(null);
@@ -196,18 +245,80 @@ const SyncPage: Component = () => {
           deletions propagate.
         </p>
 
-        <label class="sync-label">Sync folder</label>
-        <div class="sync-row">
-          <input
-            class="sync-input"
-            placeholder="/path/to/Dropbox/Hadron  (or a Windows path)"
-            value={folder()}
-            onInput={(e) => setFolder(e.currentTarget.value)}
-          />
-          <button class="sync-btn" onClick={() => void saveFolder()}>
-            Set
+        <div class="sync-row" style={{ gap: "8px", "margin-bottom": "10px" }}>
+          <button
+            classList={{ "shields-toggle": true, on: relayMode() === "local" && !status()?.relay_url }}
+            onClick={() => setRelayMode("local")}
+          >
+            Local Folder (Free)
+          </button>
+          <button
+            classList={{ "shields-toggle": true, on: relayMode() === "cloud" || !!status()?.relay_url }}
+            onClick={() => setRelayMode("cloud")}
+          >
+            Hadron+ Cloud Sync (E2E)
           </button>
         </div>
+
+        <Show
+          when={relayMode() === "cloud" || !!status()?.relay_url}
+          fallback={
+            <>
+              <label class="sync-label">Sync folder</label>
+              <div class="sync-row">
+                <input
+                  class="sync-input"
+                  placeholder="/path/to/Dropbox/Hadron  (or a Windows path)"
+                  value={folder()}
+                  onInput={(e) => setFolder(e.currentTarget.value)}
+                />
+                <button class="sync-btn" onClick={() => void saveFolder()}>
+                  Set
+                </button>
+              </div>
+            </>
+          }
+        >
+          <label class="sync-label">Hadron+ Encrypted Cloud Relay</label>
+          <div class="sync-row" style={{ "flex-wrap": "wrap", gap: "8px" }}>
+            <Show
+              when={status()?.relay_url}
+              fallback={
+                <button class="sync-btn" onClick={() => void connectHadronCloud()}>
+                  Connect Hadron+ Cloud
+                </button>
+              }
+            >
+              <span class="sync-unlocked">Cloud relay: {status()?.relay_url}</span>
+              <button class="sync-btn" onClick={() => void disconnectCloud()}>
+                Disconnect
+              </button>
+            </Show>
+            <button class="sync-btn" onClick={() => setCustomRelay((v) => !v)}>
+              {customRelay() ? "Hide Custom URL" : "Custom Relay…"}
+            </button>
+          </div>
+          <Show when={customRelay()}>
+            <div class="sync-row" style={{ "margin-top": "6px", gap: "6px" }}>
+              <input
+                class="sync-input"
+                placeholder="https://hadron-browser.web.app/api/v1/sync/blob"
+                value={relayUrl()}
+                onInput={(e) => setRelayUrl(e.currentTarget.value)}
+              />
+              <input
+                class="sync-input"
+                type="password"
+                placeholder="Bearer token (optional)"
+                value={relayBearer()}
+                onInput={(e) => setRelayBearer(e.currentTarget.value)}
+              />
+              <button class="sync-btn" onClick={() => void saveCustomRelay()}>
+                Save Relay
+              </button>
+            </div>
+          </Show>
+        </Show>
 
         <label class="sync-label">Passphrase</label>
         <Show
@@ -224,7 +335,11 @@ const SyncPage: Component = () => {
                   if (e.key === "Enter") void unlock();
                 }}
               />
-              <button class="sync-btn" disabled={!status()?.folder} onClick={() => void unlock()}>
+              <button
+                class="sync-btn"
+                disabled={!status()?.folder && !status()?.relay_url}
+                onClick={() => void unlock()}
+              >
                 Unlock
               </button>
             </div>

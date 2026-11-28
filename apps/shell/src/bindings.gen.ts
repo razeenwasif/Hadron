@@ -590,6 +590,9 @@ export type DossierCitation = { title: string; url: string; excerpt: string }
 export type MemoryCitation = { source: string; title: string; url: string; excerpt: string; score: number }
 export type MemoryComparison = { query: string; summary: string; citations: MemoryCitation[] }
 export type EmailAlias = { id: string; address: string; domain: string; created_ms: number; muted?: boolean }
+export type CloudHealth = { online: boolean; base_url: string; stripe: boolean; paypal: boolean; pubkey_hex: string | null; error: string | null }
+export type CheckoutSessionInfo = { session_id: string; provider: string; checkout_url: string; mode: string }
+export type CheckoutClaimResult = { status: string; license: LicenseStatus | null }
 /**
  * One surgical file edit: replace the first occurrence of `search` with `replace`.
  */

@@ -7,6 +7,7 @@ node_modules
 dist
 dist-preview
 .vite
+.firebase/
 
 # UI preview / screenshot scratch
 .playwright-mcp

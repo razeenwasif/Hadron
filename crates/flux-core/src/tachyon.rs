@@ -487,6 +487,66 @@ mod real {
         })
         .await
     }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_snapshot(
+        cwd: Option<String>,
+        host: Option<String>,
+    ) -> Result<crate::tachyon_neutrino::NeutrinoSnapshot, String> {
+        tokio::task::spawn_blocking(move || {
+            crate::tachyon_neutrino::snapshot(cwd.as_deref(), host.as_deref())
+        })
+        .await
+        .map_err(|e| format!("neutrino task failed: {e}"))
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_run_detail(
+        repo: Option<String>,
+        number: u32,
+        cwd: Option<String>,
+    ) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || {
+            crate::tachyon_neutrino::run_detail(repo.as_deref(), number, cwd.as_deref())
+        })
+        .await
+        .map_err(|e| format!("neutrino task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_git_diff(
+        cwd: String,
+        path: Option<String>,
+    ) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || {
+            crate::tachyon_neutrino::git_diff(&cwd, path.as_deref())
+        })
+        .await
+        .map_err(|e| format!("neutrino task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_action(
+        action: String,
+        cwd: Option<String>,
+        repo: Option<String>,
+        number: Option<u32>,
+        path: Option<String>,
+        extra: Option<String>,
+    ) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || {
+            crate::tachyon_neutrino::run_action(
+                &action,
+                cwd.as_deref(),
+                repo.as_deref(),
+                number,
+                path.as_deref(),
+                extra.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| format!("neutrino task failed: {e}"))?
+    }
 }
 #[cfg(desktop)]
 pub use real::*;
@@ -773,6 +833,43 @@ mod stub {
         _manager: State<'_, TachyonManager>,
         _host: Option<String>,
     ) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_snapshot(
+        _cwd: Option<String>,
+        _host: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_run_detail(
+        _repo: Option<String>,
+        _number: u32,
+        _cwd: Option<String>,
+    ) -> Result<String, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_git_diff(
+        _cwd: String,
+        _path: Option<String>,
+    ) -> Result<String, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn tachyon_neutrino_action(
+        _action: String,
+        _cwd: Option<String>,
+        _repo: Option<String>,
+        _number: Option<u32>,
+        _path: Option<String>,
+        _extra: Option<String>,
+    ) -> Result<String, String> {
         Err(UNAVAILABLE.into())
     }
 }

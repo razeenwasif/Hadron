@@ -339,3 +339,156 @@ export const tachyonSubscribe = (host?: string | null) =>
 export const onTachyonEvent = (
   cb: (payload: TachyonEventPayload) => void,
 ): Promise<UnlistenFn> => listen<TachyonEventPayload>("flux://tachyon-event", (e) => cb(e.payload));
+
+export interface NeutrinoChangedFile {
+  xy: string;
+  path: string;
+  staged: boolean;
+  unstaged: boolean;
+}
+
+export interface NeutrinoRepoState {
+  name: string | null;
+  branch: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changed: NeutrinoChangedFile[];
+}
+
+export interface NeutrinoRun {
+  repo: string | null;
+  number: number;
+  name: string;
+  state: string;
+  event: string | null;
+  branch: string | null;
+  sha: string | null;
+  ago: string | null;
+}
+
+export interface NeutrinoApproval {
+  repo: string;
+  number: number;
+  what: string;
+}
+
+export interface NeutrinoPull {
+  repo: string;
+  number: number;
+  title: string;
+  ready: boolean;
+}
+
+export interface NeutrinoInbox {
+  approvals: NeutrinoApproval[];
+  pulls: NeutrinoPull[];
+  running: NeutrinoRun[];
+}
+
+export interface NeutrinoMirror {
+  repo: string;
+  status: string;
+  remote_url: string;
+  web_url: string | null;
+  synced_ago: string | null;
+  detail: string | null;
+}
+
+export interface NeutrinoCiStatus {
+  graviton: string;
+  budget: string | null;
+  in_use: string | null;
+  queued: number;
+  nexus_url: string | null;
+}
+
+export interface NeutrinoWorkflow {
+  file: string;
+  name: string;
+  dispatchable: boolean;
+  jobs: string | null;
+}
+
+export interface NeutrinoCommit {
+  sha: string;
+  subject: string;
+  ago: string;
+}
+
+export interface NeutrinoRegisteredRepo {
+  name: string;
+  branch: string;
+  path: string;
+  exists: boolean;
+}
+
+export interface NeutrinoSnapshot {
+  installed: boolean;
+  place: string | null;
+  repo: NeutrinoRepoState | null;
+  recent_runs: NeutrinoRun[];
+  inbox: NeutrinoInbox | null;
+  mirror: NeutrinoMirror | null;
+  mirrors: NeutrinoMirror[];
+  ci: NeutrinoCiStatus | null;
+  workflows: NeutrinoWorkflow[];
+  commits: NeutrinoCommit[];
+  branches: string[];
+  repos: NeutrinoRegisteredRepo[];
+  error: string | null;
+}
+
+export const tachyonNeutrinoSnapshot = (cwd?: string | null, host?: string | null) =>
+  invoke<NeutrinoSnapshot>("tachyon_neutrino_snapshot", {
+    cwd: cwd ?? null,
+    host: host ?? null,
+  });
+
+export const tachyonNeutrinoRunDetail = (
+  repo: string | null | undefined,
+  number: number,
+  cwd?: string | null,
+) =>
+  invoke<string>("tachyon_neutrino_run_detail", {
+    repo: repo ?? null,
+    number,
+    cwd: cwd ?? null,
+  });
+
+export const tachyonNeutrinoGitDiff = (cwd: string, path?: string | null) =>
+  invoke<string>("tachyon_neutrino_git_diff", {
+    cwd,
+    path: path ?? null,
+  });
+
+export const tachyonNeutrinoAction = (opts: {
+  action:
+    | "push"
+    | "pull"
+    | "stage"
+    | "stage_all"
+    | "commit"
+    | "unstage"
+    | "discard"
+    | "checkout"
+    | "rerun"
+    | "approve"
+    | "reject"
+    | "cancel"
+    | "pr_show"
+    | "start_workflow";
+  cwd?: string | null;
+  repo?: string | null;
+  number?: number | null;
+  path?: string | null;
+  extra?: string | null;
+}) =>
+  invoke<string>("tachyon_neutrino_action", {
+    action: opts.action,
+    cwd: opts.cwd ?? null,
+    repo: opts.repo ?? null,
+    number: opts.number ?? null,
+    path: opts.path ?? null,
+    extra: opts.extra ?? null,
+  });

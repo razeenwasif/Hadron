@@ -2918,6 +2918,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       } as T);
     }
     case "license_activate":
+    case "license_refresh":
       return Promise.resolve({
         tier: "plus",
         active: true,
@@ -2928,6 +2929,37 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         expires_at: Math.floor(Date.now() / 1000) + 86400 * 30,
         features: ["cloud-sync", "privacy-relay"],
         plus_build: false,
+      } as T);
+    case "license_cloud_health":
+      return Promise.resolve({
+        online: false,
+        base_url: "https://hadron-browser.web.app",
+        stripe: false,
+        paypal: false,
+        pubkey_hex: null,
+        error: "preview mock",
+      } as T);
+    case "license_start_checkout":
+      return Promise.resolve({
+        session_id: "hcs_preview",
+        provider: String(args?.provider ?? "stripe"),
+        checkout_url: "",
+        mode: "unconfigured",
+      } as T);
+    case "license_claim_checkout":
+      return Promise.resolve({
+        status: "pending",
+        license: null,
+      } as T);
+    case "license_billing_portal":
+      return Promise.resolve("https://hadron-browser.web.app/" as T);
+    case "sync_connect_hadron_cloud":
+      return Promise.resolve({
+        folder: null,
+        unlocked: false,
+        last_ms: 0,
+        auto: false,
+        relay_url: "https://hadron-browser.web.app/api/v1/sync/blob",
       } as T);
     case "kb_record_reading":
       return Promise.resolve(true as T);

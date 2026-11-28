@@ -35,7 +35,7 @@ use crate::indexer::{
     IndexerBooksFolder, IndexerMatch, IndexerPick, IndexerResults, IndexerShelf, IndexerStatus,
 };
 use crate::kb::{KbCheck, KbHit, KbRecentItem, KbSourceStat, KbStatus, MemoryCitation, MemoryComparison};
-use crate::license::LicenseStatus;
+use crate::license::{CheckoutClaimResult, CheckoutSessionInfo, CloudHealth, LicenseStatus};
 use crate::leanmode::LeanStatus;
 use crate::macros::{Macro, MacroStatus, Step};
 use crate::mem::MemInfo;
@@ -274,6 +274,9 @@ pub fn generate_ts() -> String {
         specta::ts::export::<MemoryCitation>(&c),
         specta::ts::export::<MemoryComparison>(&c),
         specta::ts::export::<EmailAlias>(&c),
+        specta::ts::export::<CloudHealth>(&c),
+        specta::ts::export::<CheckoutSessionInfo>(&c),
+        specta::ts::export::<CheckoutClaimResult>(&c),
         specta::ts::export::<flux_agent::FileEdit>(&c),
         specta::ts::export::<flux_agent::EditPlan>(&c),
         specta::ts::export::<flux_agent::NextStep>(&c),

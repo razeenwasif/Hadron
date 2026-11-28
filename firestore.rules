@@ -1,0 +1,53 @@
+rules_version = '2';
+
+// =============================================================================
+// Hadron+ (`hadron-browser`) Cloud Firestore Security Rules
+// =============================================================================
+//
+// Security Model: Admin-SDK-Only (Total Client Lockout)
+// -----------------------------------------------------------------------------
+// Cloud Firestore is used EXCLUSIVELY server-side via the Firebase Admin SDK
+// inside the `hadronApi` Cloud Function v2 (`functions/src/store.ts`).
+//
+// - Hadron Desktop and iOS clients NEVER connect directly to Firestore via any
+//   Firebase Client SDK. All client traffic goes over HTTPS to `/api/v1/**`
+//   authenticated with Ed25519 `hadron1.*` Bearer tokens verified on the server.
+// - Firebase Admin SDK requests authenticate using GCP IAM service account
+//   credentials and bypass Firestore Security Rules by design.
+// - Therefore, every client SDK read and write (`get`, `list`, `create`,
+//   `update`, `delete`) is unconditionally denied globally.
+//
+// Assumed Server-Side Collections (Admin SDK Only — `functions/src/store.ts`):
+// -----------------------------------------------------------------------------
+// - `subscriptions/{subHash}`
+//     Fields: sub, email, provider ("stripe" | "paypal"),
+//             interval ("monthly" | "annual"),
+//             status ("active" | "past_due" | "canceled"),
+//             providerCustomerId?, providerSubscriptionId?,
+//             currentPeriodEnd (number), updatedAt (number)
+// - `checkout_sessions/{sessionId}`
+//     Fields: sessionId, provider, interval, email,
+//             status ("pending" | "completed" | "expired" | "unconfigured"),
+//             checkoutUrl, providerSessionId?, token?, sub?,
+//             createdAt (number), updatedAt (number)
+// - `sync_blobs/{subHash}`
+//     Fields: storageKind ("inline" | "gcs"), blobBase64 (string),
+//             gcsObject? (string), byteLength (number), updatedAt (number)
+// - `cloud_watchers/{subHash}`
+//     Fields: items (list of { id, url, title, selector, interval_secs, notify_mode }),
+//             updatedAt (number)
+// - `boost_packs/{packId}`
+//     Server-managed curated/published boost pack records.
+// - `audit_events/{eventId}`
+//     Server-side billing, entitlement, and security audit trail records.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny across all collections and nested subcollections.
+    // Prevents any direct client SDK access (authenticated or unauthenticated).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
