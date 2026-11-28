@@ -12,6 +12,7 @@ import {
   resolveColorCss,
   rowToPlainText,
 } from "./protocol";
+import { sliceSelectionFromRows, wordBoundsAt } from "./renderer";
 
 function packFrame(opts: {
   cols: number;
@@ -148,5 +149,34 @@ describe("tachyon keyboard encoder", () => {
     expect(encodeKeyEvent(key({ key: "ü" }))).toEqual(new TextEncoder().encode("ü"));
     expect(encodeKeyEvent(key({ key: "k", metaKey: true }))).toBeNull();
     expect(encodePaste("ls\n")).toEqual(new TextEncoder().encode("\x1b[200~ls\n\x1b[201~"));
+  });
+});
+
+describe("tachyon selection extraction & word bounds", () => {
+  const rows = [
+    "$ ls -la /Users/example   ",
+    "total 42",
+    "drwxr-xr-x  README.md",
+  ];
+
+  it("slices single-line, reversed, multi-line, and clamped selections cleanly", () => {
+    expect(
+      sliceSelectionFromRows(rows, 40, { startCol: 2, startRow: 0, endCol: 7, endRow: 0 }),
+    ).toBe("ls -la");
+    expect(
+      sliceSelectionFromRows(rows, 40, { startCol: 7, startRow: 0, endCol: 2, endRow: 0 }),
+    ).toBe("ls -la");
+    expect(
+      sliceSelectionFromRows(rows, 40, { startCol: 12, startRow: 2, endCol: 2, endRow: 0 }),
+    ).toBe("ls -la /Users/example\ntotal 42\ndrwxr-xr-x  R");
+    expect(
+      sliceSelectionFromRows(rows, 40, { startCol: -5, startRow: -1, endCol: 99, endRow: 10 }),
+    ).toBe("$ ls -la /Users/example\ntotal 42\ndrwxr-xr-x  README.md");
+  });
+
+  it("detects word/path token bounds on double-click and rejects whitespace", () => {
+    expect(wordBoundsAt(rows[0]!, 11)).toEqual({ start: 9, end: 22 });
+    expect(wordBoundsAt(rows[0]!, 3)).toEqual({ start: 2, end: 3 });
+    expect(wordBoundsAt(rows[0]!, 1)).toBeNull();
   });
 });

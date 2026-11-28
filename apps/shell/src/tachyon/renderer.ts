@@ -106,6 +106,52 @@ export interface SelectionRange {
   endRow: number;
 }
 
+/** Extract plain text covered by a cell selection directly from rendered rows. */
+export function sliceSelectionFromRows(
+  rows: readonly string[],
+  cols: number,
+  sel: SelectionRange,
+): string {
+  if (rows.length === 0 || cols <= 0) return "";
+  let sRow = sel.startRow;
+  let sCol = sel.startCol;
+  let eRow = sel.endRow;
+  let eCol = sel.endCol;
+  if (sRow > eRow || (sRow === eRow && sCol > eCol)) {
+    [sRow, sCol, eRow, eCol] = [eRow, eCol, sRow, sCol];
+  }
+  const maxRow = rows.length - 1;
+  sRow = Math.max(0, Math.min(maxRow, sRow));
+  eRow = Math.max(0, Math.min(maxRow, eRow));
+  const maxCol = Math.max(0, cols - 1);
+  sCol = Math.max(0, Math.min(maxCol, sCol));
+  eCol = Math.max(0, Math.min(maxCol, eCol));
+
+  const lines: string[] = [];
+  for (let y = sRow; y <= eRow; y++) {
+    const raw = rows[y] ?? "";
+    const line = raw.trimEnd();
+    const from = y === sRow ? sCol : 0;
+    const to = y === eRow ? Math.min(line.length, eCol + 1) : line.length;
+    lines.push(from < to ? line.slice(from, to) : "");
+  }
+  return lines.join("\n").replace(/\n+$/, "");
+}
+
+/** Locate the word/token column bounds around `col` for double-click selection. */
+export function wordBoundsAt(
+  line: string,
+  col: number,
+): { start: number; end: number } | null {
+  if (!line || col < 0 || col >= line.length) return null;
+  if (/\s/.test(line[col]!)) return null;
+  let start = col;
+  let end = col;
+  while (start > 0 && !/\s/.test(line[start - 1]!)) start--;
+  while (end + 1 < line.length && !/\s/.test(line[end + 1]!)) end++;
+  return { start, end };
+}
+
 const MAX_SCROLL_TAIL = 500;
 
 export class TachyonCanvasRenderer {
@@ -235,6 +281,14 @@ export class TachyonCanvasRenderer {
     this.selection = sel;
     this.needsFullRedraw = true;
     this.schedulePaint();
+  }
+
+  getRowString(row: number): string {
+    return this.rowStrings[row] ?? "";
+  }
+
+  getSelectionText(sel: SelectionRange): string {
+    return sliceSelectionFromRows(this.rowStrings, this.cols, sel);
   }
 
   pixelToCell(offsetX: number, offsetY: number): { col: number; row: number } {

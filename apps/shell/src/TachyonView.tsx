@@ -18,7 +18,6 @@ import {
   tachyonKill,
   tachyonResize,
   tachyonScroll,
-  tachyonSelectText,
   tachyonSessionNew,
   tachyonState,
   tachyonWrite,
@@ -28,6 +27,7 @@ import {
   buildFluxTermPalette,
   type SelectionRange,
   TachyonCanvasRenderer,
+  wordBoundsAt,
 } from "./tachyon/renderer";
 import {
   registerTerminal,
@@ -110,22 +110,56 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
     renderer?.setSelection(null);
   };
 
-  const copySelection = async (): Promise<boolean> => {
-    if (!currentSel || attachId == null) return false;
-    let { startCol, startRow, endCol, endRow } = currentSel;
-    if (startRow > endRow || (startRow === endRow && startCol > endCol)) {
-      [startRow, startCol, endRow, endCol] = [endRow, endCol, startRow, startCol];
-    }
+  const fallbackExecCopy = (text: string): boolean => {
     try {
-      const text = await tachyonSelectText(attachId, startCol, startRow, endCol, endRow);
-      if (text) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      ta.style.pointerEvents = "none";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      rootEl?.focus({ preventScroll: true });
+      return ok;
     } catch {
-      // Fallback to rendered line slice if RPC fails.
+      return false;
     }
-    return false;
+  };
+
+  // Write synchronously inside the active user gesture so WKWebView does not
+  // expire transient activation across an async Tauri IPC boundary.
+  const writeClipboardText = (text: string): boolean => {
+    if (!text) return false;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {
+        fallbackExecCopy(text);
+      });
+      return true;
+    }
+    return fallbackExecCopy(text);
+  };
+
+  const copySelectionSync = (): boolean => {
+    if (!currentSel || !renderer) return false;
+    const text = renderer.getSelectionText(currentSel);
+    if (!text) return false;
+    return writeClipboardText(text);
+  };
+
+  const handleCopy = (e: ClipboardEvent) => {
+    if (!currentSel || !renderer) return;
+    const text = renderer.getSelectionText(currentSel);
+    if (!text) return;
+    e.preventDefault();
+    if (e.clipboardData) {
+      e.clipboardData.setData("text/plain", text);
+    } else {
+      writeClipboardText(text);
+    }
+    clearSelection();
   };
 
   const handleWheel = (e: WheelEvent) => {
@@ -149,7 +183,8 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
       const low = e.key.toLowerCase();
       if (low === "c" && currentSel) {
         e.preventDefault();
-        void copySelection().then(() => clearSelection());
+        copySelectionSync();
+        clearSelection();
         return;
       }
       if (low === "v") {
@@ -188,6 +223,13 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
       return;
     }
 
+    if (e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "c" && currentSel) {
+      e.preventDefault();
+      copySelectionSync();
+      clearSelection();
+      return;
+    }
+
     const bytes = encodeKeyEvent(e);
     if (!bytes) return;
     e.preventDefault();
@@ -213,6 +255,42 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
     if (e.button !== 0 || !renderer) return;
     const rect = canvasEl.getBoundingClientRect();
     const cell = renderer.pixelToCell(e.clientX - rect.left, e.clientY - rect.top);
+    if (e.detail >= 3) {
+      const rowText = renderer.getRowString(cell.row).trimEnd();
+      draggingSel = false;
+      selAnchor = null;
+      if (rowText.length > 0) {
+        currentSel = {
+          startCol: 0,
+          startRow: cell.row,
+          endCol: rowText.length - 1,
+          endRow: cell.row,
+        };
+        renderer.setSelection(currentSel);
+        copySelectionSync();
+      } else {
+        clearSelection();
+      }
+      return;
+    }
+    if (e.detail === 2) {
+      const bounds = wordBoundsAt(renderer.getRowString(cell.row), cell.col);
+      draggingSel = false;
+      selAnchor = null;
+      if (bounds) {
+        currentSel = {
+          startCol: bounds.start,
+          startRow: cell.row,
+          endCol: bounds.end,
+          endRow: cell.row,
+        };
+        renderer.setSelection(currentSel);
+        copySelectionSync();
+      } else {
+        clearSelection();
+      }
+      return;
+    }
     selAnchor = cell;
     currentSel = null;
     draggingSel = true;
@@ -239,7 +317,7 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
     if (!draggingSel) return;
     draggingSel = false;
     if (currentSel) {
-      void copySelection();
+      copySelectionSync();
     }
   };
 
@@ -424,6 +502,7 @@ const TachyonView: Component<TachyonViewProps> = (props) => {
       class="tachyon-root"
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      onCopy={handleCopy}
       onPaste={handlePaste}
       onWheel={handleWheel}
       onFocusIn={() => {
