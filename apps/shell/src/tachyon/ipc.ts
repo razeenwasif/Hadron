@@ -423,6 +423,15 @@ export interface NeutrinoRegisteredRepo {
   exists: boolean;
 }
 
+export interface NeutrinoRepoPr {
+  number: number;
+  state: string;
+  title: string;
+  source: string;
+  target: string;
+  ago: string | null;
+}
+
 export interface NeutrinoSnapshot {
   installed: boolean;
   place: string | null;
@@ -436,6 +445,8 @@ export interface NeutrinoSnapshot {
   commits: NeutrinoCommit[];
   branches: string[];
   repos: NeutrinoRegisteredRepo[];
+  prs: NeutrinoRepoPr[];
+  stash_count: number;
   error: string | null;
 }
 
@@ -472,11 +483,18 @@ export const tachyonNeutrinoAction = (opts: {
     | "unstage"
     | "discard"
     | "checkout"
+    | "branch_create"
+    | "stash"
+    | "stash_pop"
+    | "mirror_now"
     | "rerun"
     | "approve"
     | "reject"
     | "cancel"
     | "pr_show"
+    | "pr_merge"
+    | "pr_close"
+    | "pr_create"
     | "start_workflow";
   cwd?: string | null;
   repo?: string | null;

@@ -114,6 +114,16 @@ pub struct NeutrinoRegisteredRepo {
     pub exists: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NeutrinoRepoPr {
+    pub number: u32,
+    pub state: String,
+    pub title: String,
+    pub source: String,
+    pub target: String,
+    pub ago: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NeutrinoSnapshot {
     pub installed: bool,
@@ -128,6 +138,8 @@ pub struct NeutrinoSnapshot {
     pub commits: Vec<NeutrinoCommit>,
     pub branches: Vec<String>,
     pub repos: Vec<NeutrinoRegisteredRepo>,
+    pub prs: Vec<NeutrinoRepoPr>,
+    pub stash_count: u32,
     pub error: Option<String>,
 }
 
@@ -699,6 +711,64 @@ fn parse_registered_repos(raw: &str) -> Vec<NeutrinoRegisteredRepo> {
         .collect()
 }
 
+fn parse_repo_prs(raw: &str) -> Vec<NeutrinoRepoPr> {
+    raw.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix('#')?;
+            let (num_s, after_num) = rest.split_once(char::is_whitespace)?;
+            let number: u32 = num_s.trim().parse().ok()?;
+            let after_num = after_num.trim_start();
+            let (state, after_state) = after_num.split_once(char::is_whitespace)?;
+            let body = after_state.trim_start();
+
+            let (left, right) = body
+                .rfind(" → ")
+                .map(|i| (&body[..i], &body[i + " → ".len()..]))
+                .or_else(|| {
+                    body.rfind(" -> ")
+                        .map(|i| (&body[..i], &body[i + " -> ".len()..]))
+                })?;
+            let left = left.trim_end();
+            let (title_part, source) = left.rsplit_once(char::is_whitespace)?;
+            let title = title_part.trim();
+            let source = source.trim();
+            if title.is_empty() || source.is_empty() {
+                return None;
+            }
+
+            let right = right.trim_start();
+            let (target, tail) = match right.split_once(char::is_whitespace) {
+                Some((t, rest)) => (t.trim(), rest.trim()),
+                None => (right.trim(), ""),
+            };
+            if target.is_empty() {
+                return None;
+            }
+            let ago_str = tail
+                .split("  ")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let ago = if ago_str.is_empty() { None } else { Some(ago_str) };
+
+            Some(NeutrinoRepoPr {
+                number,
+                state: state.to_string(),
+                title: title.to_string(),
+                source: source.to_string(),
+                target: target.to_string(),
+                ago,
+            })
+        })
+        .collect()
+}
+
+fn parse_stash_count(raw: &str) -> u32 {
+    raw.lines().filter(|l| !l.trim().is_empty()).count() as u32
+}
+
 fn match_mirror(
     mirrors: &[NeutrinoMirror],
     remote_urls: &[String],
@@ -794,6 +864,8 @@ pub fn snapshot(cwd: Option<&str>, host: Option<&str>) -> NeutrinoSnapshot {
         commits_res,
         branches_res,
         repos_res,
+        prs_res,
+        stash_res,
         remote_urls,
     ) = std::thread::scope(|s| {
             let folder_c = folder_name.clone();
@@ -945,6 +1017,54 @@ pub fn snapshot(cwd: Option<&str>, host: Option<&str>) -> NeutrinoSnapshot {
                     .map(|o| parse_registered_repos(&o.stdout))
             });
 
+            let h_prs = s.spawn(move || {
+                let d = raw_cwd?;
+                if let Some(ssh) = remote_ssh {
+                    let remote_cmd = format!(
+                        "cd {} && PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" ntr pr list 2>/dev/null",
+                        shell_quote(d)
+                    );
+                    run_cmd(
+                        "ssh",
+                        &["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", ssh, &remote_cmd],
+                        None,
+                        Duration::from_secs(6),
+                    )
+                    .ok()
+                    .filter(|o| o.ok)
+                    .map(|o| parse_repo_prs(&o.stdout))
+                } else {
+                    run_cmd("ntr", &["pr", "list"], Some(d), Duration::from_secs(6))
+                        .ok()
+                        .filter(|o| o.ok)
+                        .map(|o| parse_repo_prs(&o.stdout))
+                }
+            });
+
+            let h_stash = s.spawn(move || {
+                let Some(d) = raw_cwd else {
+                    return 0;
+                };
+                let res = if let Some(ssh) = remote_ssh {
+                    let remote_cmd = format!(
+                        "cd {} && git stash list 2>/dev/null",
+                        shell_quote(d)
+                    );
+                    run_cmd(
+                        "ssh",
+                        &["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", ssh, &remote_cmd],
+                        None,
+                        Duration::from_secs(6),
+                    )
+                } else {
+                    run_cmd("git", &["stash", "list"], Some(d), Duration::from_secs(3))
+                };
+                res.ok()
+                    .filter(|o| o.ok)
+                    .map(|o| parse_stash_count(&o.stdout))
+                    .unwrap_or(0)
+            });
+
             let h_inbox = s.spawn(|| run_cmd("ntr", &["inbox"], None, Duration::from_secs(6)));
             let h_mirror = s.spawn(|| run_cmd("ntr", &["mirror"], None, Duration::from_secs(6)));
             let h_ci = s.spawn(|| run_cmd("ntr", &["ci"], None, Duration::from_secs(6)));
@@ -966,6 +1086,8 @@ pub fn snapshot(cwd: Option<&str>, host: Option<&str>) -> NeutrinoSnapshot {
                 h_commits.join().ok().flatten().unwrap_or_default(),
                 h_branches.join().ok().flatten().unwrap_or_default(),
                 h_repos.join().ok().flatten().unwrap_or_default(),
+                h_prs.join().ok().flatten().unwrap_or_default(),
+                h_stash.join().unwrap_or(0),
                 h_remotes.join().unwrap_or_default(),
             )
         });
@@ -1010,6 +1132,8 @@ pub fn snapshot(cwd: Option<&str>, host: Option<&str>) -> NeutrinoSnapshot {
         commits: commits_res,
         branches: branches_res,
         repos: repos_res,
+        prs: prs_res.into_iter().take(8).collect(),
+        stash_count: stash_res,
         error,
     }
 }
@@ -1153,6 +1277,87 @@ pub fn run_action(
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
                 .ok_or("Invalid branch name")?;
             run_cmd("git", &["switch", branch], Some(d), Duration::from_secs(8))?
+        }
+        "branch_create" => {
+            let d = dir.ok_or("Missing working directory")?;
+            let branch = extra
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.starts_with('-')
+                        && !s.contains(char::is_whitespace)
+                        && !s.contains("..")
+                })
+                .ok_or("Invalid branch name")?;
+            run_cmd("git", &["switch", "-c", branch], Some(d), Duration::from_secs(8))?
+        }
+        "stash" => {
+            let d = dir.ok_or("Missing working directory")?;
+            let msg = extra.map(str::trim).filter(|s| !s.is_empty());
+            if let Some(m) = msg {
+                run_cmd("git", &["stash", "push", "-u", "-m", m], Some(d), Duration::from_secs(10))?
+            } else {
+                run_cmd("git", &["stash", "push", "-u"], Some(d), Duration::from_secs(10))?
+            }
+        }
+        "stash_pop" => {
+            let d = dir.ok_or("Missing working directory")?;
+            run_cmd("git", &["stash", "pop"], Some(d), Duration::from_secs(10))?
+        }
+        "mirror_now" => {
+            let mut args: Vec<&str> = Vec::new();
+            if let Some(r) = r_opt {
+                args.extend(["-r", r]);
+            }
+            args.extend(["mirror", "now"]);
+            run_cmd("ntr", &args, dir, Duration::from_secs(25))?
+        }
+        "pr_merge" => {
+            let n = number.ok_or("Missing PR number")?.to_string();
+            let strategy = extra
+                .map(str::trim)
+                .filter(|s| matches!(*s, "merge" | "squash" | "rebase" | "ff"))
+                .unwrap_or("merge");
+            let mut args: Vec<&str> = Vec::new();
+            if let Some(r) = r_opt {
+                args.extend(["-r", r]);
+            }
+            args.extend(["pr", "merge", "-s", strategy, &n]);
+            run_cmd("ntr", &args, dir, Duration::from_secs(20))?
+        }
+        "pr_close" => {
+            let n = number.ok_or("Missing PR number")?.to_string();
+            let mut args: Vec<&str> = Vec::new();
+            if let Some(r) = r_opt {
+                args.extend(["-r", r]);
+            }
+            args.extend(["pr", "close", &n]);
+            run_cmd("ntr", &args, dir, Duration::from_secs(10))?
+        }
+        "pr_create" => {
+            let d = dir.ok_or("Missing working directory")?;
+            let title = extra
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("PR title cannot be empty")?;
+            let raw_branches = path.map(str::trim).filter(|s| !s.is_empty()).ok_or("Missing source branch")?;
+            let (source, target_opt) = match raw_branches.split_once("->") {
+                Some((s, t)) => (s.trim(), Some(t.trim()).filter(|t| !t.is_empty())),
+                None => (raw_branches, None),
+            };
+            let valid_branch = |b: &str| !b.is_empty() && !b.starts_with('-') && !b.contains(char::is_whitespace);
+            if !valid_branch(source) || target_opt.is_some_and(|t| !valid_branch(t)) {
+                return Err("Invalid source or target branch".to_string());
+            }
+            let mut args: Vec<&str> = Vec::new();
+            if let Some(r) = r_opt {
+                args.extend(["-r", r]);
+            }
+            args.extend(["pr", "create", "--title", title, source]);
+            if let Some(t) = target_opt {
+                args.push(t);
+            }
+            run_cmd("ntr", &args, Some(d), Duration::from_secs(15))?
         }
         "start_workflow" => {
             let wf = path.map(str::trim).filter(|s| !s.is_empty()).ok_or("Missing workflow name")?;
@@ -1344,5 +1549,32 @@ flux         main            /Users/example/Github/Applications/flux
 
         assert_eq!(repos[2].name, "flux");
         assert!(repos[2].exists);
+    }
+
+    #[test]
+    fn parses_repo_prs_and_stash_count() {
+        let prs_raw = "\
+#2   open Add a CI workflow  add-ci → master  13 d ago
+#3   merged Approval check workflow  approval-check → master  7 d ago
+#1   merged Add a pull request demo file  pr-demo → master  13 d ago  2 notes
+";
+        let prs = parse_repo_prs(prs_raw);
+        assert_eq!(prs.len(), 3);
+        assert_eq!(prs[0].number, 2);
+        assert_eq!(prs[0].state, "open");
+        assert_eq!(prs[0].title, "Add a CI workflow");
+        assert_eq!(prs[0].source, "add-ci");
+        assert_eq!(prs[0].target, "master");
+        assert_eq!(prs[0].ago.as_deref(), Some("13 d ago"));
+
+        assert_eq!(prs[2].number, 1);
+        assert_eq!(prs[2].state, "merged");
+        assert_eq!(prs[2].source, "pr-demo");
+        assert_eq!(prs[2].target, "master");
+        assert_eq!(prs[2].ago.as_deref(), Some("13 d ago · 2 notes"));
+
+        let stash_raw = "stash@{0}: WIP on main: abc\nstash@{1}: On dev: xyz\n\n";
+        assert_eq!(parse_stash_count(stash_raw), 2);
+        assert_eq!(parse_stash_count(""), 0);
     }
 }

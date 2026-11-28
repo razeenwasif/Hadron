@@ -64,8 +64,16 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
   const [mirrorExpanded, setMirrorExpanded] = createSignal(false);
   const [expandedMirrors, setExpandedMirrors] = createSignal<Set<string>>(new Set());
   const [branchPickerOpen, setBranchPickerOpen] = createSignal(false);
+  const [newBranchName, setNewBranchName] = createSignal("");
   const [commitsExpanded, setCommitsExpanded] = createSignal(false);
   const [repoFilter, setRepoFilter] = createSignal("");
+  const [prComposerOpen, setPrComposerOpen] = createSignal(false);
+  const [prTitle, setPrTitle] = createSignal("");
+  const [prSource, setPrSource] = createSignal("");
+  const [prTarget, setPrTarget] = createSignal("");
+  const [mergeStrategy, setMergeStrategy] = createSignal<"merge" | "squash" | "rebase" | "ff">("merge");
+  const [confirmMergePrKey, setConfirmMergePrKey] = createSignal<string | null>(null);
+  const [confirmClosePrKey, setConfirmClosePrKey] = createSignal<string | null>(null);
   const [changesExpanded, setChangesExpanded] = createSignal(true);
   const [workflowsExpanded, setWorkflowsExpanded] = createSignal(false);
   const [commitMsg, setCommitMsg] = createSignal("");
@@ -108,11 +116,14 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
     on([() => props.host, () => props.cwd], () => {
       setDiffTarget(null);
       setBranchPickerOpen(false);
+      setPrComposerOpen(false);
       setExpandedRunKey(null);
       setExpandedPrKey(null);
       setConfirmDiscardPath(null);
       setConfirmApproveKey(null);
       setConfirmRejectKey(null);
+      setConfirmMergePrKey(null);
+      setConfirmClosePrKey(null);
       void refresh();
     }),
   );
@@ -146,10 +157,17 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
       | "unstage"
       | "discard"
       | "checkout"
+      | "branch_create"
+      | "stash"
+      | "stash_pop"
+      | "mirror_now"
       | "rerun"
       | "approve"
       | "reject"
       | "cancel"
+      | "pr_merge"
+      | "pr_close"
+      | "pr_create"
       | "start_workflow";
     repo?: string | null;
     number?: number | null;
@@ -217,13 +235,15 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
     }
   };
 
-  const togglePrPeek = async (repo: string, number: number) => {
-    const key = `${repo}#${number}`;
+  const togglePrPeek = async (repo: string | null, number: number, keyOverride?: string) => {
+    const key = keyOverride ?? `${repo ?? "_"}#${number}`;
     if (expandedPrKey() === key) {
       setExpandedPrKey(null);
       return;
     }
     setExpandedPrKey(key);
+    setConfirmMergePrKey(null);
+    setConfirmClosePrKey(null);
     setPrDetailText("");
     setPrDetailLoading(true);
     try {
@@ -240,6 +260,125 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
       if (!disposed) setPrDetailLoading(false);
     }
   };
+
+  const submitBranchCreate = () => {
+    const branch = newBranchName().trim();
+    if (!branch || actionBusy()) return;
+    void runAction({
+      action: "branch_create",
+      extra: branch,
+      successMsg: `Created & switched to ${branch}`,
+      onSuccess: () => {
+        setNewBranchName("");
+        setBranchPickerOpen(false);
+      },
+    });
+  };
+
+  const submitPrCreate = () => {
+    const title = prTitle().trim();
+    const src = (prSource().trim() || snap()?.repo?.branch || "").trim();
+    const tgt = prTarget().trim();
+    if (!title || !src || actionBusy()) return;
+    const branchSpec = tgt ? `${src}->${tgt}` : src;
+    void runAction({
+      action: "pr_create",
+      path: branchSpec,
+      extra: title,
+      successMsg: `Created PR from ${src}`,
+      onSuccess: () => {
+        setPrTitle("");
+        setPrTarget("");
+        setPrComposerOpen(false);
+      },
+    });
+  };
+
+  const renderPrActionBar = (prRepo: string | null, prNumber: number, key: string) => (
+    <div class="tw-ntr-pr-actions">
+      <select
+        class="tw-ntr-select"
+        aria-label="Merge strategy"
+        value={mergeStrategy()}
+        onChange={(e) =>
+          setMergeStrategy(e.currentTarget.value as "merge" | "squash" | "rebase" | "ff")
+        }
+      >
+        <option value="merge">merge</option>
+        <option value="squash">squash</option>
+        <option value="rebase">rebase</option>
+        <option value="ff">ff</option>
+      </select>
+      <Show
+        when={confirmMergePrKey() === key}
+        fallback={
+          <button
+            type="button"
+            class="tw-btn"
+            disabled={actionBusy()}
+            onClick={() => {
+              setConfirmClosePrKey(null);
+              setConfirmMergePrKey(key);
+            }}
+          >
+            Merge
+          </button>
+        }
+      >
+        <button
+          type="button"
+          class="tw-btn active"
+          disabled={actionBusy()}
+          onClick={() => {
+            const strat = mergeStrategy();
+            setConfirmMergePrKey(null);
+            void runAction({
+              action: "pr_merge",
+              repo: prRepo,
+              number: prNumber,
+              extra: strat,
+              successMsg: `Merged #${prNumber} (${strat})`,
+            });
+          }}
+        >
+          Confirm
+        </button>
+      </Show>
+      <Show
+        when={confirmClosePrKey() === key}
+        fallback={
+          <button
+            type="button"
+            class="tw-mini-btn danger"
+            disabled={actionBusy()}
+            onClick={() => {
+              setConfirmMergePrKey(null);
+              setConfirmClosePrKey(key);
+            }}
+          >
+            Close
+          </button>
+        }
+      >
+        <button
+          type="button"
+          class="tw-mini-btn danger active"
+          disabled={actionBusy()}
+          onClick={() => {
+            setConfirmClosePrKey(null);
+            void runAction({
+              action: "pr_close",
+              repo: prRepo,
+              number: prNumber,
+              successMsg: `Closed #${prNumber}`,
+            });
+          }}
+        >
+          Sure?
+        </button>
+      </Show>
+    </div>
+  );
 
   const toggleMirrorCard = (repo: string) => {
     setExpandedMirrors((prev) => {
@@ -526,6 +665,21 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                                 <span class="tw-ntr-row-meta">{isExpanded() ? "▾" : "▸"}</span>
                               </Show>
                             </button>
+                            <button
+                              type="button"
+                              class="tw-mini-btn"
+                              disabled={actionBusy()}
+                              title="Sync mirror now"
+                              onClick={() =>
+                                void runAction({
+                                  action: "mirror_now",
+                                  repo: mir.repo,
+                                  successMsg: `Synced mirror ${mir.repo}`,
+                                })
+                              }
+                            >
+                              Sync
+                            </button>
                             <Show when={mir.web_url && props.onOpenUrl}>
                               <button
                                 type="button"
@@ -637,13 +791,13 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                   <>
                     <div class="tw-ntr-repo-head">
                       <Show
-                        when={isLocal() && s().branches.length > 1}
+                        when={isLocal()}
                         fallback={<span class="tw-ntr-branch">⎇ {repo().branch}</span>}
                       >
                         <button
                           type="button"
                           class="tw-ntr-branch-btn"
-                          title="Switch local branch"
+                          title="Switch or create local branch"
                           disabled={actionBusy()}
                           onClick={() => setBranchPickerOpen((v) => !v)}
                         >
@@ -685,7 +839,7 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                       <span class="tw-ntr-sync">{syncSummary()}</span>
                     </div>
 
-                    <Show when={branchPickerOpen() && isLocal() && s().branches.length > 0}>
+                    <Show when={branchPickerOpen() && isLocal()}>
                       <div class="tw-ntr-branch-list">
                         <For each={s().branches}>
                           {(b) => {
@@ -714,6 +868,28 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                             );
                           }}
                         </For>
+                        <div class="tw-ntr-branch-create">
+                          <input
+                            class="tw-ntr-commit-input"
+                            placeholder="+ New branch…"
+                            value={newBranchName()}
+                            onInput={(e) => setNewBranchName(e.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                submitBranchCreate();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            class="tw-mini-btn active"
+                            disabled={actionBusy() || !newBranchName().trim()}
+                            onClick={submitBranchCreate}
+                          >
+                            Create
+                          </button>
+                        </div>
                       </div>
                     </Show>
 
@@ -751,9 +927,25 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                         <div class="tw-ntr-mirror-box">
                           <div class="tw-ntr-subrow">
                             <span>{mir().remote_url}</span>
-                            <Show when={mir().synced_ago}>
-                              <span>copied {mir().synced_ago}</span>
-                            </Show>
+                            <div class="tw-ntr-repo-badges">
+                              <Show when={mir().synced_ago}>
+                                <span>copied {mir().synced_ago}</span>
+                              </Show>
+                              <button
+                                type="button"
+                                class="tw-mini-btn"
+                                disabled={actionBusy()}
+                                onClick={() =>
+                                  void runAction({
+                                    action: "mirror_now",
+                                    repo: mir().repo,
+                                    successMsg: `Synced mirror ${mir().repo}`,
+                                  })
+                                }
+                              >
+                                ↻ Sync now
+                              </button>
+                            </div>
                           </div>
                           <Show when={mir().detail}>
                             <pre class="tw-pre">{mir().detail}</pre>
@@ -764,7 +956,26 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
 
                     <Show
                       when={repo().changed.length > 0}
-                      fallback={<div class="tw-ntr-clean">clean</div>}
+                      fallback={
+                        <div class="tw-ntr-stash-bar">
+                          <span class="tw-ntr-clean">clean</span>
+                          <Show when={isLocal() && s().stash_count > 0}>
+                            <button
+                              type="button"
+                              class="tw-mini-btn"
+                              disabled={actionBusy()}
+                              onClick={() =>
+                                void runAction({
+                                  action: "stash_pop",
+                                  successMsg: "Popped top stash",
+                                })
+                              }
+                            >
+                              Pop stash ({s().stash_count})
+                            </button>
+                          </Show>
+                        </div>
+                      }
                     >
                       <div class="tw-ntr-changes-head">
                         <button
@@ -774,21 +985,55 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                         >
                           {changesExpanded() ? "▾" : "▸"} {repo().changed.length} changed
                         </button>
-                        <Show when={isLocal() && repo().changed.some((f) => f.unstaged)}>
-                          <button
-                            type="button"
-                            class="tw-mini-btn"
-                            disabled={actionBusy()}
-                            onClick={() =>
-                              void runAction({
-                                action: "stage_all",
-                                successMsg: "Staged all changes",
-                              })
-                            }
-                          >
-                            Stage all
-                          </button>
-                        </Show>
+                        <div class="tw-ntr-repo-badges">
+                          <Show when={isLocal() && s().stash_count > 0}>
+                            <button
+                              type="button"
+                              class="tw-mini-btn"
+                              disabled={actionBusy()}
+                              title="Apply & drop top stash"
+                              onClick={() =>
+                                void runAction({
+                                  action: "stash_pop",
+                                  successMsg: "Popped top stash",
+                                })
+                              }
+                            >
+                              Pop ({s().stash_count})
+                            </button>
+                          </Show>
+                          <Show when={isLocal()}>
+                            <button
+                              type="button"
+                              class="tw-mini-btn"
+                              disabled={actionBusy()}
+                              title="Stash modified & untracked changes"
+                              onClick={() =>
+                                void runAction({
+                                  action: "stash",
+                                  successMsg: "Stashed working changes",
+                                })
+                              }
+                            >
+                              Stash
+                            </button>
+                          </Show>
+                          <Show when={isLocal() && repo().changed.some((f) => f.unstaged)}>
+                            <button
+                              type="button"
+                              class="tw-mini-btn"
+                              disabled={actionBusy()}
+                              onClick={() =>
+                                void runAction({
+                                  action: "stage_all",
+                                  successMsg: "Staged all changes",
+                                })
+                              }
+                            >
+                              Stage all
+                            </button>
+                          </Show>
+                        </div>
                       </div>
 
                       <Show when={changesExpanded()}>
@@ -967,6 +1212,135 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                           <span class="tw-ntr-commit-ago">{c.ago}</span>
                         </div>
                       )}
+                    </For>
+                  </div>
+                </Show>
+              </section>
+            </Show>
+
+            {/* Pull Requests (This Repo) */}
+            <Show when={s().repo || s().prs.length > 0}>
+              <section class="tw-ntr-sec">
+                <div class="tw-ntr-changes-head">
+                  <div class="tw-ntr-sec-title">
+                    Pull requests{s().prs.length > 0 ? ` (${s().prs.length})` : ""}
+                  </div>
+                  <Show when={isLocal() && s().repo}>
+                    <button
+                      type="button"
+                      class="tw-mini-btn"
+                      onClick={() => {
+                        const next = !prComposerOpen();
+                        setPrComposerOpen(next);
+                        if (next && !prSource() && s().repo?.branch) {
+                          setPrSource(s().repo!.branch);
+                        }
+                      }}
+                    >
+                      {prComposerOpen() ? "Cancel" : "+ New PR"}
+                    </button>
+                  </Show>
+                </div>
+
+                <Show when={prComposerOpen()}>
+                  <div class="tw-ntr-pr-composer">
+                    <input
+                      class="tw-ntr-commit-input"
+                      placeholder="PR title…"
+                      value={prTitle()}
+                      onInput={(e) => setPrTitle(e.currentTarget.value)}
+                    />
+                    <div class="tw-ntr-pr-branches">
+                      <input
+                        class="tw-ntr-commit-input"
+                        placeholder="Source branch"
+                        value={prSource()}
+                        onInput={(e) => setPrSource(e.currentTarget.value)}
+                      />
+                      <span class="tw-ntr-row-meta">→</span>
+                      <input
+                        class="tw-ntr-commit-input"
+                        placeholder="Target (default)"
+                        value={prTarget()}
+                        onInput={(e) => setPrTarget(e.currentTarget.value)}
+                      />
+                      <button
+                        type="button"
+                        class="tw-btn active"
+                        disabled={
+                          actionBusy() ||
+                          !prTitle().trim() ||
+                          !(prSource().trim() || s().repo?.branch)
+                        }
+                        onClick={submitPrCreate}
+                      >
+                        Create PR
+                      </button>
+                    </div>
+                  </div>
+                </Show>
+
+                <Show when={s().prs.length > 0}>
+                  <div class="tw-ntr-list">
+                    <For each={s().prs}>
+                      {(pr) => {
+                        const key = `self#${pr.number}`;
+                        const prWebUrl = () => {
+                          const base = s().mirror?.web_url;
+                          return base ? `${base}/pull/${pr.number}` : null;
+                        };
+                        return (
+                          <div class="tw-ntr-run-wrap">
+                            <div class="tw-ntr-pr-row">
+                              <button
+                                type="button"
+                                classList={{ "tw-ntr-row": true, active: expandedPrKey() === key }}
+                                onClick={() => void togglePrPeek(null, pr.number, key)}
+                              >
+                                <span
+                                  classList={{
+                                    "tw-ntr-glyph": true,
+                                    ok: pr.state === "open",
+                                    muted: pr.state !== "open",
+                                  }}
+                                >
+                                  {pr.state === "open" ? "◦" : "✓"}
+                                </span>
+                                <span class="tw-ntr-row-main">
+                                  #{pr.number} {pr.title}
+                                  <span class="tw-ntr-row-meta">
+                                    {" "}· {pr.source} → {pr.target}
+                                  </span>
+                                </span>
+                                <span class="tw-ntr-row-meta">
+                                  {pr.state}
+                                  <Show when={pr.ago}> · {pr.ago}</Show>
+                                </span>
+                              </button>
+                              <Show when={prWebUrl() && props.onOpenUrl}>
+                                <button
+                                  type="button"
+                                  class="tw-mini-btn"
+                                  title="Open in Hadron tab"
+                                  onClick={() => props.onOpenUrl?.(prWebUrl()!)}
+                                >
+                                  ↗
+                                </button>
+                              </Show>
+                            </div>
+                            <Show when={expandedPrKey() === key}>
+                              <div class="tw-ntr-peek">
+                                <Show when={pr.state === "open"}>
+                                  {renderPrActionBar(null, pr.number, key)}
+                                </Show>
+                                <pre class="tw-pre">
+                                  {prDetailLoading() ? "Loading PR…" : prDetailText() || "(empty)"}
+                                </pre>
+                              </div>
+                            </Show>
+                          </div>
+                        );
+                      }}
                     </For>
                   </div>
                 </Show>
@@ -1163,6 +1537,7 @@ const TachyonNeutrino: Component<TachyonNeutrinoProps> = (props) => {
                                 </div>
                                 <Show when={expandedPrKey() === key}>
                                   <div class="tw-ntr-peek">
+                                    {renderPrActionBar(pr.repo, pr.number, key)}
                                     <pre class="tw-pre">
                                       {prDetailLoading() ? "Loading PR…" : prDetailText() || "(empty)"}
                                     </pre>
