@@ -5,6 +5,7 @@ import {
   For,
   Show,
   Suspense,
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -42,6 +43,7 @@ import {
   tachyonSubscribe,
   tachyonWindowNew,
 } from "./tachyon/ipc";
+import { ratioAtPath, stageKey } from "./tachyon/layoutKey";
 
 const TachyonView = lazy(() => import("./TachyonView"));
 const TachyonSysMon = lazy(() => import("./tachyon/TachyonSysMon"));
@@ -288,13 +290,14 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   };
 
   const sessionForBlock = (blockId: string, isPrimary: boolean): number => {
-    const existing = blockSessions.get(blockId);
+    const key = `${host()}:${blockId}`;
+    const existing = blockSessions.get(key);
     if (existing !== undefined) return existing;
     const assigned =
       isPrimary && ![...blockSessions.values()].includes(props.tabId)
         ? props.tabId
         : ++nextSubSession;
-    blockSessions.set(blockId, assigned);
+    blockSessions.set(key, assigned);
     return assigned;
   };
 
@@ -437,6 +440,10 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
     return snap && wid ? snap.windows.find((w) => w.id === wid) ?? null : null;
   });
 
+  const activeStageKey = createMemo(() =>
+    stageKey(host(), activeWindow(), { zoomed: zoomed(), activeBlockId: activeBlockId() }),
+  );
+
   const leafCount = createMemo(() => {
     const w = activeWindow();
     return w ? countLeaves(w.layout) : 0;
@@ -498,13 +505,15 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
   });
 
   const selectTarget = (targetHost: string, win: WindowInfo, blockId?: string) => {
-    setHost(targetHost);
-    localStorage.setItem(HOST_KEY, targetHost);
-    setActiveSessionId(win.session_id);
-    setActiveWindowId(win.id);
     const nextBlock = blockId || win.focused_block || firstLeaf(win.layout);
-    setActiveBlockId(nextBlock);
-    setZoomed(false);
+    batch(() => {
+      setHost(targetHost);
+      setActiveSessionId(win.session_id);
+      setActiveWindowId(win.id);
+      setActiveBlockId(nextBlock);
+      setZoomed(false);
+    });
+    localStorage.setItem(HOST_KEY, targetHost);
     void tachyonFocus(targetHost, win.id, nextBlock).catch(() => {});
   };
 
@@ -890,7 +899,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                   session={sessionForBlock(id, id === firstId)}
                   active={props.active && props.visible && activeBlockId() === id}
                   visible={props.visible}
-                  background={!multi() && !props.tiled}
+                  background={false}
                   onFocusBlock={focusBlock}
                 />
               </Suspense>
@@ -907,7 +916,7 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
     const key = path.map((b) => (b ? "1" : "0")).join(",");
     const ratio = () => {
       const d = dragRatio();
-      return d && d.key === key ? d.ratio : node.ratio;
+      return d && d.key === key ? d.ratio : ratioAtPath(activeWindow()?.layout, path, node.ratio);
     };
     let boxEl!: HTMLDivElement;
     return (
@@ -1403,7 +1412,8 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
 
           <div class="tw-stage">
             <Show
-              when={activeWindow()}
+              when={activeStageKey()}
+              keyed
               fallback={
                 <div class="tw-empty">
                   {hostErrors()[host()]
@@ -1412,11 +1422,13 @@ const TachyonWorkspace: Component<TachyonWorkspaceProps> = (props) => {
                 </div>
               }
             >
-              {(w) =>
-                zoomed() && activeBlockId()
-                  ? renderLeaf(activeBlockId()!, firstLeaf(w().layout))
-                  : renderNode(w().layout, w().id, [], firstLeaf(w().layout))
-              }
+              {(_key) => {
+                const w = activeWindow();
+                if (!w) return null;
+                return zoomed() && activeBlockId()
+                  ? renderLeaf(activeBlockId()!, firstLeaf(w.layout))
+                  : renderNode(w.layout, w.id, [], firstLeaf(w.layout));
+              }}
             </Show>
           </div>
 

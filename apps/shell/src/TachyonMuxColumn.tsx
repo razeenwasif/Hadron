@@ -6,6 +6,7 @@ import {
   For,
   Show,
   Suspense,
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -34,6 +35,7 @@ import {
   tachyonSubscribe,
   tachyonWindowNew,
 } from "./tachyon/ipc";
+import { ratioAtPath, stageKey } from "./tachyon/layoutKey";
 
 const COL_PANE_BASE = 0xf000_0000;
 const HOST_KEY = "flux.tachyon.host";
@@ -85,12 +87,13 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
   let disposed = false;
 
   const sessionForBlock = (blockId: string, isPrimary: boolean): number => {
-    const existing = blockSessions.get(blockId);
+    const key = `${host()}:${blockId}`;
+    const existing = blockSessions.get(key);
     if (existing !== undefined) return existing;
     const assigned = isPrimary && !([...blockSessions.values()].includes(PANE_SESSION))
       ? PANE_SESSION
       : ++nextPaneId;
-    blockSessions.set(blockId, assigned);
+    blockSessions.set(key, assigned);
     return assigned;
   };
 
@@ -239,6 +242,8 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
     return snap.windows.find((w) => w.id === wid) ?? null;
   });
 
+  const activeStageKey = createMemo(() => stageKey(host(), activeWindow()));
+
   const leafCount = createMemo(() => {
     const w = activeWindow();
     return w ? countLeaves(w.layout) : 0;
@@ -346,7 +351,7 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
                     session={sessionForBlock(id, id === firstId)}
                     active={props.visible && activeBlockId() === id}
                     visible={props.visible}
-                    background={leafCount() === 1}
+                    background={false}
                     onFocusBlock={focusBlock}
                   />
                 </Suspense>
@@ -361,7 +366,7 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
     const key = path.map((b) => (b ? "1" : "0")).join(",");
     const ratio = () => {
       const d = dragRatio();
-      return d && d.key === key ? d.ratio : node.ratio;
+      return d && d.key === key ? d.ratio : ratioAtPath(activeWindow()?.layout, path, node.ratio);
     };
     let boxEl!: HTMLDivElement;
 
@@ -438,9 +443,12 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
                   const wid = e.currentTarget.value;
                   const win = snapshot()?.windows.find((w) => w.id === wid);
                   if (!win) return;
-                  setActiveSessionId(win.session_id);
-                  setActiveWindowId(win.id);
-                  setActiveBlockId(win.focused_block || firstLeaf(win.layout));
+                  const nextBlock = win.focused_block || firstLeaf(win.layout);
+                  batch(() => {
+                    setActiveSessionId(win.session_id);
+                    setActiveWindowId(win.id);
+                    setActiveBlockId(nextBlock);
+                  });
                   void tachyonFocus(host(), win.id, win.focused_block);
                 }}
               >
@@ -514,8 +522,12 @@ const TachyonMuxColumn: Component<{ visible: boolean }> = (props) => {
             </div>
           }
         >
-          <Show when={activeWindow()}>
-            {(w) => renderNode(w().layout, w().id, [], firstLeaf(w().layout))}
+          <Show when={activeStageKey()} keyed>
+            {(_key) => {
+              const w = activeWindow();
+              if (!w) return null;
+              return renderNode(w.layout, w.id, [], firstLeaf(w.layout));
+            }}
           </Show>
         </Show>
       </div>
