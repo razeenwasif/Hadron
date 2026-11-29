@@ -17,6 +17,11 @@ import { Portal } from "solid-js/web";
 import { toFileUrl } from "./filepaths";
 import { isPdfUrl, pdfViewerUrl } from "./ipc";
 import {
+  canDropPathsInto,
+  isLocalPath,
+  resolveDragSelection,
+} from "./neutron/dragDrop";
+import {
   FINDER_TAG_COLORS,
   buildBatchRenamePlan,
   formatBytes,
@@ -364,6 +369,14 @@ const MdInlineText: Component<{ text: string }> = (p) => (
   </For>
 );
 
+const NEUTRON_CLIP_MIME = "application/x-hadron-neutron";
+const NEUTRON_DRAG_MIME = "application/x-hadron-neutron-paths";
+
+const [sharedClipboard, setSharedClipboard] = createSignal<{
+  mode: "copy" | "cut";
+  paths: string[];
+} | null>(null);
+
 const NeutronView: Component<NeutronViewProps> = (props) => {
   let rootEl!: HTMLDivElement;
   let scrollEl!: HTMLDivElement;
@@ -426,9 +439,11 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   >([]);
 
   const [preview, setPreview] = createSignal<PreviewData | null>(null);
-  const [clipboard, setClipboard] = createSignal<{ mode: "copy" | "cut"; paths: string[] } | null>(
-    null,
-  );
+  const clipboard = sharedClipboard;
+  const setClipboard = setSharedClipboard;
+  const [dragPaths, setDragPaths] = createSignal<string[]>([]);
+  const [dropTarget, setDropTarget] = createSignal<string | null>(null);
+  const [dropMode, setDropMode] = createSignal<"move" | "copy">("move");
 
   const [menu, setMenu] = createSignal<MenuState | null>(null);
   const [promptState, setPromptState] = createSignal<PromptState | null>(null);
@@ -844,8 +859,50 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       ro.observe(scrollEl);
     }
 
+    // macOS native Edit menu items dispatch DOM copy/cut/paste events instead of
+    // keydown events; catch them when this Neutron pane owns focus (or body has
+    // focus while Neutron is visible), while leaving text inputs/selections intact.
+    const ownsClipboardFocus = (isCopyOrCut: boolean) => {
+      if (!rootEl || !rootEl.isConnected || rootEl.offsetParent === null) return false;
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
+        return false;
+      }
+      if (isCopyOrCut) {
+        const textSel = window.getSelection()?.toString();
+        if (textSel && textSel.length > 0) return false;
+      }
+      const closestRoot = ae?.closest(".nv-root");
+      if (closestRoot) return closestRoot === rootEl;
+      if (!ae || ae === document.body) {
+        const visibleRoots = [...document.querySelectorAll<HTMLElement>(".nv-root")].filter(
+          (el) => el.isConnected && el.offsetParent !== null,
+        );
+        return visibleRoots.at(-1) === rootEl;
+      }
+      return false;
+    };
+    const onDocCopy = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || !ownsClipboardFocus(true)) return;
+      performCopy(e);
+    };
+    const onDocCut = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || !ownsClipboardFocus(true)) return;
+      performCut(e);
+    };
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || !ownsClipboardFocus(false)) return;
+      void performPaste(e);
+    };
+    document.addEventListener("copy", onDocCopy);
+    document.addEventListener("cut", onDocCut);
+    document.addEventListener("paste", onDocPaste);
+
     onCleanup(() => {
       disposed = true;
+      document.removeEventListener("copy", onDocCopy);
+      document.removeEventListener("cut", onDocCut);
+      document.removeEventListener("paste", onDocPaste);
       ro?.disconnect();
       unWatch?.();
       if (watchDebounce !== null) clearTimeout(watchDebounce);
@@ -912,6 +969,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
 
   const selectEntry = (entry: NeutronEntry, index: number, e?: MouseEvent) => {
     setMenu(null);
+    rootEl?.focus({ preventScroll: true });
     if (e?.metaKey || e?.ctrlKey) {
       const next = new Set(selected());
       if (next.has(entry.path)) next.delete(entry.path);
@@ -1013,19 +1071,165 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     }
   };
 
-  const performPaste = async () => {
-    const cb = clipboard();
+  const performCopy = (e?: ClipboardEvent) => {
+    const paths = [...selected()];
+    if (!paths.length) return;
+    if (e) {
+      e.preventDefault();
+      try {
+        e.clipboardData?.setData("text/plain", paths.join("\n"));
+        e.clipboardData?.setData(
+          NEUTRON_CLIP_MIME,
+          JSON.stringify({ mode: "copy", paths }),
+        );
+      } catch {
+        // Ignore restricted clipboardData in embedded views.
+      }
+    }
+    setClipboard({ mode: "copy", paths });
+    setStatusNote(`Copied ${paths.length} item(s)`);
+  };
+
+  const performCut = (e?: ClipboardEvent) => {
+    const paths = [...selected()];
+    if (!paths.length) return;
+    if (e) {
+      e.preventDefault();
+      try {
+        e.clipboardData?.setData("text/plain", paths.join("\n"));
+        e.clipboardData?.setData(
+          NEUTRON_CLIP_MIME,
+          JSON.stringify({ mode: "cut", paths }),
+        );
+      } catch {
+        // Ignore restricted clipboardData in embedded views.
+      }
+    }
+    setClipboard({ mode: "cut", paths });
+    setStatusNote(`Cut ${paths.length} item(s)`);
+  };
+
+  const readEventClipboard = (
+    e?: ClipboardEvent,
+  ): { mode: "copy" | "cut"; paths: string[] } | null => {
+    const sig = clipboard();
+    if (sig && sig.paths.length) return sig;
+    const raw = e?.clipboardData?.getData(NEUTRON_CLIP_MIME);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as { mode?: unknown; paths?: unknown };
+      if (
+        (parsed.mode === "copy" || parsed.mode === "cut") &&
+        Array.isArray(parsed.paths) &&
+        parsed.paths.every((p) => typeof p === "string") &&
+        parsed.paths.length > 0
+      ) {
+        return { mode: parsed.mode, paths: parsed.paths };
+      }
+    } catch {
+      // Ignore malformed payload.
+    }
+    return null;
+  };
+
+  const performPaste = async (e?: ClipboardEvent) => {
+    const cb = readEventClipboard(e);
     if (!cb || !cb.paths.length || !isLocal()) return;
+    e?.preventDefault();
     try {
       if (cb.mode === "copy") {
         await neutronCopy(cb.paths, currentLocation());
+        setStatusNote(`Pasted ${cb.paths.length} item(s)`);
       } else {
         await neutronMove(cb.paths, currentLocation());
         setClipboard(null);
+        setStatusNote(`Moved ${cb.paths.length} item(s)`);
       }
       await refreshCurrent();
-    } catch (e) {
-      setErr(String(e));
+    } catch (errVal) {
+      setErr(String(errVal));
+    }
+  };
+
+  const clearDrag = () => {
+    setDragPaths([]);
+    setDropTarget(null);
+  };
+
+  const resolveDraggedPaths = (dt: DataTransfer | null): string[] => {
+    const inMem = dragPaths();
+    if (inMem.length) return inMem;
+    const raw = dt?.getData(NEUTRON_DRAG_MIME);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.filter((p): p is string => typeof p === "string" && p.length > 0);
+      }
+    } catch {
+      // Ignore invalid drag payload.
+    }
+    return [];
+  };
+
+  const startDrag = (entry: NeutronEntry, e: DragEvent) => {
+    if (!isLocal()) {
+      e.preventDefault();
+      return;
+    }
+    const paths = resolveDragSelection(entry.path, selected());
+    if (!selected().has(entry.path)) {
+      setSelected(new Set(paths));
+      setCursorPath(entry.path);
+    }
+    setDragPaths(paths);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "copyMove";
+      try {
+        e.dataTransfer.setData("text/plain", paths.join("\n"));
+        e.dataTransfer.setData(NEUTRON_DRAG_MIME, JSON.stringify(paths));
+      } catch {
+        // Ignore restricted dataTransfer.
+      }
+    }
+  };
+
+  const handleDragOver = (destDir: string, e: DragEvent) => {
+    const paths = resolveDraggedPaths(e.dataTransfer);
+    const mode: "move" | "copy" = e.altKey ? "copy" : "move";
+    if (!canDropPathsInto(paths, destDir, mode)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = mode;
+    if (dropTarget() !== destDir) setDropTarget(destDir);
+    if (dropMode() !== mode) setDropMode(mode);
+  };
+
+  const handleDragLeave = (destDir: string, e: DragEvent) => {
+    const cur = e.currentTarget as HTMLElement | null;
+    const rel = e.relatedTarget as Node | null;
+    if (cur && rel && cur.contains(rel)) return;
+    if (dropTarget() === destDir) setDropTarget(null);
+  };
+
+  const handleDrop = async (destDir: string, e: DragEvent) => {
+    const paths = resolveDraggedPaths(e.dataTransfer);
+    const mode: "move" | "copy" = e.altKey ? "copy" : "move";
+    clearDrag();
+    if (!canDropPathsInto(paths, destDir, mode)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      if (mode === "copy") {
+        await neutronCopy(paths, destDir);
+        setStatusNote(`Copied ${paths.length} item(s)`);
+      } else {
+        await neutronMove(paths, destDir);
+        setStatusNote(`Moved ${paths.length} item(s)`);
+      }
+      await refreshCurrent();
+    } catch (errVal) {
+      setErr(String(errVal));
     }
   };
 
@@ -1192,35 +1396,36 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       goUp();
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "a") {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       setSelected(new Set(entries().map((x) => x.path)));
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "c") {
-      const paths = [...selected()];
-      if (paths.length) {
+    if (mod && e.key.toLowerCase() === "c") {
+      const sel = window.getSelection()?.toString();
+      if (sel && sel.length > 0) return;
+      if (selected().size > 0) {
         e.preventDefault();
-        setClipboard({ mode: "copy", paths });
-        setStatusNote(`Copied ${paths.length} item(s)`);
+        performCopy();
       }
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "x") {
-      const paths = [...selected()];
-      if (paths.length) {
+    if (mod && e.key.toLowerCase() === "x") {
+      if (selected().size > 0) {
         e.preventDefault();
-        setClipboard({ mode: "cut", paths });
-        setStatusNote(`Cut ${paths.length} item(s)`);
+        performCut();
       }
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "v") {
-      e.preventDefault();
-      void performPaste();
+    if (mod && e.key.toLowerCase() === "v") {
+      if (clipboard()) {
+        e.preventDefault();
+        void performPaste();
+      }
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "z") {
+    if (mod && e.key.toLowerCase() === "z") {
       e.preventDefault();
       void performUndo();
       return;
@@ -1320,9 +1525,20 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     return (
       <button
         type="button"
-        classList={{ "nv-place": true, active: active() }}
+        classList={{
+          "nv-place": true,
+          active: active(),
+          "nv-drop-target": dropTarget() === pl.path,
+        }}
         title={pl.path}
         onClick={() => navigate(pl.path, true)}
+        onDragOver={(e) => {
+          if (isLocalPath(pl.path)) handleDragOver(pl.path, e);
+        }}
+        onDragLeave={(e) => handleDragLeave(pl.path, e)}
+        onDrop={(e) => {
+          if (isLocalPath(pl.path)) void handleDrop(pl.path, e);
+        }}
       >
         <div class="nv-place-row">
           <span class="nv-place-ico">
@@ -1370,6 +1586,11 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       data-nv-theme={neutronTheme()}
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      onMouseDown={(e) => {
+        const tgt = e.target as HTMLElement | null;
+        if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA")) return;
+        rootEl?.focus({ preventScroll: true });
+      }}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest(".nv-row, .nv-tile, .nv-miller-item")) return;
         e.preventDefault();
@@ -1481,12 +1702,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             class="nv-rail-btn"
             disabled={showDashboard() || selected().size === 0}
             title="Copy selected (⌘C)"
-            onClick={() => {
-              const paths = [...selected()];
-              if (!paths.length) return;
-              setClipboard({ mode: "copy", paths });
-              setStatusNote(`Copied ${paths.length} item(s)`);
-            }}
+            onClick={() => performCopy()}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
@@ -1500,12 +1716,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
             class="nv-rail-btn"
             disabled={showDashboard() || selected().size === 0}
             title="Cut selected (⌘X)"
-            onClick={() => {
-              const paths = [...selected()];
-              if (!paths.length) return;
-              setClipboard({ mode: "cut", paths });
-              setStatusNote(`Cut ${paths.length} item(s)`);
-            }}
+            onClick={() => performCut()}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="6" cy="6" r="3" />
@@ -1710,8 +1921,16 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                             classList={{
                               "nv-crumb": true,
                               current: i() === breadcrumbs().length - 1,
+                              "nv-drop-target": dropTarget() === c.path,
                             }}
                             onClick={() => navigate(c.path, true)}
+                            onDragOver={(e) => {
+                              if (isLocalPath(c.path)) handleDragOver(c.path, e);
+                            }}
+                            onDragLeave={(e) => handleDragLeave(c.path, e)}
+                            onDrop={(e) => {
+                              if (isLocalPath(c.path)) void handleDrop(c.path, e);
+                            }}
                           >
                             {c.label}
                           </button>
@@ -2464,8 +2683,18 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                   scrollEl = el;
                   queueMicrotask(() => el && setViewportH(el.clientHeight || 540));
                 }}
-                class="nv-scroll"
+                classList={{
+                  "nv-scroll": true,
+                  "nv-drop-target": dropTarget() === currentLocation(),
+                }}
                 onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                onDragOver={(e) => {
+                  if (isLocal()) handleDragOver(currentLocation(), e);
+                }}
+                onDragLeave={(e) => handleDragLeave(currentLocation(), e)}
+                onDrop={(e) => {
+                  if (isLocal()) void handleDrop(currentLocation(), e);
+                }}
               >
                 <Show
                   when={entries().length > 0 || loading()}
@@ -2485,6 +2714,19 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                               classList={{
                                 "nv-tile": true,
                                 selected: selected().has(entry.path),
+                                "nv-dragging": dragPaths().includes(entry.path),
+                                "nv-drop-target":
+                                  entry.kind === "dir" && dropTarget() === entry.path,
+                              }}
+                              draggable={isLocal()}
+                              onDragStart={(e) => startDrag(entry, e)}
+                              onDragEnd={clearDrag}
+                              onDragOver={(e) => {
+                                if (entry.kind === "dir") handleDragOver(entry.path, e);
+                              }}
+                              onDragLeave={(e) => handleDragLeave(entry.path, e)}
+                              onDrop={(e) => {
+                                if (entry.kind === "dir") void handleDrop(entry.path, e);
                               }}
                               onClick={(e) => selectEntry(entry, idx(), e)}
                               onDblClick={() => openEntry(entry)}
@@ -2516,8 +2758,21 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                               dir: item.entry.kind === "dir",
                               selected: selected().has(item.entry.path),
                               "hidden-entry": item.entry.hidden,
+                              "nv-dragging": dragPaths().includes(item.entry.path),
+                              "nv-drop-target":
+                                item.entry.kind === "dir" && dropTarget() === item.entry.path,
                             }}
                             style={{ top: `${item.index * ROW_H}px` }}
+                            draggable={isLocal()}
+                            onDragStart={(e) => startDrag(item.entry, e)}
+                            onDragEnd={clearDrag}
+                            onDragOver={(e) => {
+                              if (item.entry.kind === "dir") handleDragOver(item.entry.path, e);
+                            }}
+                            onDragLeave={(e) => handleDragLeave(item.entry.path, e)}
+                            onDrop={(e) => {
+                              if (item.entry.kind === "dir") void handleDrop(item.entry.path, e);
+                            }}
                             onClick={(e) => selectEntry(item.entry, item.index, e)}
                             onDblClick={() => openEntry(item.entry)}
                             onContextMenu={(e) => {
@@ -2565,7 +2820,19 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               <div ref={millerEl} class="nv-miller">
                 <For each={millerCols()}>
                   {(col) => (
-                    <div class="nv-miller-col">
+                    <div
+                      classList={{
+                        "nv-miller-col": true,
+                        "nv-drop-target": dropTarget() === col.path,
+                      }}
+                      onDragOver={(e) => {
+                        if (isLocalPath(col.path)) handleDragOver(col.path, e);
+                      }}
+                      onDragLeave={(e) => handleDragLeave(col.path, e)}
+                      onDrop={(e) => {
+                        if (isLocalPath(col.path)) void handleDrop(col.path, e);
+                      }}
+                    >
                       <For each={col.entries}>
                         {(entry) => (
                           <div
@@ -2575,8 +2842,22 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                                 currentLocation() === entry.path ||
                                 currentLocation().startsWith(entry.path + "/") ||
                                 selected().has(entry.path),
+                              "nv-dragging": dragPaths().includes(entry.path),
+                              "nv-drop-target":
+                                entry.kind === "dir" && dropTarget() === entry.path,
+                            }}
+                            draggable={isLocalPath(entry.path)}
+                            onDragStart={(e) => startDrag(entry, e)}
+                            onDragEnd={clearDrag}
+                            onDragOver={(e) => {
+                              if (entry.kind === "dir") handleDragOver(entry.path, e);
+                            }}
+                            onDragLeave={(e) => handleDragLeave(entry.path, e)}
+                            onDrop={(e) => {
+                              if (entry.kind === "dir") void handleDrop(entry.path, e);
                             }}
                             onClick={() => {
+                              rootEl?.focus({ preventScroll: true });
                               if (entry.kind === "dir") navigate(entry.path, true);
                               else {
                                 setSelected(new Set([entry.path]));
@@ -2927,7 +3208,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                       class="nv-menu-item"
                       onClick={() => {
                         setMenu(null);
-                        setClipboard({ mode: "copy", paths: [...selected()] });
+                        performCopy();
                       }}
                     >
                       <span>Copy</span>
@@ -2937,7 +3218,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                       class="nv-menu-item"
                       onClick={() => {
                         setMenu(null);
-                        setClipboard({ mode: "cut", paths: [...selected()] });
+                        performCut();
                       }}
                     >
                       <span>Cut</span>

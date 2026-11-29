@@ -697,6 +697,81 @@
   cursor: default;
 }
 
+.wl-seg-btn.is-unavailable {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.wl-seg-btn.is-locked {
+  border-color: rgba(255, 190, 92, 0.32);
+  color: rgba(255, 224, 175, 0.9);
+}
+
+.wl-seg-lock {
+  font-size: 11px;
+  margin-left: 4px;
+}
+
+.wl-pw-card {
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--wl-edge);
+  background: var(--wl-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wl-pw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wl-pw-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--wl-dim);
+}
+
+.wl-pw-badge.is-live {
+  background: rgba(92, 225, 202, 0.14);
+  color: #5ce1ca;
+}
+
+.wl-pw-tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--wl-dim);
+}
+
+.wl-pw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wl-pw-input {
+  flex: 1 1 200px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--wl-edge);
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--wl-ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.wl-pw-input:focus {
+  border-color: rgba(242, 242, 242, 0.5);
+}
+
 @media (max-height: 640px) {
   .wl-body {
     gap: 10px;

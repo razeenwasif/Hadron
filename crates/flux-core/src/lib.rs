@@ -59,6 +59,8 @@ pub mod lens;
 pub mod license;
 pub mod macros;
 pub mod mail;
+#[cfg(desktop)]
+pub mod mcp;
 pub mod mem;
 pub mod memory;
 /// The Windows POSIX shell world (MSYS2 / Git-Bash). Nothing to say on Unix,
@@ -1852,6 +1854,7 @@ pub fn run(intent: cli::LaunchIntent) {
             vault::vault_add,
             vault::vault_remove,
             vault::vault_import_proton,
+            vault::vault_import_passwords_data,
             vault::vault_export,
             vault::vault_fill,
             vault::vault_unlock,

@@ -333,8 +333,9 @@ pub fn scan(since_ms: u64) -> Vec<FoundBrowser> {
             Some(b) => out.push(b),
             None => {
                 let b = absent(id);
-                // Edge and Chromium are listed only when there's something.
-                if !(matches!(id, "edge" | "chromium") && b.state != "locked") {
+                // Chromium is listed only when there's something; keep Edge visible so
+                // users always see Chrome, Safari, Firefox, Edge and Brave together.
+                if !(id == "chromium" && b.state != "locked") {
                     out.push(b);
                 }
             }

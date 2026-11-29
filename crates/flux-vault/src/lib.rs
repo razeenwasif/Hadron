@@ -377,17 +377,25 @@ impl Vault {
                 .iter()
                 .position(|h| names.iter().any(|n| h.trim().eq_ignore_ascii_case(n)))
         };
-        // Header aliases span Proton, Chrome (`name,url,username,password,note`),
-        // and Bitwarden CSV (`login_uri,login_username,login_password,login_totp`).
+        // Header aliases span Proton, Chrome, Bitwarden, 1Password, Apple
+        // Passwords/Safari, LastPass, Dashlane, and KeePassXC CSV exports.
         let (i_name, i_url, i_user, i_email, i_pass, i_note, i_totp, i_type) = (
-            col(&["name", "title"]),
-            col(&["url", "urls", "website", "login_uri", "login_uris"]),
-            col(&["username", "login", "user", "login_username"]),
-            col(&["email"]),
+            col(&["name", "title", "account"]),
+            col(&["url", "urls", "website", "login_uri", "login_uris", "web site", "origin"]),
+            col(&["username", "login", "user", "login_username", "login name"]),
+            col(&["email", "username2", "username3"]),
             col(&["password", "pass", "login_password"]),
-            col(&["note", "notes"]),
-            col(&["totp", "otp", "otpauth", "totpuri", "login_totp"]),
-            col(&["type"]),
+            col(&["note", "notes", "extra", "comments"]),
+            col(&[
+                "totp",
+                "otp",
+                "otpauth",
+                "totpuri",
+                "login_totp",
+                "otpsecret",
+                "one-time password",
+            ]),
+            col(&["type", "category"]),
         );
 
         let mut n = 0;
@@ -395,10 +403,11 @@ impl Vault {
             let rec = rec.map_err(|e| VaultError::Import(e.to_string()))?;
             let get =
                 |i: Option<usize>| i.and_then(|i| rec.get(i)).unwrap_or("").trim().to_string();
-            // If there's a type column, only import logins.
+            // If there's a type/category column, only import login entries.
             if let Some(ti) = i_type {
                 let t = rec.get(ti).unwrap_or("").trim().to_ascii_lowercase();
-                if !t.is_empty() && t != "login" {
+                if !t.is_empty() && !matches!(t.as_str(), "login" | "logins" | "password" | "web")
+                {
                     continue;
                 }
             }
@@ -1336,6 +1345,43 @@ mod tests {
         assert_eq!(gh.totp, "otpauth://totp/x");
         assert_eq!(gh.notes, "work note");
         assert!(v.entries.iter().any(|c| c.name == "GitLab"));
+    }
+
+    #[test]
+    fn import_popular_manager_csv_formats() {
+        // 1Password CSV (Title,Url,Username,Password,OTPAuth,Notes,Type)
+        let onepw = "Title,Url,Username,Password,OTPAuth,Notes,Type\n\
+            1P GitHub,https://github.com,opuser,oppass,otpauth://totp/op,work,Login\n\
+            Wallet Note,,,,\"secret\",,\n";
+        let mut v = Vault::new();
+        assert_eq!(v.import_csv(onepw).unwrap(), 1);
+
+        // Apple Passwords / Safari CSV (Title,URL,Username,Password,Notes,OTPAuth)
+        let apple = "Title,URL,Username,Password,Notes,OTPAuth\n\
+            iCloud,https://icloud.com,apuser,appass,,\n";
+        assert_eq!(v.import_csv(apple).unwrap(), 1);
+
+        // LastPass CSV (url,username,password,totp,extra,name,grouping,fav)
+        let lastpass = "url,username,password,totp,extra,name,grouping,fav\n\
+            https://lp.example,lpuser,lppass,LPSECRET,lp note,LastPass Site,,0\n";
+        assert_eq!(v.import_csv(lastpass).unwrap(), 1);
+        let lp = v.entries.iter().find(|c| c.name == "LastPass Site").unwrap();
+        assert_eq!(lp.totp, "LPSECRET");
+        assert_eq!(lp.notes, "lp note");
+
+        // Dashlane CSV (username,username2,username3,title,password,note,url,category,otpSecret)
+        let dashlane = "username,username2,username3,title,password,note,url,category,otpSecret\n\
+            ,dl@example.test,,Dashlane Site,dlpass,dl note,https://dl.example,Login,DLOTP\n";
+        assert_eq!(v.import_csv(dashlane).unwrap(), 1);
+        let dl = v.entries.iter().find(|c| c.name == "Dashlane Site").unwrap();
+        assert_eq!(dl.username, "dl@example.test");
+        assert_eq!(dl.totp, "DLOTP");
+
+        // KeePassXC CSV (Group,Title,Username,Password,URL,Notes,TOTP)
+        let keepass = "Group,Title,Username,Password,URL,Notes,TOTP\n\
+            Root,KeePass Site,kpuser,kppass,https://kp.example,kp note,KPTOTP\n";
+        assert_eq!(v.import_csv(keepass).unwrap(), 1);
+        assert_eq!(v.entries.len(), 5);
     }
 
     #[test]

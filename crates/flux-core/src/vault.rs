@@ -943,6 +943,73 @@ pub fn vault_remove(state: State<'_, VaultState>, id: String) -> Result<(), Stri
     Ok(())
 }
 
+#[derive(Serialize, Clone, Debug, specta::Type)]
+pub struct VaultImportReport {
+    pub imported: u32,
+    pub synced_to_axion: u32,
+    pub axion_connected: bool,
+}
+
+const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+
+fn import_bytes_and_sync(
+    state: &VaultState,
+    data: &[u8],
+    filename: &str,
+    passphrase: Option<&str>,
+) -> Result<VaultImportReport, String> {
+    if data.len() > MAX_IMPORT_BYTES {
+        return Err("export file exceeds 32 MiB limit".into());
+    }
+    let ax = crate::axion::query_status();
+    let has_local = state.probe_open(|_| ()).is_ok();
+    if !has_local && !(ax.running && !ax.locked) {
+        if ax.running && ax.locked {
+            return Err("Axion is locked — unlock Axion before importing".into());
+        }
+        return Err("vault is locked".into());
+    }
+
+    let mut parsed = Vault::default();
+    let count = parsed
+        .import(data, filename, passphrase)
+        .map_err(|e| e.to_string())?;
+    let imported_entries = parsed.entries;
+
+    if has_local {
+        state.write_open(|v| {
+            for c in imported_entries.iter().cloned() {
+                v.upsert(c);
+            }
+        })?;
+    }
+
+    let mut synced_to_axion = 0u32;
+    let axion_connected = ax.running && !ax.locked;
+    if axion_connected && count > 0 {
+        if has_local {
+            // Merge into Axion best-effort so local vault import never fails if Axion hiccups.
+            if let Ok((_, merged)) = crate::axion::sync_merge_with_axion(&imported_entries) {
+                synced_to_axion = count as u32;
+                let _ = state.write_open(|v| {
+                    for c in merged {
+                        v.upsert(c);
+                    }
+                });
+            }
+        } else {
+            let (pushed, _) = crate::axion::sync_merge_with_axion(&imported_entries)?;
+            synced_to_axion = (pushed.max(count)) as u32;
+        }
+    }
+
+    Ok(VaultImportReport {
+        imported: count as u32,
+        synced_to_axion,
+        axion_connected,
+    })
+}
+
 /// Import a Proton Pass export (CSV / ZIP / PGP / JSON; PGP needs `passphrase`).
 ///
 /// The file is parsed, and decrypted when it's a Flux or PGP export, into a
@@ -956,18 +1023,29 @@ pub async fn vault_import_proton(
     passphrase: Option<String>,
 ) -> Result<usize, String> {
     off_main(app, move |state| {
-        state.probe_open(|_| ())?; // locked: say so before the slow part
         let data = std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?;
-        let mut parsed = Vault::default();
-        let count = parsed
-            .import(&data, &path, passphrase.as_deref())
-            .map_err(|e| e.to_string())?;
-        state.write_open(|v| {
-            for c in parsed.entries {
-                v.upsert(c);
-            }
-        })?;
-        Ok(count)
+        let rep = import_bytes_and_sync(state, &data, &path, passphrase.as_deref())?;
+        Ok(rep.imported as usize)
+    })
+    .await
+}
+
+/// Import a password-manager export (Bitwarden, Proton Pass, 1Password, Apple
+/// Passwords, LastPass, Dashlane, KeePassXC, Chrome/Edge/Brave/Firefox CSV, or
+/// `.fluxvault`) from raw file bytes and sync straight to Axion when running.
+#[tauri::command]
+pub async fn vault_import_passwords_data(
+    app: AppHandle,
+    filename: String,
+    content_base64: String,
+    passphrase: Option<String>,
+) -> Result<VaultImportReport, String> {
+    off_main(app, move |state| {
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(content_base64.trim())
+            .map_err(|_| "invalid base64 export payload".to_string())?;
+        import_bytes_and_sync(state, &data, &filename, passphrase.as_deref())
     })
     .await
 }

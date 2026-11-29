@@ -1716,6 +1716,12 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve(undefined as T);
     case "vault_import_proton":
       return Promise.resolve(0 as T); // no filesystem in the preview
+    case "vault_import_passwords_data":
+      return Promise.resolve({
+        imported: 12,
+        synced_to_axion: 12,
+        axion_connected: true,
+      } as T);
     case "vault_export":
       return Promise.resolve(mockVault.length as T); // no filesystem in the preview
     case "vault_fill":
@@ -2325,6 +2331,7 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         },
         { id: "safari", name: "Safari", state: "locked", detail: "Needs Full Disk Access", profiles: [] },
         { id: "firefox", name: "Firefox", state: "empty", detail: "Nothing to bring", profiles: [] },
+        { id: "edge", name: "Edge", state: "missing", detail: "Not on this Mac", profiles: [] },
         { id: "brave", name: "Brave", state: "missing", detail: "Not on this Mac", profiles: [] },
         {
           id: "zen",

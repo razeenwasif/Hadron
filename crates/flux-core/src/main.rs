@@ -10,6 +10,11 @@ fn main() {
     // Context subcommands (`flux dom`, `flux extract-json`, …) read the active
     // page from $FLUX_RPC_DIR and print it — never touch the GUI (#65/#4).
     if let Some(name) = std::env::args().nth(1) {
+        #[cfg(desktop)]
+        if name == "--mcp" {
+            flux_core::mcp::serve_stdio();
+            std::process::exit(0);
+        }
         if let Some((out, code)) = flux_core::cli::context_command(&name) {
             println!("{out}");
             std::process::exit(code);

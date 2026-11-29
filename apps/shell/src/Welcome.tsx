@@ -16,10 +16,28 @@ import {
   type Component,
 } from "solid-js";
 
-import type { FormHelpPrefs, FoundBrowser, ImportPick, ImportResult, SiteSuggestion } from "./bindings.gen";
+import type {
+  AxionStatus,
+  FormHelpPrefs,
+  FoundBrowser,
+  ImportPick,
+  ImportResult,
+  SiteSuggestion,
+  VaultImportReport,
+  VaultStatus,
+} from "./bindings.gen";
 import { holdDialog } from "./dialogs";
 import { keyOf } from "./keyLabel";
+import { PASSWORD_MANAGERS, bytesToBase64 } from "./pwImportMeta";
 import "./Welcome.css";
+
+const FEATURED_BROWSERS: { id: string; name: string }[] = [
+  { id: "chrome", name: "Chrome" },
+  { id: "safari", name: "Safari" },
+  { id: "firefox", name: "Firefox" },
+  { id: "edge", name: "Edge" },
+  { id: "brave", name: "Brave" },
+];
 
 const STEPS = ["Hadron", "Import", "Pinned sites", "Agent", "Shortcuts"];
 
@@ -82,6 +100,26 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
   const [importing, setImporting] = createSignal(false);
   const [imported, setImported] = createSignal<ImportResult | null>(null);
 
+  // ── 1b. Passwords → Axion ──
+  const [axion, setAxion] = createSignal<AxionStatus | null>(null);
+  const [vaultSt, setVaultSt] = createSignal<VaultStatus | null>(null);
+  const [pwManager, setPwManager] = createSignal("bitwarden");
+  const [pwFile, setPwFile] = createSignal<{ name: string; b64: string } | null>(null);
+  const [pwPassphrase, setPwPassphrase] = createSignal("");
+  const [vaultUnlockPw, setVaultUnlockPw] = createSignal("");
+  const [pwBusy, setPwBusy] = createSignal(false);
+  const [pwResult, setPwResult] = createSignal<{ text: string; err?: boolean } | null>(null);
+  let pwFileInput!: HTMLInputElement;
+
+  const refreshVaultState = () => {
+    void invoke<AxionStatus>("axion_status")
+      .then(setAxion)
+      .catch(() => setAxion(null));
+    void invoke<VaultStatus>("vault_status")
+      .then(setVaultSt)
+      .catch(() => setVaultSt(null));
+  };
+
   const scan = () => {
     setBrowsers(null);
     void invoke<FoundBrowser[]>("import_scan")
@@ -99,8 +137,80 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
       .catch(() => setBrowsers([]));
   };
 
+  const allBrowsers = createMemo<FoundBrowser[]>(() => {
+    const list = browsers() ?? [];
+    const byId = new Map(list.map((b) => [b.id, b]));
+    const ordered: FoundBrowser[] = FEATURED_BROWSERS.map(
+      (f) =>
+        byId.get(f.id) ?? {
+          id: f.id,
+          name: f.name,
+          state: "missing",
+          detail: "Not installed",
+          profiles: [],
+        },
+    );
+    for (const b of list) {
+      if (!FEATURED_BROWSERS.some((f) => f.id === b.id)) ordered.push(b);
+    }
+    return ordered;
+  });
   const readyBrowsers = createMemo(() => (browsers() ?? []).filter((b) => b.state === "ready"));
   const lockedBrowsers = createMemo(() => (browsers() ?? []).filter((b) => b.state === "locked"));
+  const selectedManagerObj = createMemo(
+    () => PASSWORD_MANAGERS.find((m) => m.id === pwManager()) ?? PASSWORD_MANAGERS[0]!,
+  );
+  const pwNeedsPassphrase = () => {
+    const n = pwFile()?.name ?? "";
+    return /\.(pgp|gpg|fluxvault)$/i.test(n);
+  };
+
+  const unlockForImport = async () => {
+    if (!vaultUnlockPw()) return;
+    setPwResult(null);
+    try {
+      await invoke("vault_unlock", { password: vaultUnlockPw() });
+      setVaultUnlockPw("");
+      refreshVaultState();
+    } catch (e) {
+      setPwResult({ text: String(e), err: true });
+    }
+  };
+
+  const handlePwFilePick = async (file: File | undefined) => {
+    if (!file) return;
+    setPwResult(null);
+    const b64 = bytesToBase64(await file.arrayBuffer());
+    setPwFile({ name: file.name, b64 });
+  };
+
+  const runPasswordImport = async () => {
+    const f = pwFile();
+    if (!f) return;
+    setPwBusy(true);
+    setPwResult(null);
+    try {
+      const rep = await invoke<VaultImportReport>("vault_import_passwords_data", {
+        filename: f.name,
+        contentBase64: f.b64,
+        passphrase: pwNeedsPassphrase() ? pwPassphrase() : null,
+      });
+      setPwFile(null);
+      setPwPassphrase("");
+      if (pwFileInput) pwFileInput.value = "";
+      refreshVaultState();
+      const target = rep.axion_connected
+        ? `synced to Axion ✓`
+        : "saved to Hadron Vault";
+      setPwResult({
+        text: `Imported ${plural(rep.imported, "login")} · ${target}.`,
+      });
+    } catch (e) {
+      setPwResult({ text: String(e), err: true });
+    } finally {
+      setPwBusy(false);
+    }
+  };
   const profileOf = (b: FoundBrowser) => b.profiles.find((p) => p.dir === picked()[b.id]);
   const chosen = createMemo(() => readyBrowsers().filter((b) => picked()[b.id]));
 
@@ -230,6 +340,7 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
 
   onMount(() => {
     scan();
+    refreshVaultState();
     loadSites();
     void invoke<string[]>("agent_models")
       .then(setModels)
@@ -325,32 +436,50 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                   </Show>
                 </p>
 
-                <Show when={readyBrowsers().length > 0}>
+                <Show when={browsers()}>
                   <div class="wl-seg-row">
                     <div class="wl-seg" role="group" aria-label="Browsers to import">
-                      <For each={readyBrowsers()}>
+                      <For each={allBrowsers()}>
                         {(b) => {
-                          const on = () => !!picked()[b.id];
+                          const isReady = () => b.state === "ready";
+                          const isLocked = () => b.state === "locked";
+                          const on = () => isReady() && !!picked()[b.id];
                           const p = () => profileOf(b) ?? b.profiles.find((x) => x.in_use) ?? b.profiles[0];
                           return (
                             <button
                               type="button"
-                              classList={{ "wl-seg-btn": true, on: on() }}
-                              aria-pressed={on()}
-                              disabled={!!imported()}
-                              onClick={() =>
+                              classList={{
+                                "wl-seg-btn": true,
+                                on: on(),
+                                "is-locked": isLocked(),
+                                "is-unavailable": !isReady() && !isLocked(),
+                              }}
+                              aria-pressed={isReady() ? on() : undefined}
+                              title={b.detail}
+                              disabled={!!imported() || (!isReady() && !isLocked())}
+                              onClick={() => {
+                                if (isLocked()) {
+                                  void invoke("import_open_disk_access").catch(() => {});
+                                  return;
+                                }
+                                if (!isReady()) return;
                                 setPicked((m) => {
                                   const nextPick = { ...m };
                                   if (nextPick[b.id]) delete nextPick[b.id];
                                   else if (p()) nextPick[b.id] = p()!.dir;
                                   return nextPick;
-                                })
-                              }
+                                });
+                              }}
                             >
                               <span>{b.name}</span>
                               <Show when={on()}>
                                 <span class="wl-seg-check" aria-hidden="true">
                                   ✓
+                                </span>
+                              </Show>
+                              <Show when={isLocked()}>
+                                <span class="wl-seg-lock" aria-hidden="true">
+                                  🔒
                                 </span>
                               </Show>
                             </button>
@@ -373,7 +502,9 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                       )}
                     </For>
                   </div>
+                </Show>
 
+                <Show when={readyBrowsers().length > 0}>
                   <ul class="wl-row-list">
                     <li>
                       <span class="wl-row-text">
@@ -501,7 +632,115 @@ const Welcome: Component<{ start: number; onClose: () => void }> = (props) => {
                   </div>
                 </Show>
 
-                <p class="wl-note">Passwords can be imported anytime from the Vault in flux://passwords.</p>
+                <div class="wl-pw-card">
+                  <div class="wl-pw-head">
+                    <span class="wl-section-label" style={{ margin: 0 }}>
+                      Passwords → Axion Vault
+                    </span>
+                    <span
+                      classList={{
+                        "wl-pw-badge": true,
+                        "is-live": !!axion()?.running && !axion()?.locked,
+                      }}
+                    >
+                      {axion()?.running
+                        ? axion()?.locked
+                          ? "⬡ Axion Locked"
+                          : "⬡ Axion Live · auto-sync"
+                        : "Hadron Vault"}
+                    </span>
+                  </div>
+
+                  <div class="wl-seg" role="group" aria-label="Password managers">
+                    <For each={PASSWORD_MANAGERS}>
+                      {(m) => (
+                        <button
+                          type="button"
+                          classList={{ "wl-seg-btn": true, on: pwManager() === m.id }}
+                          aria-pressed={pwManager() === m.id}
+                          onClick={() => {
+                            setPwManager(m.id);
+                            setPwResult(null);
+                          }}
+                        >
+                          <span>{m.name}</span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+
+                  <p class="wl-pw-tip">{selectedManagerObj().tip}</p>
+
+                  <Show when={vaultSt()?.locked}>
+                    <div class="wl-pw-row">
+                      <input
+                        type="password"
+                        class="wl-pw-input"
+                        placeholder={axion()?.running ? "Unlock Axion password…" : "Master password to unlock vault…"}
+                        value={vaultUnlockPw()}
+                        onInput={(e) => setVaultUnlockPw(e.currentTarget.value)}
+                        onKeyDown={(e) => e.key === "Enter" && void unlockForImport()}
+                      />
+                      <button
+                        type="button"
+                        class="wl-outline-btn"
+                        disabled={!vaultUnlockPw()}
+                        onClick={() => void unlockForImport()}
+                      >
+                        Unlock
+                      </button>
+                    </div>
+                  </Show>
+
+                  <div class="wl-pw-row">
+                    <input
+                      ref={pwFileInput}
+                      type="file"
+                      class="wl-sr"
+                      accept=".csv,.json,.zip,.pgp,.gpg,.fluxvault"
+                      aria-label="Choose password export file"
+                      onChange={(e) => void handlePwFilePick(e.currentTarget.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      class="wl-outline-btn"
+                      disabled={pwBusy()}
+                      onClick={() => pwFileInput?.click()}
+                    >
+                      {pwFile() ? `File: ${pwFile()!.name}` : "Choose export file…"}
+                    </button>
+                    <Show when={pwFile()}>
+                      <button
+                        type="button"
+                        class="wl-btn wl-primary"
+                        disabled={pwBusy() || !!vaultSt()?.locked}
+                        onClick={() => void runPasswordImport()}
+                      >
+                        {pwBusy() ? "Importing…" : axion()?.running ? "Import to Axion" : "Import to Vault"}
+                      </button>
+                    </Show>
+                  </div>
+
+                  <Show when={pwNeedsPassphrase()}>
+                    <div class="wl-pw-row">
+                      <input
+                        type="password"
+                        class="wl-pw-input"
+                        placeholder="Export passphrase (.pgp / .fluxvault)"
+                        value={pwPassphrase()}
+                        onInput={(e) => setPwPassphrase(e.currentTarget.value)}
+                      />
+                    </div>
+                  </Show>
+
+                  <Show when={pwResult()}>
+                    {(r) => (
+                      <p classList={{ "wl-note": true, "wl-failed": !!r().err }} role="status">
+                        {r().text}
+                      </p>
+                    )}
+                  </Show>
+                </div>
               </Match>
 
               <Match when={step() === 2}>

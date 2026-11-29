@@ -63,7 +63,8 @@ use crate::trackers::{TrackerEdge, TrackerGraph, TrackerNode};
 use crate::tui_apps::TuiApp;
 use crate::update::UpdateStatus;
 use crate::vault::{
-    CredentialMeta, FillChoice, VaultDiag, VaultFillRequest, VaultSavePrompt, VaultStatus,
+    CredentialMeta, FillChoice, VaultDiag, VaultFillRequest, VaultImportReport, VaultSavePrompt,
+    VaultStatus,
 };
 use crate::watch::{CloudWatchDefinition, WatchItem};
 use crate::xray::{TabXRay, XRayHost};
@@ -216,6 +217,7 @@ pub fn generate_ts() -> String {
         specta::ts::export::<FillChoice>(&c),
         specta::ts::export::<VaultFillRequest>(&c),
         specta::ts::export::<VaultDiag>(&c),
+        specta::ts::export::<VaultImportReport>(&c),
         specta::ts::export::<crate::axion::AxionStatus>(&c),
         specta::ts::export::<crate::axion::AxionTotp>(&c),
         specta::ts::export::<crate::axion::AxionSyncReport>(&c),

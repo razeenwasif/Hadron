@@ -397,6 +397,7 @@ export type VaultFillRequest = { tab: number; host: string; choices: FillChoice[
  * **chrome-only** — never in the fluxtab ACL, so a page can't ask it.
  */
 export type VaultDiag = { stage: string; detail: string; host: string; matches: number; page_reason: string }
+export type VaultImportReport = { imported: number; synced_to_axion: number; axion_connected: boolean }
 /**
  * Live status of the Axion sensitive-info vault companion.
  */

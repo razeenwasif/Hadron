@@ -8,6 +8,8 @@
  * (`vault_reveal`), never listed in bulk to the chrome.
  */
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
+import type { VaultImportReport } from "./bindings.gen";
 
 import { visibleInterval } from "./poll";
 import {
@@ -36,6 +38,7 @@ import {
   type VaultStatus,
 } from "./ipc";
 import { titleInternalTab } from "./store";
+import { PASSWORD_MANAGERS, bytesToBase64 } from "./pwImportMeta";
 import "./VaultPage.css";
 
 type Pane = "detail" | "add" | "import" | "export" | "security";
@@ -177,14 +180,43 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
     }
   };
   /** Formats whose import needs a passphrase: PGP (Proton) and Flux's own. */
-  const needsPass = () => /\.(pgp|gpg|fluxvault)$/i.test(impPath().trim());
+  const [impSource, setImpSource] = createSignal("bitwarden");
+  const [pickedFile, setPickedFile] = createSignal<{ name: string; b64: string } | null>(null);
+  let impFileEl!: HTMLInputElement;
+  const needsPass = () => /\.(pgp|gpg|fluxvault)$/i.test((pickedFile()?.name || impPath()).trim());
   const runImport = async () => {
+    const f = pickedFile();
+    if (f) {
+      try {
+        const rep = await invoke<VaultImportReport>("vault_import_passwords_data", {
+          filename: f.name,
+          contentBase64: f.b64,
+          passphrase: needsPass() ? impPass() : null,
+        });
+        setPickedFile(null);
+        setImpPass("");
+        if (impFileEl) impFileEl.value = "";
+        setMsg(
+          `Imported ${rep.imported} login${rep.imported === 1 ? "" : "s"}${
+            rep.axion_connected ? " · synced to Axion ✓" : ""
+          }`,
+        );
+        refresh();
+      } catch (e) {
+        setMsg(String(e));
+      }
+      return;
+    }
     if (!impPath().trim()) return;
     try {
       const n = await vaultImportProton(impPath().trim(), needsPass() ? impPass() : undefined);
       setImpPath("");
       setImpPass("");
-      setMsg(`Imported ${n} login${n === 1 ? "" : "s"}`);
+      setMsg(
+        `Imported ${n} login${n === 1 ? "" : "s"}${
+          axion()?.running && !axion()?.locked ? " · synced to Axion ✓" : ""
+        }`,
+      );
       refresh();
     } catch (e) {
       setMsg(String(e));
@@ -461,22 +493,72 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
             </Show>
 
             <Show when={pane() === "import"}>
-              <h3>Import passwords</h3>
+              <h3>Import passwords {axion()?.running ? "→ Axion" : ""}</h3>
+              <div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px", "margin-bottom": "10px" }}>
+                <For each={PASSWORD_MANAGERS}>
+                  {(src) => (
+                    <button
+                      type="button"
+                      classList={{ "vault-btn": true, primary: impSource() === src.id }}
+                      onClick={() => setImpSource(src.id)}
+                    >
+                      {src.name}
+                    </button>
+                  )}
+                </For>
+              </div>
               <p class="vault-hint">
-                Takes a <b>Hadron export</b> (<code>.fluxvault</code> — give its passphrase below),
-                <b>Proton Pass</b> (CSV, ZIP, PGP, JSON), <b>Chrome</b> (Settings → Passwords → Export,
-                CSV), or <b>Bitwarden</b> (unencrypted CSV/JSON). Give the file path; the format is
-                detected automatically. No live sync — re-import to refresh.
+                {PASSWORD_MANAGERS.find((s) => s.id === impSource())?.tip}{" "}
+                Formats supported: Bitwarden, Proton Pass, 1Password, Apple Passwords, LastPass,
+                Dashlane, KeePassXC, Browser CSV, and Hadron <code>.fluxvault</code>.
+                {axion()?.running && !axion()?.locked
+                  ? " Imported logins sync automatically to Axion."
+                  : ""}
               </p>
-              <label class="vault-field">
-                <span>File path</span>
+              <div class="vault-row" style={{ "margin-bottom": "8px" }}>
                 <input
-                  class="vault-input"
-                  placeholder="/path/to/export.csv (.fluxvault / .zip / .pgp / .json)"
-                  value={impPath()}
-                  onInput={(e) => setImpPath(e.currentTarget.value)}
+                  ref={impFileEl}
+                  type="file"
+                  accept=".csv,.json,.zip,.pgp,.gpg,.fluxvault"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const f = e.currentTarget.files?.[0];
+                    if (!f) return;
+                    setPickedFile({ name: f.name, b64: bytesToBase64(await f.arrayBuffer()) });
+                    setImpPath("");
+                  }}
                 />
-              </label>
+                <button
+                  type="button"
+                  class="vault-btn"
+                  onClick={() => impFileEl?.click()}
+                >
+                  {pickedFile() ? `Selected: ${pickedFile()!.name}` : "Choose export file…"}
+                </button>
+                <Show when={pickedFile()}>
+                  <button
+                    type="button"
+                    class="vault-btn"
+                    onClick={() => {
+                      setPickedFile(null);
+                      if (impFileEl) impFileEl.value = "";
+                    }}
+                  >
+                    Clear file
+                  </button>
+                </Show>
+              </div>
+              <Show when={!pickedFile()}>
+                <label class="vault-field">
+                  <span>Or paste file path</span>
+                  <input
+                    class="vault-input"
+                    placeholder="/path/to/export.csv (.fluxvault / .zip / .pgp / .json)"
+                    value={impPath()}
+                    onInput={(e) => setImpPath(e.currentTarget.value)}
+                  />
+                </label>
+              </Show>
               <Show when={needsPass()}>
                 <label class="vault-field">
                   <span>Passphrase</span>
@@ -491,7 +573,7 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
               <div class="vault-row">
                 <button
                   class="vault-btn primary"
-                  disabled={!impPath().trim()}
+                  disabled={!pickedFile() && !impPath().trim()}
                   onClick={() => void runImport()}
                 >
                   Import

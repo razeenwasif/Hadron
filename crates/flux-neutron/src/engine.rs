@@ -1300,8 +1300,24 @@ impl NeutronEngine {
         let ParsedLocation::Local(dest_dir) = parse_location(dest)? else {
             return Err(NeutronError::Invalid("destination must be a local folder".into()));
         };
-        let srcs: Vec<PathBuf> = paths.iter().map(|s| expand_local(s)).collect();
-        transfer(&srcs, &dest_dir, Transfer::Copy, 0).map_err(NeutronError::Shell)?;
+        if !dest_dir.is_dir() {
+            return Err(NeutronError::Invalid("destination folder does not exist".into()));
+        }
+        let mut direct: Vec<PathBuf> = Vec::new();
+        for raw in paths {
+            let src = expand_local(raw);
+            let Some(name) = src.file_name() else { continue };
+            let target = dest_dir.join(name);
+            if target.exists() || src == target {
+                let dedup = next_copy_path(&dest_dir, &src);
+                copy_entry_recursive(&src, &dedup)?;
+            } else {
+                direct.push(src);
+            }
+        }
+        if !direct.is_empty() {
+            transfer(&direct, &dest_dir, Transfer::Copy, 0).map_err(NeutronError::Shell)?;
+        }
         self.walk_cache.lock().clear();
         Ok(())
     }
@@ -1310,9 +1326,32 @@ impl NeutronEngine {
         let ParsedLocation::Local(dest_dir) = parse_location(dest)? else {
             return Err(NeutronError::Invalid("destination must be a local folder".into()));
         };
-        let srcs: Vec<PathBuf> = paths.iter().map(|s| expand_local(s)).collect();
-        transfer(&srcs, &dest_dir, Transfer::Move, 0).map_err(NeutronError::Shell)?;
+        if !dest_dir.is_dir() {
+            return Err(NeutronError::Invalid("destination folder does not exist".into()));
+        }
+        let dest_canon = fs::canonicalize(&dest_dir).unwrap_or_else(|_| dest_dir.clone());
+        let mut filtered: Vec<PathBuf> = Vec::new();
+        for raw in paths {
+            let src = expand_local(raw);
+            let src_canon = fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
+            if src.is_dir() && (dest_canon == src_canon || dest_canon.starts_with(&src_canon)) {
+                return Err(NeutronError::Invalid(
+                    "Cannot move a folder into itself".into(),
+                ));
+            }
+            if src.parent().map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+                == Some(dest_canon.clone())
+            {
+                continue;
+            }
+            filtered.push(src);
+        }
+        if filtered.is_empty() {
+            return Ok(());
+        }
+        transfer(&filtered, &dest_dir, Transfer::Move, 0).map_err(NeutronError::Shell)?;
         self.walk_cache.lock().clear();
+        self.vcs_cache.lock().clear();
         Ok(())
     }
 
@@ -2414,5 +2453,103 @@ fn image_mime(ext: &str) -> Option<&'static str> {
         "ico" => Some("image/x-icon"),
         "svg" => Some("image/svg+xml"),
         _ => None,
+    }
+}
+
+fn next_copy_path(dest_dir: &Path, src: &Path) -> PathBuf {
+    let file_name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "item".to_string());
+    let (stem, ext) = if src.is_dir() {
+        (file_name, None)
+    } else {
+        match file_name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() && !e.is_empty() => (s.to_string(), Some(e.to_string())),
+            _ => (file_name, None),
+        }
+    };
+    for n in 1usize.. {
+        let candidate_name = match (n, &ext) {
+            (1, Some(e)) => format!("{stem} copy.{e}"),
+            (1, None) => format!("{stem} copy"),
+            (k, Some(e)) => format!("{stem} copy {k}.{e}"),
+            (k, None) => format!("{stem} copy {k}"),
+        };
+        let cand = dest_dir.join(candidate_name);
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    dest_dir.join("copy")
+}
+
+fn copy_entry_recursive(src: &Path, dst: &Path) -> Result<(), NeutronError> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            copy_entry_recursive(&child_src, &child_dst)?;
+        }
+    } else {
+        fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "flux-neutron-{name}-{}-{}",
+            std::process::id(),
+            to_millis(Ok(std::time::SystemTime::now()))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_items_deduplicates_when_pasting_into_same_directory() {
+        let dir = tmp_dir("copy-dedup");
+        let file = dir.join("notes.txt");
+        fs::write(&file, "hello").unwrap();
+        let sub = dir.join("folder");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("inner.txt"), "world").unwrap();
+
+        let eng = NeutronEngine::new();
+        let dir_s = dir.to_string_lossy().to_string();
+        eng.copy_items(&[file.to_string_lossy().to_string()], &dir_s)
+            .unwrap();
+        assert!(dir.join("notes copy.txt").is_file());
+        eng.copy_items(&[file.to_string_lossy().to_string()], &dir_s)
+            .unwrap();
+        assert!(dir.join("notes copy 2.txt").is_file());
+
+        eng.copy_items(&[sub.to_string_lossy().to_string()], &dir_s)
+            .unwrap();
+        assert!(dir.join("folder copy").join("inner.txt").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_items_rejects_self_or_descendant_drop() {
+        let dir = tmp_dir("move-self");
+        let parent = dir.join("parent");
+        let child = parent.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let eng = NeutronEngine::new();
+        let parent_s = parent.to_string_lossy().to_string();
+        let child_s = child.to_string_lossy().to_string();
+        assert!(eng.move_items(&[parent_s.clone()], &parent_s).is_err());
+        assert!(eng.move_items(&[parent_s], &child_s).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

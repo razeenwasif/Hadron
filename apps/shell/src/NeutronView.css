@@ -2184,3 +2184,18 @@
 .nv-tensor-card {
   color: var(--nv-tint-code, #34d399);
 }
+
+.nv-dragging {
+  opacity: 0.45;
+}
+
+.nv-drop-target {
+  outline: 1.5px solid var(--nv-accent);
+  outline-offset: -2px;
+  background: var(--nv-selection) !important;
+}
+
+.nv-scroll.nv-drop-target {
+  outline-offset: -4px;
+  background: rgba(147, 197, 253, 0.04) !important;
+}
