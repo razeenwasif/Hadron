@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -85,17 +86,76 @@ pub struct ScribeLinkPage {
     pub links: Vec<String>,
 }
 
-pub fn notebooks_root() -> PathBuf {
-    if let Ok(custom) = std::env::var("HADRON_SCRIBE_NOTEBOOKS") {
-        let p = custom.trim();
-        if !p.is_empty() {
-            return PathBuf::from(p);
+fn expand_tilde(path: &str, home: &Path) -> PathBuf {
+    let trimmed = path.trim();
+    if trimmed == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        return home.join(rest);
+    }
+    PathBuf::from(trimmed)
+}
+
+fn extract_workspace_from_settings_json(raw: &str, home: &Path) -> Option<PathBuf> {
+    let v = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    for key in ["workspaceRoot", "notebooksRoot"] {
+        if let Some(p) = v.get(key).and_then(|x| x.as_str()) {
+            let expanded = expand_tilde(p, home);
+            if !expanded.as_os_str().is_empty() && expanded.is_dir() {
+                return Some(expanded);
+            }
         }
     }
+    None
+}
+
+pub fn notebooks_root() -> PathBuf {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
+    if let Ok(custom) = std::env::var("HADRON_SCRIBE_NOTEBOOKS") {
+        let p = custom.trim();
+        if !p.is_empty() {
+            return expand_tilde(p, &home);
+        }
+    }
+    let mut settings_paths = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        settings_paths.push(
+            home.join("Library")
+                .join("Application Support")
+                .join("Scribe")
+                .join("settings.json"),
+        );
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            settings_paths.push(PathBuf::from(appdata).join("Scribe").join("settings.json"));
+        }
+    }
+    settings_paths.push(home.join(".config").join("scribe").join("settings.json"));
+    for cfg in settings_paths {
+        if let Ok(raw) = fs::read_to_string(&cfg) {
+            if let Some(found) = extract_workspace_from_settings_json(&raw, &home) {
+                return found;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let icloud = home
+            .join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs")
+            .join("Scribe Notebooks");
+        if icloud.is_dir() {
+            return icloud;
+        }
+    }
     home.join("Documents").join("Scribe Notebooks")
 }
 
@@ -169,6 +229,148 @@ fn extract_wikilinks(text: &str) -> Vec<String> {
         rest = &after[end + 2..];
     }
     out
+}
+
+fn is_icloud_dataless(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000;
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            return (meta.st_flags() & SF_DATALESS) != 0;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+    }
+    false
+}
+
+#[derive(Deserialize)]
+struct ScribeTextEntry {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default, rename = "plainText")]
+    plain_text: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    markdown: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    latex: Option<String>,
+}
+
+impl ScribeTextEntry {
+    fn collect_into(&self, out: &mut Vec<String>) {
+        for field in [
+            &self.text,
+            &self.plain_text,
+            &self.body,
+            &self.markdown,
+            &self.content,
+            &self.latex,
+        ] {
+            if let Some(s) = field.as_deref() {
+                let t = s.trim();
+                if !t.is_empty() && !out.iter().any(|e| e == t) {
+                    out.push(t.to_string());
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ScribePageFast {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default, rename = "plainText")]
+    plain_text: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    markdown: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default, rename = "textBoxes")]
+    text_boxes: Vec<ScribeTextEntry>,
+    #[serde(default, rename = "latexBlocks")]
+    latex_blocks: Vec<ScribeTextEntry>,
+}
+
+fn parse_scribe_page_summary(path: &Path, notebook: &str, section: &str) -> Option<ScribePageSummary> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Untitled")
+        .to_string();
+    let modified = modified_epoch_secs(path);
+    if is_icloud_dataless(path) {
+        return Some(ScribePageSummary {
+            id: stem.clone(),
+            title: stem,
+            path: path.to_string_lossy().into_owned(),
+            notebook: notebook.to_string(),
+            section: section.to_string(),
+            modified,
+            preview: "In iCloud Drive (click to open)".into(),
+            links: Vec::new(),
+        });
+    }
+    let bytes = fs::read(path).ok()?;
+    let fast: ScribePageFast = serde_json::from_slice(&bytes).ok()?;
+    let title = fast
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&stem)
+        .to_string();
+    let id = fast
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&stem)
+        .to_string();
+
+    let mut blocks = Vec::new();
+    for top in [&fast.text, &fast.plain_text, &fast.body, &fast.markdown, &fast.content] {
+        if let Some(s) = top.as_deref() {
+            let t = s.trim();
+            if !t.is_empty() && !blocks.iter().any(|e| e == t) {
+                blocks.push(t.to_string());
+            }
+        }
+    }
+    for entry in fast.text_boxes.iter().chain(fast.latex_blocks.iter()) {
+        entry.collect_into(&mut blocks);
+    }
+
+    let joined = blocks.join("\n");
+    let links = extract_wikilinks(&joined);
+    let preview = blocks
+        .first()
+        .map(|s| s.chars().take(120).collect::<String>())
+        .unwrap_or_default();
+
+    Some(ScribePageSummary {
+        id,
+        title,
+        path: path.to_string_lossy().into_owned(),
+        notebook: notebook.to_string(),
+        section: section.to_string(),
+        modified,
+        preview,
+        links,
+    })
 }
 
 fn parse_scribe_page(path: &Path, notebook: &str, section: &str) -> Option<(ScribePageSummary, Vec<String>, usize, usize)> {
@@ -288,12 +490,10 @@ pub fn scan_notebooks(root: &Path) -> Vec<ScribeNotebookSummary> {
                 .collect();
             page_files.sort();
 
-            let mut pages = Vec::new();
-            for pf in page_files {
-                if let Some((summary, _, _, _)) = parse_scribe_page(&pf, &nb_name, &sec_name) {
-                    pages.push(summary);
-                }
-            }
+            let pages: Vec<ScribePageSummary> = page_files
+                .into_par_iter()
+                .filter_map(|pf| parse_scribe_page_summary(&pf, &nb_name, &sec_name))
+                .collect();
             sections.push(ScribeSectionSummary {
                 name: sec_name,
                 path: sec_dir.to_string_lossy().into_owned(),
@@ -319,14 +519,25 @@ pub fn search_notebooks_disk(root: &Path, query: &str) -> Vec<ScribeSearchHit> {
                 let title_hit = q.is_empty() || page.title.to_ascii_lowercase().contains(&q);
                 let mut snippet = page.preview.clone();
                 let mut body_hit = false;
-                if !q.is_empty() {
-                    if let Some((_, blocks, _, _)) = parse_scribe_page(&p, &nb.name, &sec.name) {
-                        if let Some(m) = blocks
-                            .iter()
-                            .find(|b| b.to_ascii_lowercase().contains(&q))
-                        {
-                            body_hit = true;
-                            snippet = m.chars().take(120).collect();
+                if !q.is_empty() && !title_hit && !is_icloud_dataless(&p) {
+                    if let Ok(bytes) = fs::read(&p) {
+                        if let Ok(fast) = serde_json::from_slice::<ScribePageFast>(&bytes) {
+                            let mut blocks = Vec::new();
+                            for top in [&fast.text, &fast.plain_text, &fast.body, &fast.markdown, &fast.content] {
+                                if let Some(s) = top.as_deref() {
+                                    let t = s.trim();
+                                    if !t.is_empty() {
+                                        blocks.push(t.to_string());
+                                    }
+                                }
+                            }
+                            for entry in fast.text_boxes.iter().chain(fast.latex_blocks.iter()) {
+                                entry.collect_into(&mut blocks);
+                            }
+                            if let Some(m) = blocks.iter().find(|b| b.to_ascii_lowercase().contains(&q)) {
+                                body_hit = true;
+                                snippet = m.chars().take(120).collect();
+                            }
                         }
                     }
                 }
@@ -1032,5 +1243,28 @@ mod tests {
         assert_eq!(preview.links, vec!["Spring Notes"]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_workspace_from_settings_json() {
+        let base = std::env::temp_dir().join(format!("flux-scribe-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("Scribe Notebooks");
+        fs::create_dir_all(&root).unwrap();
+
+        let json = serde_json::json!({
+            "workspaceRoot": root.to_string_lossy(),
+            "darkMode": true
+        })
+        .to_string();
+        assert_eq!(extract_workspace_from_settings_json(&json, &base), Some(root.clone()));
+
+        let rel_json = serde_json::json!({
+            "workspaceRoot": "~/Scribe Notebooks"
+        })
+        .to_string();
+        assert_eq!(extract_workspace_from_settings_json(&rel_json, &base), Some(root.clone()));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

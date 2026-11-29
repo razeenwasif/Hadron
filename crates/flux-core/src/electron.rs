@@ -143,34 +143,103 @@ fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-/// Resolve the active Onyx/Electron vault root:
-/// 1. `~/.config/onyx/desktop.json` (`lastVault` or `vault`)
-/// 2. `~/.config/onyx/config.toml` (`last_vault`) via `crate::kb::onyx_vault(None)`
-/// 3. `~/OnyxVault`
-pub fn discover_vault_root() -> Option<PathBuf> {
-    let home = home_dir();
-    let desktop_cfg = home.join(".config").join("onyx").join("desktop.json");
-    if let Ok(raw) = fs::read_to_string(&desktop_cfg) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            for key in ["lastVault", "vault"] {
-                if let Some(p) = v.get(key).and_then(|x| x.as_str()) {
-                    let expanded = expand_tilde(p);
-                    if !expanded.as_os_str().is_empty() && expanded.is_dir() {
-                        return Some(expanded);
-                    }
+fn onyx_config_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(home.join("Library").join("Application Support").join("onyx"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("onyx"));
+        }
+    }
+    dirs.push(home.join(".config").join("onyx"));
+    dirs
+}
+
+fn extract_vault_from_desktop_json(raw: &str) -> Option<PathBuf> {
+    let v = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    for key in ["lastVault", "vault"] {
+        if let Some(p) = v.get(key).and_then(|x| x.as_str()) {
+            let expanded = expand_tilde(p);
+            if !expanded.as_os_str().is_empty() && expanded.is_dir() {
+                return Some(expanded);
+            }
+        }
+    }
+    if let Some(p) = v.get("session").and_then(|s| s.get("vault")).and_then(|x| x.as_str()) {
+        let expanded = expand_tilde(p);
+        if !expanded.as_os_str().is_empty() && expanded.is_dir() {
+            return Some(expanded);
+        }
+    }
+    if let Some(arr) = v.get("recentVaults").and_then(|x| x.as_array()) {
+        for item in arr {
+            if let Some(p) = item.as_str() {
+                let expanded = expand_tilde(p);
+                if !expanded.as_os_str().is_empty() && expanded.is_dir() {
+                    return Some(expanded);
                 }
             }
         }
     }
+    None
+}
+
+/// Resolve the active Onyx/Electron vault root:
+/// 1. `HADRON_ELECTRON_VAULT` / `FLUX_ONYX_VAULT` env overrides (if directory exists)
+/// 2. Platform `desktop.json` (`~/Library/Application Support/onyx/desktop.json` on macOS,
+///    `%APPDATA%/onyx/desktop.json` on Windows, `~/.config/onyx/desktop.json`)
+/// 3. `config.toml` (`last_vault`) via `crate::kb::onyx_vault(None)` (if directory exists)
+/// 4. macOS iCloud Drive `~/Library/Mobile Documents/com~apple~CloudDocs/OnyxVault`
+/// 5. Fallback `~/OnyxVault`
+pub fn discover_vault_root() -> Option<PathBuf> {
+    for env_key in ["HADRON_ELECTRON_VAULT", "FLUX_ONYX_VAULT"] {
+        if let Ok(raw) = std::env::var(env_key) {
+            let expanded = expand_tilde(&raw);
+            if !expanded.as_os_str().is_empty() && expanded.is_dir() {
+                return Some(expanded);
+            }
+        }
+    }
+    let home = home_dir();
+    for dir in onyx_config_dirs(&home) {
+        let desktop_cfg = dir.join("desktop.json");
+        if let Ok(raw) = fs::read_to_string(&desktop_cfg) {
+            if let Some(found) = extract_vault_from_desktop_json(&raw) {
+                return Some(found);
+            }
+        }
+    }
     if let Some(p) = crate::kb::onyx_vault(None) {
-        return Some(p);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let icloud = home
+            .join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs")
+            .join("OnyxVault");
+        if icloud.is_dir() {
+            return Some(icloud);
+        }
     }
     Some(home.join("OnyxVault"))
 }
 
 fn save_desktop_vault_pref(root: &Path) {
     let home = home_dir();
-    let cfg_path = home.join(".config").join("onyx").join("desktop.json");
+    let dirs = onyx_config_dirs(&home);
+    let cfg_path = dirs
+        .iter()
+        .map(|d| d.join("desktop.json"))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| dirs[0].join("desktop.json"));
     if let Some(parent) = cfg_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -179,8 +248,20 @@ fn save_desktop_vault_pref(root: &Path) {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    let s = serde_json::Value::String(root.to_string_lossy().into_owned());
-    obj.insert("lastVault".into(), s);
+    let root_str = root.to_string_lossy().into_owned();
+    obj.insert("lastVault".into(), serde_json::Value::String(root_str.clone()));
+    let mut recents: Vec<serde_json::Value> = vec![serde_json::Value::String(root_str.clone())];
+    if let Some(existing) = obj.get("recentVaults").and_then(|v| v.as_array()) {
+        for item in existing {
+            if let Some(s) = item.as_str() {
+                if s != root_str {
+                    recents.push(serde_json::Value::String(s.to_string()));
+                }
+            }
+        }
+    }
+    recents.truncate(10);
+    obj.insert("recentVaults".into(), serde_json::Value::Array(recents));
     if let Ok(bytes) = serde_json::to_vec_pretty(&serde_json::Value::Object(obj)) {
         let _ = fs::write(&cfg_path, bytes);
     }
@@ -1254,5 +1335,37 @@ mod tests {
         assert!(updated_alpha.contains("[[Gamma]]"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_vault_from_desktop_json_with_fallbacks() {
+        let base = std::env::temp_dir().join(format!("flux-electron-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let primary = base.join("primary");
+        let recent = base.join("recent");
+        fs::create_dir_all(&primary).unwrap();
+        fs::create_dir_all(&recent).unwrap();
+
+        let json_primary = serde_json::json!({
+            "lastVault": primary.to_string_lossy(),
+            "recentVaults": [recent.to_string_lossy()]
+        })
+        .to_string();
+        assert_eq!(extract_vault_from_desktop_json(&json_primary), Some(primary.clone()));
+
+        let missing = base.join("does-not-exist");
+        let json_recent = serde_json::json!({
+            "lastVault": missing.to_string_lossy(),
+            "recentVaults": [recent.to_string_lossy()]
+        })
+        .to_string();
+        assert_eq!(extract_vault_from_desktop_json(&json_recent), Some(recent.clone()));
+
+        assert_eq!(
+            expand_tilde("~/OnyxVault"),
+            home_dir().join("OnyxVault")
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
