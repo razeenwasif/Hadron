@@ -15,6 +15,10 @@ fn main() {
             flux_core::mcp::serve_stdio();
             std::process::exit(0);
         }
+        #[cfg(desktop)]
+        if name == "--headless" {
+            std::process::exit(flux_core::headless::run_cli(std::env::args().skip(2)));
+        }
         if let Some((out, code)) = flux_core::cli::context_command(&name) {
             println!("{out}");
             std::process::exit(code);

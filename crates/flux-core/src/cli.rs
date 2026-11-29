@@ -88,6 +88,7 @@ FLAGS:
     -t, --terminal    open a terminal tab on launch
     --ask [QUESTION]  ask your notes, answer over the page (no question: listen)
     --mcp             run the stdio JSON-RPC 2.0 MCP server (headless)
+    --headless        run the true offscreen WKWebView automation daemon (macOS)
     -h, --help        print this help
     -V, --version     print version
 

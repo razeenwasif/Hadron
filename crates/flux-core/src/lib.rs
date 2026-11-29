@@ -43,6 +43,8 @@ pub mod focus;
 pub mod formhelp;
 pub mod framing;
 pub mod fsroots;
+#[cfg(desktop)]
+pub mod headless;
 pub mod hibernate;
 #[cfg(test)]
 pub(crate) mod hostile;
