@@ -304,7 +304,17 @@ pub mod tools {
     use tauri::{AppHandle, Emitter, Manager};
 
     /// What Baryon (formerly Fairy) may ask for. Anything else is refused before the panel sees it.
-    pub const TOOLS: &[&str] = &["tabs", "read", "open", "click", "type", "annotate", "restyle"];
+    pub const TOOLS: &[&str] = &[
+        "tabs",
+        "read",
+        "open",
+        "click",
+        "type",
+        "annotate",
+        "restyle",
+        "workspaces",
+        "set_workspace_icon",
+    ];
     /// A commit waits for your answer on its card.
     const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 
@@ -525,6 +535,18 @@ pub fn fairy_tool_result(call: u64, result: Option<serde_json::Value>, error: Op
     );
     #[cfg(not(target_os = "macos"))]
     let _ = (call, result, error);
+}
+
+/// Whether Baryon/Fairy is running or installed locally (cheap readiness check).
+pub fn is_available() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        link::connect(false).is_ok() || link::installed()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 /// Is Fairy here, and running?

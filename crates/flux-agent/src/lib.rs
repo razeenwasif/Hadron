@@ -1844,7 +1844,7 @@ fn parse_tasks(raw: &str) -> Vec<String> {
 }
 
 /// Strip markdown code fences and `<style>` wrappers an LLM may add around CSS.
-fn strip_css(raw: &str) -> String {
+pub fn strip_css(raw: &str) -> String {
     let mut s = raw.trim();
     // Pull out the body of a ``` fenced block if present.
     if let Some(start) = s.find("```") {

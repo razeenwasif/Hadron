@@ -865,6 +865,25 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       }
       return Promise.resolve(undefined as T);
     }
+    case "workspace_set_icon": {
+      const w = mockWorkspaces.find((x) => x.id === args?.id) as
+        | ((typeof mockWorkspaces)[number] & { icon?: string | null })
+        | undefined;
+      if (!w) return Promise.reject(new Error("workspace not found"));
+      const raw = args?.icon == null ? null : String(args.icon).trim() || null;
+      w.icon = raw;
+      return Promise.resolve(raw as T);
+    }
+    case "workspace_generate_icon": {
+      const w = mockWorkspaces.find((x) => x.id === args?.id) as
+        | ((typeof mockWorkspaces)[number] & { icon?: string | null })
+        | undefined;
+      if (!w) return Promise.reject(new Error("workspace not found"));
+      const hex = `#${(w.color >>> 0).toString(16).padStart(6, "0").slice(-6)}`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 20 8 20 16 12 21 4 16 4 8 12 3"/><circle cx="12" cy="12" r="3" fill="${hex}"/></svg>`;
+      w.icon = svg;
+      return Promise.resolve(svg as T);
+    }
     case "workspace_delete": {
       const id = Number(args?.id);
       const closed = tabs.filter((t) => t.workspace === id).map((t) => t.id);

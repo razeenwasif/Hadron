@@ -1372,6 +1372,8 @@ pub fn run(intent: cli::LaunchIntent) {
             commands::workspace_create,
             commands::workspace_update,
             commands::workspace_set_context,
+            commands::workspace_set_icon,
+            commands::workspace_generate_icon,
             commands::workspace_delete,
             commands::panels_list,
             commands::panel_add,

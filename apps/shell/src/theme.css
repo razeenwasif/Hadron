@@ -2432,6 +2432,18 @@ body.resizing .panel-edge-resize::after {
   border-radius: 50%;
   cursor: pointer;
 }
+.ws-icon-svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  object-fit: contain;
+  display: inline-block;
+}
+.ws-icon-glyph {
+  font-size: 12px;
+  line-height: 1;
+  flex: none;
+}
 .ws-name {
   overflow: hidden;
   text-overflow: ellipsis;

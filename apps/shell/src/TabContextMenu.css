@@ -1,0 +1,160 @@
+/* Redesigned collapsible tab & group context menu (lazy-loaded). */
+
+.tab-ctx.tab-ctx-rich {
+  min-width: 248px;
+  max-width: 284px;
+  padding: 6px;
+  gap: 3px;
+}
+
+.tab-ctx-head {
+  padding: 5px 8px 6px;
+  border-bottom: 1px solid var(--glass-rim-soft);
+  margin-bottom: 2px;
+}
+
+.tab-ctx-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--flux-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-ctx-sub {
+  font-size: 10.5px;
+  color: var(--flux-text-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.tab-ctx-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.tab-ctx-quick .tab-ctx-pill {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-rim-soft);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.tab-ctx-quick .tab-ctx-pill:hover {
+  background: var(--flux-surface-2);
+}
+
+.tab-ctx-acc-trigger {
+  width: 100%;
+  justify-content: space-between !important;
+  padding: 6px 8px !important;
+  font-weight: 500;
+}
+
+.tab-ctx-acc-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tab-ctx-acc-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--flux-text-mute);
+}
+
+.tab-ctx-count {
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--flux-text-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-ctx-chev {
+  font-size: 10px;
+  transition: transform 0.14s ease;
+}
+
+.tab-ctx-chev.open {
+  transform: rotate(90deg);
+}
+
+.tab-ctx-acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 0 4px 6px;
+  border-left: 1.5px solid var(--glass-rim-soft);
+  margin: 1px 0 3px 8px;
+}
+
+.tab-ctx-filter {
+  width: calc(100% - 4px);
+  margin: 2px 2px 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--glass-rim-soft);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--flux-text);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.tab-ctx-filter:focus {
+  border-color: var(--flux-teal);
+}
+
+.tab-ctx-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 176px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.tab-ctx-scroll button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.tab-ctx-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-ctx-active-mark {
+  font-size: 10.5px;
+  color: var(--flux-teal);
+  flex: none;
+}
+
+.tab-ctx-empty {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--flux-text-mute);
+}
+
+.tab-ctx-danger {
+  color: var(--flux-warn) !important;
+}

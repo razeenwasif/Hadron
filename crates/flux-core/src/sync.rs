@@ -970,6 +970,7 @@ mod tests {
                 tachyon_host: Some("gpu-box".into()),
                 tachyon_session: Some("train".into()),
                 neutron_root: Some("/data/exp".into()),
+                icon: None,
             }],
             boosts: vec![crate::boosts::Boost {
                 id: 1,

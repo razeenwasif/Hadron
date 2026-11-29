@@ -379,6 +379,10 @@ export const workspaceCreate = (name: string, color: number) =>
   invoke<number>("workspace_create", { name, color });
 export const workspaceUpdate = (id: number, patch: { name?: string; color?: number }) =>
   invoke<void>("workspace_update", { id, name: patch.name ?? null, color: patch.color ?? null });
+export const workspaceSetIcon = (id: number, icon: string | null) =>
+  invoke<string | null>("workspace_set_icon", { id, icon });
+export const workspaceGenerateIcon = (id: number, prompt?: string) =>
+  invoke<string>("workspace_generate_icon", { id, prompt: prompt?.trim() || null });
 /** Delete a workspace + its tabs; returns the closed tab ids. */
 export const workspaceDelete = (id: number) => invoke<number[]>("workspace_delete", { id });
 // ─── Web panels (BACKLOG #48) — WebPanel type from bindings.gen ───────────────

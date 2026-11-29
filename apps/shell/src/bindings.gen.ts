@@ -23,7 +23,7 @@ export type ShellSnapshot = { tabs: TabMeta[]; active_tab: number | null; groups
  * active workspace's tabs hold live webviews — inactive ones are pure metadata
  * (kilobytes), so switching is cheap.
  */
-export type Workspace = { id: number; name: string; color: number; tachyon_host?: string | null; tachyon_session?: string | null; neutron_root?: string | null }
+export type Workspace = { id: number; name: string; color: number; tachyon_host?: string | null; tachyon_session?: string | null; neutron_root?: string | null; icon?: string | null }
 /**
  * A manual, user-controlled tab group (BACKLOG #56) — named, colored,
  * collapsible. Distinct from the auto semantic `cluster`, though "group by

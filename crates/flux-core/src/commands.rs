@@ -454,6 +454,61 @@ pub fn workspace_set_context(
     state.persist();
 }
 
+#[tauri::command]
+pub fn workspace_set_icon(
+    state: State<'_, FluxState>,
+    id: u32,
+    icon: Option<String>,
+) -> Result<Option<String>, String> {
+    let saved = state.workspace_set_icon(id, icon)?;
+    state.persist();
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn workspace_generate_icon(
+    app: AppHandle,
+    state: State<'_, FluxState>,
+    id: u32,
+    prompt: Option<String>,
+) -> Result<String, String> {
+    let ws = state
+        .workspaces_list()
+        .into_iter()
+        .find(|w| w.id == id)
+        .ok_or_else(|| "workspace not found".to_string())?;
+    let hex_color = format!("#{:06x}", ws.color & 0x00ff_ffff);
+    let user_detail = prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!(" Custom design cue from user: \"{s}\"."))
+        .unwrap_or_default();
+    let ai_prompt = format!(
+        "Design a minimalist, crisp geometric 24x24 SVG icon for a browser workspace named \"{}\".\
+         {user_detail} Requirements:\n\
+         - Output ONLY raw <svg>...</svg> markup (no prose, no markdown fences).\n\
+         - Include xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\".\n\
+         - Use clean vector primitives (<path>, <circle>, <rect>, <polygon>, <line>) recognizable at 14px-18px.\n\
+         - Style with stroke=\"{hex_color}\" or fill=\"{hex_color}\" and subtle accents; avoid tiny details or <text>.\n\
+         - Never include <script>, event attributes, foreignObject, or external URLs.",
+        ws.name.replace('"', "")
+    );
+    let app_clone = app.clone();
+    let raw = tauri::async_runtime::spawn_blocking(move || {
+        crate::agent_bridge::complete_prompt(&app_clone, &ai_prompt, None)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let saved = state.workspace_set_icon(id, Some(raw))?;
+    let Some(icon) = saved.filter(|s| !s.trim().is_empty()) else {
+        return Err("the AI returned an empty workspace icon".into());
+    };
+    state.persist();
+    Ok(icon)
+}
+
 /// Delete a workspace + its tabs; returns the closed tab ids (so the shell tears
 /// down their webviews).
 #[tauri::command]

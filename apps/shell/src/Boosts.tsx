@@ -314,7 +314,7 @@ const Boosts: Component<{ initialOpen?: boolean }> = (props) => {
                 {busy()
                   ? "✨ Saving…"
                   : mode() === "ai"
-                    ? "✨ Apply (the agent writes the CSS)"
+                    ? "✨ Apply with AI"
                     : "✨ Apply CSS"}
               </button>
               <Show when={error()}>

@@ -131,13 +131,16 @@ import {
   filesPanelOpen,
   fluxStateSnapshot,
   focusedAppId,
+  generateWorkspaceIcon,
   openTab,
   pendingAsk,
   pendingLens,
   setAgentMenuOpen,
   setPendingAsk,
   setPendingLens,
+  setWorkspaceIcon,
   tabs,
+  workspaces,
 } from "./store";
 import { FLUX_APPS } from "./apps";
 import { APP_GUIDES } from "./appGuides";
@@ -2332,6 +2335,9 @@ const AgentPanel: Component = () => {
           },
           showRestyle: (draft, summary) =>
             pushBeforeAsk({ role: "assistant", text: "", restyle: draft, restyleSummary: summary }),
+          workspaces,
+          activeWorkspace,
+          setWorkspaceIcon,
         }),
       );
       await fairyTools;
@@ -2403,6 +2409,80 @@ const AgentPanel: Component = () => {
         setPrompt("");
         setFeed((f) => [...f, { role: "user", text: p }]);
         void planNote(note[1].trim(), true);
+        return;
+      }
+      // Workspace custom icon intent ("/ws-icon ...", "create a custom icon for my Research workspace", etc.)
+      const wsIconSlash = p.match(/^\/(?:ws-icon|workspace-icon|icon)(?:\s+([\s\S]+))?$/i);
+      const isQuestion = /^\s*(?:what|why|how|where|when|who|is|are|does)\b/i.test(p);
+      const mentionsWsIcon =
+        /\b(?:workspace|workspaces|space|spaces)\b[\s\S]*\bicons?\b|\bicons?\b[\s\S]*\b(?:workspace|workspaces|space|spaces)\b/i.test(
+          p,
+        );
+      const isWsIconAction =
+        /\b(?:create|make|generate|design|draw|give|set|change|update|customi[sz]e|add|clear|remove|reset|delete)\b/i.test(
+          p,
+        );
+      if (wsIconSlash || (!isQuestion && mentionsWsIcon && isWsIconAction)) {
+        const cue = (wsIconSlash?.[1] ?? p).trim();
+        const isClear = /\b(?:clear|remove|reset|delete)\b/i.test(cue);
+        const allWs = workspaces();
+        const wantsAll = /\b(?:all|every)\s+(?:my\s+)?(?:workspaces|spaces)\b/i.test(cue);
+        const lowCue = cue.toLowerCase();
+        const namedMatch = [...allWs]
+          .sort((a, b) => b.name.length - a.name.length)
+          .find((w) => w.name.trim() && lowCue.includes(w.name.trim().toLowerCase()));
+        const targets = wantsAll
+          ? allWs
+          : [namedMatch ?? allWs.find((w) => w.id === activeWorkspace())].filter(
+              (w): w is NonNullable<typeof w> => !!w,
+            );
+        setPrompt("");
+        const placeholderIdx = feed().length + 1;
+        setFeed((f) => [
+          ...f,
+          { role: "user", text: p },
+          {
+            role: "assistant",
+            text: isClear ? "Clearing workspace icon…" : "Designing custom workspace icon…",
+          },
+        ]);
+        setBusy(true);
+        void (async () => {
+          try {
+            if (!targets.length) throw new Error("No matching workspace found.");
+            if (isClear) {
+              for (const w of targets) await setWorkspaceIcon(w.id, null);
+              const msg =
+                targets.length === 1
+                  ? `Cleared custom icon for ${targets[0]!.name}.`
+                  : `Cleared custom icons for ${targets.length} workspaces.`;
+              setFeed((f) => f.map((it, i) => (i === placeholderIdx ? { role: "assistant", text: msg } : it)));
+            } else {
+              const results: { name: string; icon: string }[] = [];
+              for (const w of targets) {
+                const icon = await generateWorkspaceIcon(w.id, cue);
+                results.push({ name: w.name, icon });
+              }
+              const lastIcon = results[results.length - 1]?.icon;
+              const previewImg = lastIcon?.trimStart().startsWith("<svg")
+                ? `data:image/svg+xml;utf8,${encodeURIComponent(lastIcon)}`
+                : undefined;
+              const summary =
+                results.length === 1
+                  ? `Created custom icon for ${results[0]!.name}.`
+                  : `Created custom icons for ${results.map((r) => r.name).join(", ")}.`;
+              setFeed((f) =>
+                f.map((it, i) => (i === placeholderIdx ? { role: "assistant", text: summary, image: previewImg } : it)),
+              );
+            }
+          } catch (e) {
+            setFeed((f) =>
+              f.map((it, i) => (i === placeholderIdx ? { role: "error" as const, text: String(e) } : it)),
+            );
+          } finally {
+            setBusy(false);
+          }
+        })();
         return;
       }
       // With Fairy chosen, everything but a slash command is a question for

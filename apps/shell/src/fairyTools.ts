@@ -21,6 +21,7 @@ import {
   type AgentAction,
   type StepGuard,
   type StepVerdict,
+  type Workspace,
 } from "./ipc";
 import { stepWhat } from "./taskLoop";
 
@@ -50,6 +51,9 @@ export interface FairyToolDeps {
   showCallouts?: (tab: number, url: string, items: FeedCallout[]) => void;
   showOpenedTab?: (tab: number, url: string) => void;
   showRestyle?: (draft: BoostDraft, summary?: string) => void;
+  workspaces?: () => Workspace[];
+  activeWorkspace?: () => number;
+  setWorkspaceIcon?: (id: number, icon: string | null) => Promise<void>;
 }
 
 type Call = { call: number; tool: string; args: Record<string, unknown> };
@@ -203,6 +207,50 @@ export function serveFairyTools(d: FairyToolDeps): Promise<() => void> {
           },
           tabFor(a.tab),
         );
+      case "workspaces": {
+        const list = d.workspaces?.() ?? [];
+        const active = d.activeWorkspace?.() ?? 0;
+        return {
+          active,
+          workspaces: list.map((w) => ({
+            id: w.id,
+            name: w.name,
+            color: `#${(w.color >>> 0).toString(16).padStart(6, "0").slice(-6)}`,
+            hasIcon: !!w.icon,
+          })),
+        };
+      }
+      case "set_workspace_icon": {
+        if (!d.workspaces || !d.setWorkspaceIcon) {
+          throw new Error("Workspace icon updates are not wired in this view.");
+        }
+        const list = d.workspaces();
+        const active = d.activeWorkspace?.();
+        let target: Workspace | undefined;
+        if (typeof a.workspace === "number") {
+          target = list.find((w) => w.id === a.workspace);
+        } else if (typeof a.workspace === "string" && a.workspace.trim()) {
+          const q = a.workspace.trim().toLowerCase();
+          target = list.find((w) => w.name.trim().toLowerCase() === q);
+        } else if (active != null) {
+          target = list.find((w) => w.id === active);
+        }
+        if (!target) throw new Error("Matching workspace not found.");
+        const icon =
+          a.clear === true
+            ? null
+            : typeof a.svg === "string" && a.svg.trim()
+              ? a.svg.trim()
+              : typeof a.icon === "string" && a.icon.trim()
+                ? a.icon.trim()
+                : null;
+        if (a.clear !== true && !icon) {
+          throw new Error("Provide svg, icon, or clear: true.");
+        }
+        await d.setWorkspaceIcon(target.id, icon);
+        d.say("action", icon ? `Updated icon for ${target.name}` : `Cleared icon for ${target.name}`);
+        return { workspace: target.id, name: target.name, updated: true };
+      }
       default:
         throw new Error(`Hadron has no tool called ${tool}.`);
     }

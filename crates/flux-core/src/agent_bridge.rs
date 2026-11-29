@@ -158,6 +158,86 @@ pub fn planner() -> &'static AgentPlanner {
     PLANNER.get_or_init(|| AgentPlanner::new(make_backend()))
 }
 
+fn call_managed_gateway(cfg: &ManagedAiConfig, prompt: &str) -> Result<String, String> {
+    let url = format!("{}/v1/chat/completions", cfg.gateway_url.trim_end_matches('/'));
+    let payload = serde_json::json!({
+        "model": cfg.model,
+        "messages": [{ "role": "user", "content": prompt }],
+        "temperature": 0.2,
+    });
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(45))
+        .build();
+    let resp = agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_string(&payload.to_string())
+        .map_err(|e| format!("Hadron+ AI error: {e}"))?;
+    let raw = resp.into_string().map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let content = v["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or("");
+    if content.is_empty() {
+        return Err("Hadron+ AI returned an empty response".into());
+    }
+    Ok(content.to_string())
+}
+
+/// Complete a prompt across Hadron's configured/available AI backends instead of
+/// hardcoding local Ollama:
+///   1. Explicit `FLUX_AGENT_BACKEND=mock|llama` override (dev/CI/in-process GGUF)
+///   2. Hadron+ Managed AI (`ManagedAiState` when mode == "hadron-plus")
+///   3. Connected/installed Baryon / Fairy companion (macOS)
+///   4. Local Ollama (`planner().chat(...)`)
+pub fn complete_prompt(
+    app: &AppHandle,
+    prompt: &str,
+    context: Option<crate::fairy::PageContext>,
+) -> Result<String, String> {
+    if matches!(
+        std::env::var("FLUX_AGENT_BACKEND").ok().as_deref(),
+        Some("mock" | "llama")
+    ) {
+        return planner().chat(prompt, None).map_err(|e| e.to_string());
+    }
+
+    let mut errors: Vec<String> = Vec::new();
+
+    if let Some(managed) = app.try_state::<ManagedAiState>() {
+        let cfg = managed.get();
+        if cfg.mode == "hadron-plus" && !cfg.gateway_url.is_empty() {
+            match call_managed_gateway(&cfg, prompt) {
+                Ok(text) => return Ok(text),
+                Err(e) => errors.push(format!("Hadron+: {e}")),
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if crate::fairy::is_available() {
+        match crate::fairy::ask_plain(prompt, context.clone().unwrap_or_default()) {
+            Ok(text) if !text.trim().is_empty() => return Ok(text),
+            Ok(_) => errors.push("Baryon: empty reply".into()),
+            Err(e) => errors.push(format!("Baryon: {e}")),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = context;
+
+    match planner().chat(prompt, None) {
+        Ok(text) if !text.trim().is_empty() => return Ok(text),
+        Ok(_) => errors.push("Ollama: empty reply".into()),
+        Err(e) => errors.push(format!("Ollama: {e}")),
+    }
+
+    Err(format!(
+        "No AI backend responded ({}). Open Baryon, enable Hadron+ AI in Settings, or start Ollama.",
+        errors.join("; ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

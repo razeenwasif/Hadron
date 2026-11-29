@@ -54,6 +54,8 @@ import {
   webviewClose,
   workspaceActive,
   workspaceCreate,
+  workspaceGenerateIcon,
+  workspaceSetIcon,
   workspaceSwitch,
   traceRenameTask,
   workspaceUpdate,
@@ -127,6 +129,15 @@ export async function renameWorkspace(id: number, name: string): Promise<void> {
 export async function recolorWorkspace(id: number, color: number): Promise<void> {
   await workspaceUpdate(id, { color }).catch(() => {});
   await refreshWorkspaces();
+}
+export async function setWorkspaceIcon(id: number, icon: string | null): Promise<void> {
+  await workspaceSetIcon(id, icon);
+  await refreshWorkspaces();
+}
+export async function generateWorkspaceIcon(id: number, prompt?: string): Promise<string> {
+  const icon = await workspaceGenerateIcon(id, prompt);
+  await refreshWorkspaces();
+  return icon;
 }
 
 const TILE_KEY = "flux.tile";

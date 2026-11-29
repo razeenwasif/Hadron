@@ -102,6 +102,9 @@ pub struct Workspace {
     /// Default Neutron file explorer root path (or remote:// URI) for this workspace.
     #[serde(default)]
     pub neutron_root: Option<String>,
+    /// Optional custom icon: sanitized inline SVG (`<svg...`) or short emoji/glyph.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// A multi-account container (BACKLOG #59): tabs in a container share an isolated
@@ -395,6 +398,7 @@ impl FluxState {
                 tachyon_host: None,
                 tachyon_session: None,
                 neutron_root: None,
+                icon: None,
             }]),
             active_workspace: AtomicU64::new(1),
             next_workspace_id: AtomicU64::new(2),
@@ -444,6 +448,7 @@ impl FluxState {
                 tachyon_host: None,
                 tachyon_session: None,
                 neutron_root: None,
+                icon: None,
             });
         }
         let next_ws = (workspaces.iter().map(|w| w.id).max().unwrap_or(1) as u64 + 1)
@@ -799,8 +804,19 @@ impl FluxState {
             tachyon_host: None,
             tachyon_session: None,
             neutron_root: None,
+            icon: None,
         });
         id
+    }
+
+    pub fn workspace_set_icon(&self, id: u32, icon: Option<String>) -> Result<Option<String>, String> {
+        let clean = sanitize_workspace_icon(icon)?;
+        let mut guard = self.workspaces.write();
+        let Some(w) = guard.iter_mut().find(|w| w.id == id) else {
+            return Err("workspace not found".into());
+        };
+        w.icon = clean.clone();
+        Ok(clean)
     }
 
     pub fn workspace_set_context(
@@ -1182,4 +1198,123 @@ mod tests {
         assert_eq!(cleared[0].tachyon_session, None);
         assert_eq!(cleared[0].neutron_root, None);
     }
+
+    #[test]
+    fn sanitize_workspace_icon_accepts_clean_svg_and_emoji_and_rejects_xss() {
+        assert_eq!(sanitize_workspace_icon(None).unwrap(), None);
+        assert_eq!(sanitize_workspace_icon(Some("   ".into())).unwrap(), None);
+
+        // Injects xmlns when missing and strips surrounding prose/fences.
+        let svg = sanitize_workspace_icon(Some(
+            "```svg\n<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>\n```"
+                .into(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(svg.ends_with("</svg>"));
+
+        // Emoji/glyph up to 16 chars
+        let emoji = sanitize_workspace_icon(Some(" 🚀 ".into())).unwrap().unwrap();
+        assert_eq!(emoji, "🚀");
+
+        // Rejects dangerous SVG payloads and HTML fragments
+        assert!(sanitize_workspace_icon(Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#.into()
+        ))
+        .is_err());
+        assert!(sanitize_workspace_icon(Some(
+            r#"<svg onload="alert(1)"><circle cx="12" cy="12" r="5"/></svg>"#.into()
+        ))
+        .is_err());
+        assert!(sanitize_workspace_icon(Some(
+            r#"<svg><image href="https://evil.test/x.png"/></svg>"#.into()
+        ))
+        .is_err());
+        assert!(sanitize_workspace_icon(Some("<script>alert(1)</script>".into())).is_err());
+
+        let st = FluxState::new();
+        let saved = st
+            .workspace_set_icon(1, Some("⚡".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved, "⚡");
+        assert_eq!(st.workspaces_list()[0].icon.as_deref(), Some("⚡"));
+        assert!(st.workspace_set_icon(999, Some("⚡".into())).is_err());
+    }
+}
+
+/// Validate and normalize a custom workspace icon:
+/// - `None` or whitespace-only -> `Ok(None)` (clear)
+/// - Inline SVG (`<svg ...>...</svg>`) -> extracted, length-capped (`<= 8192` bytes),
+///   stripped of scripts/event handlers/external refs, with `xmlns` ensured
+/// - Otherwise -> short emoji/glyph (no `<` or `>`, max 16 chars)
+pub fn sanitize_workspace_icon(raw: Option<String>) -> Result<Option<String>, String> {
+    let Some(raw_str) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let low = trimmed.to_ascii_lowercase();
+    if let Some(start) = low.find("<svg") {
+        if let Some(end_rel) = low.get(start..).and_then(|s| s.rfind("</svg>")) {
+            let end = start + end_rel + "</svg>".len();
+            let mut svg = trimmed
+                .get(start..end)
+                .ok_or("malformed SVG slice")?
+                .trim()
+                .to_string();
+            if svg.len() > 8_192 {
+                return Err("workspace SVG icon exceeds 8 KB limit".into());
+            }
+            let svg_low = svg.to_ascii_lowercase();
+            const FORBIDDEN: &[&str] = &[
+                "<script",
+                "javascript:",
+                "<foreignobject",
+                "<iframe",
+                "<object",
+                "<embed",
+                "xlink:href=\"http",
+                "xlink:href='http",
+                "href=\"http",
+                "href='http",
+                "url(http",
+                "url('http",
+                "url(\"http",
+                "onload=",
+                "onerror=",
+                "onclick=",
+                "onmouseover=",
+                "onfocus=",
+                "onanimationstart=",
+            ];
+            for bad in FORBIDDEN {
+                if svg_low.contains(bad) {
+                    return Err(format!("workspace SVG contains forbidden token: {bad}"));
+                }
+            }
+            // Also guard spaced event attributes (`on... =`) just in case.
+            if svg_low.contains(" on")
+                && ["onload", "onerror", "onclick", "onmouseover", "onfocus", "onanimationstart"]
+                    .iter()
+                    .any(|ev| svg_low.contains(ev))
+            {
+                return Err("workspace SVG contains forbidden inline event handler".into());
+            }
+            if !svg_low.contains("xmlns=") {
+                svg.insert_str(4, " xmlns=\"http://www.w3.org/2000/svg\"");
+            }
+            return Ok(Some(svg));
+        }
+    }
+
+    if trimmed.contains('<') || trimmed.contains('>') {
+        return Err("workspace icon must be a valid <svg>...</svg> or an emoji/glyph".into());
+    }
+    let glyph: String = trimmed.chars().take(16).collect();
+    Ok(Some(glyph))
 }

@@ -58,6 +58,7 @@ import {
   focusTab,
   folderTabs,
   folders,
+  generateWorkspaceIcon,
   groupByTopic,
   groupColor,
   groupWithTab,
@@ -65,8 +66,6 @@ import {
   isHibernated,
   isLoading,
   kbPanelOpen,
-  newFolderWithTab,
-  newGroupWithTab,
   omniAutoAnswer,
   openTab,
   openTabInContainer,
@@ -90,6 +89,7 @@ import {
   setSplitPickerOpen,
   setTabFolder,
   setTabGroup,
+  setWorkspaceIcon,
   setWatchPanelOpen,
   setTile,
   setTileLayout,
@@ -155,6 +155,7 @@ const CalendarPop = lazy(() => import("./CalendarPop"));
 const Downloads = lazy(() => import("./Downloads"));
 const VerticalCarousel = lazy(() => import("./VerticalCarousel"));
 const NewSpaceSheet = lazy(() => import("./NewSpaceSheet"));
+const TabContextMenu = lazy(() => import("./TabContextMenu"));
 
 // The pinned web-app rail folds away like the toolbar and footer (#150), giving
 // its 32px gutter back to the tab list. Persisted, default open. Kept here
@@ -664,30 +665,16 @@ const Sidebar: Component<SidebarProps> = (props) => {
     setTabDraft(tabDraftFrom);
     setEditTab(t.id);
   };
+  const [wsIconBusy, setWsIconBusy] = createSignal<number | null>(null);
+  const wsIconSrc = (icon?: string | null) =>
+    icon && icon.trimStart().startsWith("<svg")
+      ? `data:image/svg+xml;utf8,${encodeURIComponent(icon)}`
+      : null;
   const openCtx = (e: MouseEvent, tab: TabMeta) => {
     e.preventDefault();
+    setCtxGroup(null);
     setCtxTab(tab);
     setCtxPos({ x: e.clientX, y: e.clientY });
-  };
-  const closeCtx = () => setCtxTab(null);
-  // Keep a context menu fully on-screen: after it renders, nudge it left/up if it
-  // would overflow the viewport (e.g. a tall menu opened near the bottom).
-  const clampMenu = (el: HTMLElement) => {
-    requestAnimationFrame(() => {
-      const r = el.getBoundingClientRect();
-      const pad = 8;
-      let { x, y } = ctxPos();
-      // The native tab webview is an OS layer ON TOP of the content card, so a
-      // DOM menu (any z-index) that spills over it gets covered — that's the
-      // "clipping". Keep the menu left of the content area so it stays within
-      // the chrome, where the DOM actually renders on top.
-      const webArea = document.getElementById("flux-web-area");
-      const rightBound = (webArea ? webArea.getBoundingClientRect().left : window.innerWidth) - pad;
-      if (x + r.width > rightBound) x = rightBound - r.width;
-      if (y + r.height > window.innerHeight - pad) y = window.innerHeight - r.height - pad;
-      el.style.left = `${Math.max(pad, x)}px`;
-      el.style.top = `${Math.max(pad, y)}px`;
-    });
   };
   // Memoized tab-list derivations (recomputed once per tabs()/groups() change,
   // not per render call): a Set of live group ids, the unpinned tabs bucketed by
@@ -1800,6 +1787,14 @@ const Sidebar: Component<SidebarProps> = (props) => {
                       document.querySelector<HTMLButtonElement>(".sidebar .ws-btn")?.click();
                   }}
                 >
+                  <Show when={w.icon}>
+                    <Show
+                      when={wsIconSrc(w.icon)}
+                      fallback={<span class="ws-icon-glyph" aria-hidden="true">{w.icon}</span>}
+                    >
+                      {(s) => <img class="ws-icon-svg" src={s()} alt="" />}
+                    </Show>
+                  </Show>
                   {w.name}
                 </button>
               )}
@@ -2071,236 +2066,28 @@ const Sidebar: Component<SidebarProps> = (props) => {
         </div>
       </Show>
 
-      {/* Tab right-click menu (#56): pin, grouping, close. Portaled to <body> so
-          the sidebar's overflow:hidden + backdrop-filter containing block can't
-          clip it; clampMenu keeps it on-screen near the panel edges/bottom. */}
-      <Show when={ctxTab()}>
-        {(t) => (
-          <Portal>
-            <div
-              class="ctx-backdrop"
-              onClick={closeCtx}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                closeCtx();
-              }}
-            />
-            <div
-              class="tab-ctx glass"
-              ref={clampMenu}
-              style={{ left: `${ctxPos().x}px`, top: `${ctxPos().y}px` }}
-            >
-              <Show when={canCopyUrl(t())}>
-                <button
-                  onClick={() => {
-                    copyTabUrl(t());
-                    closeCtx();
-                  }}
-                >
-                  Copy link
-                </button>
-              </Show>
-              <button
-                onClick={() => {
-                  void togglePin(t());
-                  closeCtx();
-                }}
-              >
-                {t().pinned ? "Unpin" : "Pin tab"}
-              </button>
-              <button
-                onClick={() => {
-                  const tab = t();
-                  closeCtx();
-                  beginTabRename(tab);
-                }}
-              >
-                Rename tab
-              </button>
-              <button
-                onClick={() => {
-                  void newGroupWithTab(t().id);
-                  closeCtx();
-                }}
-              >
-                New group with tab
-              </button>
-              <Show when={groups().length > 0}>
-                <div class="ctx-sep" />
-                <div class="ctx-label">Add to group</div>
-                <For each={groups()}>
-                  {(g) => (
-                    <button
-                      onClick={() => {
-                        void setTabGroup(t().id, g.id);
-                        closeCtx();
-                      }}
-                    >
-                      <span class="tab-group-dot" style={{ background: groupColor(g) }} /> {g.name}
-                    </button>
-                  )}
-                </For>
-              </Show>
-              <Show when={t().group != null}>
-                <button
-                  onClick={() => {
-                    void setTabGroup(t().id, null);
-                    closeCtx();
-                  }}
-                >
-                  Remove from group
-                </button>
-              </Show>
-              {/* Both pages must be tileable — the same rule the ◫ and the picker
-                  use. This was gated on "is a real web page" too, so a Hadron page
-                  never offered it either. Not offered for a tab already tiled
-                  with the current one: toggleTiled would take it OUT, dissolving
-                  a two-pane split. A full split disables it, as in the picker. */}
-              <Show when={activeTab() != null && activeId() !== t().id && !tileSel().includes(t().id)}>
-                <div class="ctx-sep" />
-                <button
-                  disabled={tileSel().length >= MAX_PANES}
-                  onClick={() => {
-                    toggleTiled(t().id);
-                    closeCtx();
-                  }}
-                >
-                  ⊟ Split with current tab
-                </button>
-              </Show>
-              <Show when={groupOf(t().id) != null}>
-                <button
-                  onClick={() => {
-                    untile(t().id);
-                    closeCtx();
-                  }}
-                >
-                  Exit split view
-                </button>
-              </Show>
-              <div class="ctx-sep" />
-              <div class="ctx-label">Move to folder (sleeps to save RAM)</div>
-              <button
-                onClick={() => {
-                  void newFolderWithTab(t().id);
-                  closeCtx();
-                }}
-              >
-                + New folder with tab
-              </button>
-              <For each={folders()}>
-                {(f) => (
-                  <button
-                    onClick={() => {
-                      void setTabFolder(t().id, f.id);
-                      closeCtx();
-                    }}
-                  >
-                    🗂 {f.name}
-                  </button>
-                )}
-              </For>
-              <Show when={t().folder != null}>
-                <button
-                  onClick={() => {
-                    void setTabFolder(t().id, null);
-                    closeCtx();
-                  }}
-                >
-                  Take out of folder
-                </button>
-              </Show>
-              <Show when={workspaces().length > 1}>
-                <div class="ctx-sep" />
-                <div class="ctx-label">Send to workspace</div>
-                <For each={workspaces().filter((w) => w.id !== t().workspace)}>
-                  {(w) => (
-                    <button
-                      onClick={() => {
-                        props.onSendTabToWorkspace(t().id, w.id);
-                        closeCtx();
-                      }}
-                    >
-                      <span class="ws-dot" style={{ background: workspaceColor(w) }} /> {w.name}
-                    </button>
-                  )}
-                </For>
-              </Show>
-              <div class="ctx-sep" />
-              <button
-                onClick={() => {
-                  void closeTab(t().id);
-                  closeCtx();
-                }}
-              >
-                Close tab
-              </button>
-            </div>
-          </Portal>
-        )}
-      </Show>
-
-      {/* Group right-click menu (#44/#56): rename, recolor, send-to-workspace. */}
-      <Show when={ctxGroup()}>
-        {(g) => (
-          <Portal>
-            <div
-              class="ctx-backdrop"
-              onClick={() => setCtxGroup(null)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setCtxGroup(null);
-              }}
-            />
-            <div
-              class="tab-ctx glass"
-              ref={clampMenu}
-              style={{ left: `${ctxPos().x}px`, top: `${ctxPos().y}px` }}
-            >
-              <button
-                onClick={() => {
-                  setEditGroup(g().id);
-                  setCtxGroup(null);
-                }}
-              >
-                Rename group
-              </button>
-              <button
-                onClick={() => {
-                  cycleGroupColor(g());
-                  setCtxGroup(null);
-                }}
-              >
-                Change color
-              </button>
-              <Show when={workspaces().length > 1}>
-                <div class="ctx-sep" />
-                <div class="ctx-label">Send group to workspace</div>
-                <For each={workspaces().filter((w) => w.id !== activeWorkspace())}>
-                  {(w) => (
-                    <button
-                      onClick={() => {
-                        props.onSendGroupToWorkspace(g().id, w.id);
-                        setCtxGroup(null);
-                      }}
-                    >
-                      <span class="ws-dot" style={{ background: workspaceColor(w) }} /> {w.name}
-                    </button>
-                  )}
-                </For>
-              </Show>
-              <div class="ctx-sep" />
-              <button
-                onClick={() => {
-                  void deleteGroup(g().id);
-                  setCtxGroup(null);
-                }}
-              >
-                Ungroup
-              </button>
-            </div>
-          </Portal>
-        )}
+      {/* Tab & group right-click menu (#44/#56), extracted & lazy-loaded. */}
+      <Show when={ctxTab() || ctxGroup()}>
+        <Suspense>
+          <TabContextMenu
+            tab={ctxTab()}
+            group={ctxGroup()}
+            pos={ctxPos()}
+            tileSel={tileSel()}
+            onClose={() => {
+              setCtxTab(null);
+              setCtxGroup(null);
+            }}
+            canCopyUrl={canCopyUrl}
+            copyTabUrl={copyTabUrl}
+            beginTabRename={beginTabRename}
+            toggleTiled={toggleTiled}
+            onBeginGroupRename={(id) => setEditGroup(id)}
+            onCycleGroupColor={cycleGroupColor}
+            onSendTabToWorkspace={props.onSendTabToWorkspace}
+            onSendGroupToWorkspace={props.onSendGroupToWorkspace}
+          />
+        </Suspense>
       </Show>
 
       {/* Collapsed rail. Used to show pinned tiles and nothing else, which made
@@ -2376,12 +2163,30 @@ const Sidebar: Component<SidebarProps> = (props) => {
               {(w) => (
                 <>
                 <div classList={{ "rail-ws-row": true, active: activeWorkspace() === w.id }}>
-                  <span
-                    class="ws-dot rail-ws-swatch"
-                    title="Recolor"
-                    style={{ background: workspaceColor(w) }}
-                    onClick={() => cycleWsColor(w)}
-                  />
+                  <Show
+                    when={w.icon}
+                    fallback={
+                      <span
+                        class="ws-dot rail-ws-swatch"
+                        title="Recolor"
+                        style={{ background: workspaceColor(w) }}
+                        onClick={() => cycleWsColor(w)}
+                      />
+                    }
+                  >
+                    <span
+                      class="rail-ws-swatch"
+                      title="Recolor"
+                      onClick={() => cycleWsColor(w)}
+                    >
+                      <Show
+                        when={wsIconSrc(w.icon)}
+                        fallback={<span class="ws-icon-glyph">{w.icon}</span>}
+                      >
+                        {(s) => <img class="ws-icon-svg" src={s()} alt="" />}
+                      </Show>
+                    </span>
+                  </Show>
                   <Show
                     when={editWs() === w.id}
                     fallback={
@@ -2466,6 +2271,26 @@ const Sidebar: Component<SidebarProps> = (props) => {
                     >
                       Save
                     </button>
+                    <button
+                      class="rail-ws-ctx-save"
+                      disabled={wsIconBusy() === w.id}
+                      onClick={() => {
+                        setWsIconBusy(w.id);
+                        void generateWorkspaceIcon(w.id)
+                          .catch(() => {})
+                          .finally(() => setWsIconBusy(null));
+                      }}
+                    >
+                      {wsIconBusy() === w.id ? "Creating icon…" : "✨ Generate icon"}
+                    </button>
+                    <Show when={w.icon}>
+                      <button
+                        class="rail-ws-ctx-save"
+                        onClick={() => void setWorkspaceIcon(w.id, null).catch(() => {})}
+                      >
+                        Clear icon
+                      </button>
+                    </Show>
                   </div>
                 </Show>
                 </>
@@ -2814,7 +2639,19 @@ const Sidebar: Component<SidebarProps> = (props) => {
             setWsPanelOpen(!wsPanelOpen());
           }}
         >
-          <Icon name="workspaces" />
+          <Show
+            when={activeWs()?.icon}
+            fallback={<Icon name="workspaces" />}
+          >
+            {(ic) => (
+              <Show
+                when={wsIconSrc(ic())}
+                fallback={<span class="ws-icon-glyph">{ic()}</span>}
+              >
+                {(s) => <img class="ws-icon-svg" src={s()} alt="" />}
+              </Show>
+            )}
+          </Show>
           <span class="rail-ws-dot" style={{ background: activeWorkspaceColor() }} />
         </button>
         <button
