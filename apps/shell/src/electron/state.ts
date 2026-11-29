@@ -105,16 +105,6 @@ export async function refreshScribe(): Promise<void> {
   ]);
   if (st) setScribeStat(st);
   setScribeNotebooks(nbs);
-  if (!activeScribePath() && nbs.length > 0) {
-    for (const nb of nbs) {
-      for (const sec of nb.sections) {
-        if (sec.pages[0]) {
-          void openScribePagePreviewOnly(sec.pages[0].path);
-          return;
-        }
-      }
-    }
-  }
 }
 
 async function openScribePagePreviewOnly(path: string): Promise<void> {

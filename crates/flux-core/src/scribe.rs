@@ -1103,14 +1103,18 @@ pub fn scribe_hide(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn scribe_search(query: String) -> Vec<ScribeSearchHit> {
-    #[cfg(target_os = "macos")]
-    if let Some(hits) = mac::search_native(&query) {
-        if !hits.is_empty() {
-            return hits;
+pub async fn scribe_search(query: String) -> Vec<ScribeSearchHit> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        if let Some(hits) = mac::search_native(&query) {
+            if !hits.is_empty() {
+                return hits;
+            }
         }
-    }
-    search_notebooks_disk(&notebooks_root(), &query)
+        search_notebooks_disk(&notebooks_root(), &query)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1147,13 +1151,14 @@ pub fn scribe_open_link(
 }
 
 #[tauri::command]
-pub fn scribe_list_notebooks() -> Vec<ScribeNotebookSummary> {
-    scan_notebooks(&notebooks_root())
+pub async fn scribe_list_notebooks() -> Vec<ScribeNotebookSummary> {
+    tauri::async_runtime::spawn_blocking(|| scan_notebooks(&notebooks_root()))
+        .await
+        .unwrap_or_default()
 }
 
-#[tauri::command]
-pub fn scribe_read_page_preview(path: String) -> Result<ScribePagePreview, String> {
-    let p = PathBuf::from(&path);
+pub fn read_page_preview_sync(path: &str) -> Result<ScribePagePreview, String> {
+    let p = PathBuf::from(path);
     if !p.is_file() {
         return Err("Scribe page file not found".into());
     }
@@ -1186,16 +1191,27 @@ pub fn scribe_read_page_preview(path: String) -> Result<ScribePagePreview, Strin
 }
 
 #[tauri::command]
-pub fn scribe_perform(app: AppHandle, action: String) -> Result<bool, String> {
-    #[cfg(target_os = "macos")]
-    {
-        mac::perform(&app, &action)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, action);
-        Ok(false)
-    }
+pub async fn scribe_read_page_preview(path: String) -> Result<ScribePagePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || read_page_preview_sync(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn scribe_perform(app: AppHandle, action: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            mac::perform(&app, &action)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (app, action);
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -1238,7 +1254,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "pg-harm-1");
 
-        let preview = scribe_read_page_preview(page_path.to_string_lossy().into_owned()).unwrap();
+        let preview = read_page_preview_sync(&page_path.to_string_lossy()).unwrap();
         assert_eq!(preview.stroke_count, 2);
         assert_eq!(preview.links, vec!["Spring Notes"]);
 

@@ -132,6 +132,22 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn is_icloud_dataless(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000;
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            return (meta.st_flags() & SF_DATALESS) != 0;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+    }
+    false
+}
+
 fn expand_tilde(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
@@ -639,12 +655,15 @@ pub fn build_vault_snapshot(root: &Path) -> ElectronVaultSnapshot {
     let parsed: Vec<(String, u64, u64, String, ExtractedMarkdown)> = md_files
         .into_par_iter()
         .filter_map(|(rel, abs, mtime, size)| {
-            let content = fs::read_to_string(&abs).ok()?;
             let stem = abs
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or(&rel)
                 .to_string();
+            if is_icloud_dataless(&abs) {
+                return Some((rel, mtime, size, stem, ExtractedMarkdown::default()));
+            }
+            let content = fs::read_to_string(&abs).ok()?;
             let facts = extract_markdown_facts(&content);
             let title = facts.title.clone().unwrap_or(stem);
             Some((rel, mtime, size, title, facts))
@@ -900,22 +919,23 @@ fn today_ymd() -> String {
 }
 
 #[tauri::command]
-pub fn electron_vault_snapshot(
+pub async fn electron_vault_snapshot(
     state: State<'_, ElectronState>,
     vault_path: Option<String>,
 ) -> Result<ElectronVaultSnapshot, String> {
     if let Some(vp) = vault_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         let p = expand_tilde(&vp);
         state.set_root(p.clone());
-        crate::scribe::set_vault_for_scribe(&p.to_string_lossy());
     }
     let root = require_root(&state)?;
     crate::scribe::set_vault_for_scribe(&root.to_string_lossy());
-    Ok(build_vault_snapshot(&root))
+    tauri::async_runtime::spawn_blocking(move || build_vault_snapshot(&root))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn electron_set_vault(
+pub async fn electron_set_vault(
     state: State<'_, ElectronState>,
     path: String,
     create_if_missing: Option<bool>,
@@ -924,26 +944,33 @@ pub fn electron_set_vault(
     if expanded.as_os_str().is_empty() {
         return Err("Vault path cannot be empty".into());
     }
-    if create_if_missing.unwrap_or(false) {
+    let create = create_if_missing.unwrap_or(false);
+    if create {
         fs::create_dir_all(&expanded).map_err(|e| e.to_string())?;
     } else if !expanded.is_dir() {
         return Err(format!("Folder does not exist: {}", expanded.display()));
     }
     state.set_root(expanded.clone());
-    save_desktop_vault_pref(&expanded);
     crate::scribe::set_vault_for_scribe(&expanded.to_string_lossy());
-    Ok(build_vault_snapshot(&expanded))
+    tauri::async_runtime::spawn_blocking(move || {
+        save_desktop_vault_pref(&expanded);
+        build_vault_snapshot(&expanded)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn electron_read_file(state: State<'_, ElectronState>, rel_path: String) -> Result<String, String> {
+pub async fn electron_read_file(state: State<'_, ElectronState>, rel_path: String) -> Result<String, String> {
     let root = require_root(&state)?;
     let abs = resolve_inside_vault(&root, &rel_path)?;
-    fs::read_to_string(&abs).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || fs::read_to_string(&abs).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn electron_write_file(
+pub async fn electron_write_file(
     app: AppHandle,
     state: State<'_, ElectronState>,
     rel_path: String,
@@ -951,28 +978,32 @@ pub fn electron_write_file(
 ) -> Result<ElectronNoteMeta, String> {
     let root = require_root(&state)?;
     let abs = resolve_inside_vault(&root, &rel_path)?;
-    write_atomic(&abs, &content)?;
-    touch_kb_onyx(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        write_atomic(&abs, &content)?;
+        touch_kb_onyx(&app);
 
-    let meta = fs::metadata(&abs).map_err(|e| e.to_string())?;
-    let facts = extract_markdown_facts(&content);
-    let stem = abs
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&rel_path)
-        .to_string();
-    Ok(ElectronNoteMeta {
-        path: to_posix_rel(&root, &abs),
-        title: facts.title.unwrap_or(stem),
-        outgoing: facts.raw_links,
-        unresolved: Vec::new(),
-        tags: facts.tags,
-        aliases: facts.aliases,
-        properties: facts.properties,
-        mtime: mtime_secs(&meta),
-        size: meta.len(),
-        word_count: facts.word_count,
+        let meta = fs::metadata(&abs).map_err(|e| e.to_string())?;
+        let facts = extract_markdown_facts(&content);
+        let stem = abs
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&rel_path)
+            .to_string();
+        Ok(ElectronNoteMeta {
+            path: to_posix_rel(&root, &abs),
+            title: facts.title.unwrap_or(stem),
+            outgoing: facts.raw_links,
+            unresolved: Vec::new(),
+            tags: facts.tags,
+            aliases: facts.aliases,
+            properties: facts.properties,
+            mtime: mtime_secs(&meta),
+            size: meta.len(),
+            word_count: facts.word_count,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1049,6 +1080,9 @@ fn rewrite_wikilinks_after_rename(root: &Path, old_rel: &str, new_rel: &str) -> 
     build_tree_and_files(root, root, &mut md_files);
     let mut touched = Vec::new();
     for (rel, abs, _, _) in md_files {
+        if is_icloud_dataless(&abs) {
+            continue;
+        }
         let Ok(raw) = fs::read_to_string(&abs) else { continue };
         if raw.contains(&old_needle_1) || raw.contains(&old_needle_2) {
             let updated = raw
@@ -1063,7 +1097,7 @@ fn rewrite_wikilinks_after_rename(root: &Path, old_rel: &str, new_rel: &str) -> 
 }
 
 #[tauri::command]
-pub fn electron_rename_path(
+pub async fn electron_rename_path(
     app: AppHandle,
     state: State<'_, ElectronState>,
     from: String,
@@ -1072,24 +1106,28 @@ pub fn electron_rename_path(
     let root = require_root(&state)?;
     let abs_from = resolve_inside_vault(&root, &from)?;
     let abs_to = resolve_inside_vault(&root, &to)?;
-    if !abs_from.exists() {
-        return Err("Source path not found".into());
-    }
-    if abs_to.exists() {
-        return Err("Destination already exists".into());
-    }
-    if let Some(p) = abs_to.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
-    }
-    let was_md = is_markdown_path(&abs_from);
-    fs::rename(&abs_from, &abs_to).map_err(|e| e.to_string())?;
-    let touched = if was_md {
-        rewrite_wikilinks_after_rename(&root, &from, &to)
-    } else {
-        Vec::new()
-    };
-    touch_kb_onyx(&app);
-    Ok(touched)
+    tauri::async_runtime::spawn_blocking(move || {
+        if !abs_from.exists() {
+            return Err("Source path not found".into());
+        }
+        if abs_to.exists() {
+            return Err("Destination already exists".into());
+        }
+        if let Some(p) = abs_to.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let was_md = is_markdown_path(&abs_from);
+        fs::rename(&abs_from, &abs_to).map_err(|e| e.to_string())?;
+        let touched = if was_md {
+            rewrite_wikilinks_after_rename(&root, &from, &to)
+        } else {
+            Vec::new()
+        };
+        touch_kb_onyx(&app);
+        Ok(touched)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1116,109 +1154,129 @@ pub fn electron_delete_path(app: AppHandle, state: State<'_, ElectronState>, rel
 }
 
 #[tauri::command]
-pub fn electron_search(state: State<'_, ElectronState>, query: String) -> Result<Vec<ElectronSearchHit>, String> {
+pub async fn electron_search(state: State<'_, ElectronState>, query: String) -> Result<Vec<ElectronSearchHit>, String> {
     let root = require_root(&state)?;
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut md_files = Vec::new();
-    build_tree_and_files(&root, &root, &mut md_files);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut md_files = Vec::new();
+        build_tree_and_files(&root, &root, &mut md_files);
 
-    let mut hits: Vec<ElectronSearchHit> = md_files
-        .into_par_iter()
-        .filter_map(|(rel, abs, _, _)| {
-            let content = fs::read_to_string(&abs).ok()?;
-            let stem = abs
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&rel)
-                .to_string();
-            let facts = extract_markdown_facts(&content);
-            let title = facts.title.unwrap_or(stem);
-            if title.to_ascii_lowercase().contains(&q) {
-                return Some(ElectronSearchHit {
-                    path: rel,
-                    title,
-                    line: 1,
-                    snippet: content.lines().next().unwrap_or("").chars().take(120).collect(),
-                    score: 100,
-                });
-            }
-            for (idx, line) in content.lines().enumerate() {
-                if line.to_ascii_lowercase().contains(&q) {
+        let mut hits: Vec<ElectronSearchHit> = md_files
+            .into_par_iter()
+            .filter_map(|(rel, abs, _, _)| {
+                let stem = abs
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&rel)
+                    .to_string();
+                if is_icloud_dataless(&abs) {
+                    if stem.to_ascii_lowercase().contains(&q) || rel.to_ascii_lowercase().contains(&q) {
+                        return Some(ElectronSearchHit {
+                            path: rel,
+                            title: stem,
+                            line: 1,
+                            snippet: "In iCloud Drive (click to open)".into(),
+                            score: 80,
+                        });
+                    }
+                    return None;
+                }
+                let content = fs::read_to_string(&abs).ok()?;
+                let facts = extract_markdown_facts(&content);
+                let title = facts.title.unwrap_or(stem);
+                if title.to_ascii_lowercase().contains(&q) {
                     return Some(ElectronSearchHit {
                         path: rel,
                         title,
-                        line: idx + 1,
-                        snippet: line.trim().chars().take(140).collect(),
-                        score: 50,
+                        line: 1,
+                        snippet: content.lines().next().unwrap_or("").chars().take(120).collect(),
+                        score: 100,
                     });
                 }
-            }
-            None
-        })
-        .collect();
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
-    hits.truncate(60);
-    Ok(hits)
+                for (idx, line) in content.lines().enumerate() {
+                    if line.to_ascii_lowercase().contains(&q) {
+                        return Some(ElectronSearchHit {
+                            path: rel,
+                            title,
+                            line: idx + 1,
+                            snippet: line.trim().chars().take(140).collect(),
+                            score: 50,
+                        });
+                    }
+                }
+                None
+            })
+            .collect();
+        hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+        hits.truncate(60);
+        Ok(hits)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn electron_backlinks(
+pub async fn electron_backlinks(
     state: State<'_, ElectronState>,
     rel_path: String,
 ) -> Result<Vec<ElectronBacklink>, String> {
     let root = require_root(&state)?;
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let target_stem = stem_key(&rel_path);
-    let target_base = Path::new(&target_stem)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&target_stem)
-        .to_string();
-    let mut md_files = Vec::new();
-    build_tree_and_files(&root, &root, &mut md_files);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let target_stem = stem_key(&rel_path);
+        let target_base = Path::new(&target_stem)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&target_stem)
+            .to_string();
+        let mut md_files = Vec::new();
+        build_tree_and_files(&root, &root, &mut md_files);
 
-    let out: Vec<ElectronBacklink> = md_files
-        .into_par_iter()
-        .flat_map(|(rel, abs, _, _)| {
-            if rel == rel_path {
-                return Vec::new();
-            }
-            let Ok(content) = fs::read_to_string(&abs) else {
-                return Vec::new();
-            };
-            let facts = extract_markdown_facts(&content);
-            let stem = abs
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&rel)
-                .to_string();
-            let title = facts.title.unwrap_or(stem);
-            let mut found = Vec::new();
-            for (idx, line) in content.lines().enumerate() {
-                let low = line.to_ascii_lowercase();
-                if low.contains(&format!("[[{target_base}"))
-                    || low.contains(&format!("[[{target_stem}"))
-                {
-                    found.push(ElectronBacklink {
-                        path: rel.clone(),
-                        title: title.clone(),
-                        line: idx + 1,
-                        text: line.trim().chars().take(160).collect(),
-                    });
+        let out: Vec<ElectronBacklink> = md_files
+            .into_par_iter()
+            .flat_map(|(rel, abs, _, _)| {
+                if rel == rel_path || is_icloud_dataless(&abs) {
+                    return Vec::new();
                 }
-            }
-            found
-        })
-        .collect();
-    Ok(out)
+                let Ok(content) = fs::read_to_string(&abs) else {
+                    return Vec::new();
+                };
+                let facts = extract_markdown_facts(&content);
+                let stem = abs
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&rel)
+                    .to_string();
+                let title = facts.title.unwrap_or(stem);
+                let mut found = Vec::new();
+                for (idx, line) in content.lines().enumerate() {
+                    let low = line.to_ascii_lowercase();
+                    if low.contains(&format!("[[{target_base}"))
+                        || low.contains(&format!("[[{target_stem}"))
+                    {
+                        found.push(ElectronBacklink {
+                            path: rel.clone(),
+                            title: title.clone(),
+                            line: idx + 1,
+                            text: line.trim().chars().take(160).collect(),
+                        });
+                    }
+                }
+                found
+            })
+            .collect();
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
