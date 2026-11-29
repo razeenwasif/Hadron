@@ -102,6 +102,7 @@ fn open_window(app: &AppHandle, pwa: &PwaApp) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("invalid URL: {}", pwa.url))?;
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .disable_drag_drop_handler()
         .title(&pwa.name)
         .inner_size(1100.0, 800.0)
         .on_navigation(|u| !crate::webview::is_app_origin(u));
@@ -109,9 +110,10 @@ fn open_window(app: &AppHandle, pwa: &PwaApp) -> Result<(), String> {
     if let Some(proxy) = crate::proxy::for_webview(app)? {
         builder = builder.proxy_url(proxy);
     }
-    builder
+    let win = builder
         .build()
         .map_err(|e| format!("open app window: {e}"))?;
+    crate::permissions::install(app, win.as_ref());
     Ok(())
 }
 

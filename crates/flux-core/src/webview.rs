@@ -761,6 +761,9 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
         }
         let mut builder = WebviewBuilder::new(label(tab_id), WebviewUrl::External(target))
             .incognito(private)
+            // Let web pages receive native OS file drops (dropzones & <input type=file>)
+            // instead of Tauri's default handler returning true and swallowing them.
+            .disable_drag_drop_handler()
             .initialization_script(&init)
             // Every frame, ahead of the page (#60).
             .initialization_script_for_all_frames(crate::fingerprint::script(app))
@@ -2008,6 +2011,7 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
             ])
         ));
         let mut builder = WebviewBuilder::new(panel_label(panel_id), WebviewUrl::External(target))
+            .disable_drag_drop_handler()
             .initialization_script(&init)
             .initialization_script_for_all_frames(crate::fingerprint::script(&app))
             .on_navigation(|u| !super::is_app_origin(u));

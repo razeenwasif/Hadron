@@ -103,6 +103,7 @@ fn open_peek(app: &AppHandle, url: &str, session: Session) -> Result<(), String>
     // installed below. Mirrors the tab webview path.
     let app_for_load = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+        .disable_drag_drop_handler()
         .title(format!("Peek · {}", host_of(url)))
         .inner_size(960.0, 680.0)
         .min_inner_size(420.0, 360.0)

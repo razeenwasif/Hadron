@@ -262,18 +262,25 @@ pub fn install(app: &AppHandle, webview: &Webview) {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use objc::runtime::{self, Class, Imp, Object, Sel, NO};
-    use objc::{msg_send, sel, sel_impl};
-    use std::ffi::CStr;
+    use objc::runtime::{self, Class, Imp, Object, Sel, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::ffi::{c_void, CStr};
     use std::sync::atomic::AtomicBool;
     use std::sync::OnceLock;
     use tauri::Manager;
+
+    extern "C" {
+        fn _Block_copy(aBlock: *const c_void) -> *mut c_void;
+        fn _Block_release(aBlock: *const c_void);
+    }
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
     static HOOKED: AtomicBool = AtomicBool::new(false);
 
     type MediaFn =
         extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, isize, *mut Object);
+    type OpenPanelFn =
+        extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, *mut Object);
 
     // WKPermissionDecision
     const PROMPT: isize = 0;
@@ -308,11 +315,108 @@ mod mac {
             } else {
                 runtime::method_setImplementation(m, imp);
             }
+
+            let panel_sel =
+                sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:);
+            let panel_imp = std::mem::transmute::<OpenPanelFn, Imp>(run_open_panel);
+            let pm = runtime::class_getInstanceMethod(cls, panel_sel) as *mut runtime::Method;
+            if pm.is_null() {
+                runtime::class_addMethod(cls, panel_sel, panel_imp, c"v@:@@@@?".as_ptr());
+            } else {
+                runtime::method_setImplementation(pm, panel_imp);
+            }
+
             HOOKED.store(true, Ordering::Relaxed);
-            tracing::info!(target: "flux::permissions", "camera and microphone follow Flux's site decisions");
+            tracing::info!(
+                target: "flux::permissions",
+                "camera, microphone, and async file open panel follow Flux's UIDelegate"
+            );
         }
         // WebKit notes which optional methods a delegate has when it is set.
         let _: () = msg_send![wk, setUIDelegate: delegate];
+    }
+
+    /// Replace wry's blocking `NSOpenPanel::runModal()` with an async sheet /
+    /// modeless panel (`beginSheetModalForWindow:completionHandler:`) so the
+    /// WebKit main runloop and responder chain deliver chosen URLs cleanly.
+    extern "C" fn run_open_panel(
+        _this: &Object,
+        _cmd: Sel,
+        webview: *mut Object,
+        params: *mut Object,
+        _frame: *mut Object,
+        handler: *mut Object,
+    ) {
+        unsafe {
+            if handler.is_null() {
+                return;
+            }
+            let copied_handler = _Block_copy(handler as *const c_void);
+            if copied_handler.is_null() {
+                let complete = &*(handler as *const block::Block<(*mut Object,), ()>);
+                complete.call((std::ptr::null_mut(),));
+                return;
+            }
+
+            let panel: *mut Object = msg_send![class!(NSOpenPanel), openPanel];
+            if panel.is_null() {
+                let complete = &*(copied_handler as *const block::Block<(*mut Object,), ()>);
+                complete.call((std::ptr::null_mut(),));
+                _Block_release(copied_handler);
+                return;
+            }
+
+            let _: () = msg_send![panel, setCanChooseFiles: YES];
+            let _: () = msg_send![panel, setResolvesAliases: YES];
+            if !params.is_null() {
+                let allow_multi: runtime::BOOL = msg_send![params, allowsMultipleSelection];
+                let allow_dirs: runtime::BOOL = msg_send![params, allowsDirectories];
+                let _: () = msg_send![panel, setAllowsMultipleSelection: allow_multi];
+                let _: () = msg_send![panel, setCanChooseDirectories: allow_dirs];
+            }
+
+            let retained_panel: *mut Object = msg_send![panel, retain];
+            let panel_ptr = retained_panel as usize;
+            let handler_ptr = copied_handler as usize;
+
+            let completion = block::ConcreteBlock::new(move |response: isize| {
+                let p = panel_ptr as *mut Object;
+                let h = handler_ptr as *const c_void;
+                let complete = &*(h as *const block::Block<(*mut Object,), ()>);
+                if response == 1 {
+                    let urls: *mut Object = msg_send![p, URLs];
+                    let count: usize = if urls.is_null() {
+                        0
+                    } else {
+                        msg_send![urls, count]
+                    };
+                    tracing::info!(target: "flux::permissions", count, "file upload panel completed");
+                    complete.call((urls,));
+                } else {
+                    tracing::debug!(target: "flux::permissions", "file upload panel cancelled");
+                    complete.call((std::ptr::null_mut(),));
+                }
+                let _: () = msg_send![p, release];
+                _Block_release(h);
+            })
+            .copy();
+
+            let win: *mut Object = if webview.is_null() {
+                std::ptr::null_mut()
+            } else {
+                msg_send![webview, window]
+            };
+            let completion_ptr: &block::Block<(isize,), ()> = &completion;
+            if !win.is_null() {
+                let _: () = msg_send![
+                    panel,
+                    beginSheetModalForWindow: win
+                    completionHandler: completion_ptr
+                ];
+            } else {
+                let _: () = msg_send![panel, beginWithCompletionHandler: completion_ptr];
+            }
+        }
     }
 
     /// A Tor tab: its WebRTC is switched off in the engine (tor::disable_webrtc).
