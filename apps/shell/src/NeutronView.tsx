@@ -49,9 +49,13 @@ import {
   type SortDir,
   type StorageEntryDto,
   type StorageScanDto,
+  type TransformBatchResultDto,
+  type TransformCapsDto,
   neutronArchiveCreate,
   neutronArchiveExtract,
   neutronBatchRename,
+  neutronCompress,
+  neutronConvert,
   neutronCopy,
   neutronCreateFile,
   neutronDelete,
@@ -69,6 +73,7 @@ import {
   neutronReveal,
   neutronStorageLens,
   neutronTagToggle,
+  neutronTransformCaps,
   neutronTrash,
   neutronUndo,
   neutronUnwatch,
@@ -462,6 +467,22 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
   const [batchPrefix, setBatchPrefix] = createSignal("");
   const [batchSuffix, setBatchSuffix] = createSignal("");
 
+  // Convert & Compress Studio Modal
+  const [studioOpen, setStudioOpen] = createSignal(false);
+  const [studioTab, setStudioTab] = createSignal<"convert" | "compress">("convert");
+  const [studioCaps, setStudioCaps] = createSignal<TransformCapsDto | null>(null);
+  const [studioTarget, setStudioTarget] = createSignal("");
+  const [studioCompressMode, setStudioCompressMode] = createSignal<"smart" | "archive">("smart");
+  const [studioPreset, setStudioPreset] = createSignal<"fast" | "balanced" | "max">("balanced");
+  const [studioArchiveFmt, setStudioArchiveFmt] = createSignal("zip");
+  const [studioQuality, setStudioQuality] = createSignal(80);
+  const [studioMaxDim, setStudioMaxDim] = createSignal<number | null>(null);
+  const [studioKeepSmaller, setStudioKeepSmaller] = createSignal(true);
+  const [studioReplace, setStudioReplace] = createSignal(false);
+  const [studioBusy, setStudioBusy] = createSignal(false);
+  const [studioResult, setStudioResult] = createSignal<TransformBatchResultDto | null>(null);
+  const [studioErr, setStudioErr] = createSignal<string | null>(null);
+
   // Git & Neutrino awareness + Storage Lens + Rich Preview state
   const [vcs, setVcs] = createSignal<FolderVcsDto | null>(null);
   const [lensOpen, setLensOpen] = createSignal(false);
@@ -676,6 +697,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       setErr(String(e));
     }
   };
+
 
   const loadDirectory = async (
     targetLoc: string,
@@ -1041,6 +1063,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     }
   };
 
+
   const openInTachyon = (targetPath?: string) => {
     const p = targetPath ?? (primarySelected()?.kind === "dir" ? primarySelected()!.path : currentLocation());
     if (p.startsWith("remote://") || p.startsWith("archive://")) {
@@ -1233,6 +1256,82 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     }
   };
 
+  const openTransformStudio = async (tab: "convert" | "compress") => {
+    const paths = [...selected()];
+    if (!paths.length || !isLocal()) return;
+    setMenu(null);
+    setStudioTab(tab);
+    setStudioResult(null);
+    setStudioErr(null);
+    setStudioOpen(true);
+    try {
+      const caps = await neutronTransformCaps(paths);
+      if (disposed) return;
+      setStudioCaps(caps);
+      if (caps.convert_targets.length > 0) {
+        setStudioTarget(caps.convert_targets[0]!);
+      } else {
+        setStudioTarget("");
+        if (tab === "convert") setStudioTab("compress");
+      }
+      if (!caps.supports_smart_shrink) {
+        setStudioCompressMode("archive");
+      } else {
+        setStudioCompressMode("smart");
+      }
+      if (caps.archive_formats.length > 0 && !caps.archive_formats.includes(studioArchiveFmt())) {
+        setStudioArchiveFmt(caps.archive_formats[0]!);
+      }
+    } catch (e) {
+      if (!disposed) setStudioErr(String(e));
+    }
+  };
+
+  const runTransformStudio = async () => {
+    const paths = [...selected()];
+    if (!paths.length || studioBusy()) return;
+    setStudioBusy(true);
+    setStudioErr(null);
+    setStudioResult(null);
+    try {
+      const res =
+        studioTab() === "convert"
+          ? await neutronConvert({
+              paths,
+              target_format: studioTarget(),
+              quality: studioQuality(),
+              max_dimension: studioMaxDim(),
+              replace_original: studioReplace(),
+            })
+          : await neutronCompress({
+              paths,
+              mode: studioCompressMode(),
+              preset: studioPreset(),
+              archive_format: studioArchiveFmt(),
+              quality: studioQuality(),
+              max_dimension: studioMaxDim(),
+              keep_smaller_only: studioKeepSmaller(),
+              replace_original: studioReplace(),
+            });
+      if (disposed) return;
+      setStudioResult(res);
+      const firstOut = res.items.find((i) => i.output)?.output;
+      if (res.failed > 0 && res.succeeded === 0) {
+        setStudioErr(res.items.find((i) => i.error)?.error ?? "Transform failed");
+      } else {
+        const verb = studioTab() === "convert" ? "Converted" : "Compressed";
+        setStatusNote(
+          `${verb} ${res.succeeded} item(s) in ${res.elapsed_ms}ms (${res.saved_pct >= 0 ? `-${res.saved_pct}%` : `+${Math.abs(res.saved_pct)}%`})`,
+        );
+        await refreshCurrent(firstOut ?? undefined);
+      }
+    } catch (e) {
+      if (!disposed) setStudioErr(String(e));
+    } finally {
+      if (!disposed) setStudioBusy(false);
+    }
+  };
+
   const performTrash = async (paths: string[]) => {
     if (!paths.length || !isLocal()) return;
     try {
@@ -1243,6 +1342,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       setErr(String(e));
     }
   };
+
 
   const performPermanentDelete = async (paths: string[]) => {
     setConfirmDelete(null);
@@ -1256,6 +1356,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     }
   };
 
+
   const performUndo = async () => {
     try {
       const msg = await neutronUndo();
@@ -1267,6 +1368,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       setErr(String(e));
     }
   };
+
 
   // Fuzzy modal search effect
   let fuzzyDebounce: number | null = null;
@@ -1332,6 +1434,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
     }
   };
 
+
   const handleKeyDown = (e: KeyboardEvent) => {
     const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
     const inInput = activeTag === "INPUT" || activeTag === "TEXTAREA";
@@ -1340,6 +1443,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
       if (menu()) return setMenu(null);
       if (fuzzyOpen()) return setFuzzyOpen(false);
       if (batchOpen()) return setBatchOpen(false);
+      if (studioOpen()) return setStudioOpen(false);
       if (confirmDelete()) return setConfirmDelete(null);
       if (promptState()) return setPromptState(null);
       if (lensOpen()) return closeStorageLens();
@@ -1833,6 +1937,38 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
               <path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.636 1.636 0 0 0 1.63 0z" />
             </svg>
             <span>Extract</span>
+          </button>
+
+          <button
+            type="button"
+            class="nv-rail-btn"
+            disabled={showDashboard() || selected().size === 0 || !isLocal()}
+            title="Convert file format (Image / Data / Video / Audio / Archive)"
+            onClick={() => void openTransformStudio("convert")}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 3h5v5" />
+              <path d="M21 3 9 15" />
+              <path d="M8 21H3v-5" />
+              <path d="m3 21 6-6" />
+            </svg>
+            <span>Convert</span>
+          </button>
+
+          <button
+            type="button"
+            class="nv-rail-btn"
+            disabled={showDashboard() || selected().size === 0 || !isLocal()}
+            title="Compress & shrink file size"
+            onClick={() => void openTransformStudio("compress")}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 14h6v6" />
+              <path d="m3 21 7-7" />
+              <path d="M20 10h-6V4" />
+              <path d="m21 3-7 7" />
+            </svg>
+            <span>Shrink</span>
           </button>
 
           <button
@@ -3127,6 +3263,20 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                               Extract
                             </button>
                           </Show>
+                          <Show when={isLocal()}>
+                            <button
+                              class="nv-chip-btn"
+                              onClick={() => void openTransformStudio("convert")}
+                            >
+                              Convert
+                            </button>
+                            <button
+                              class="nv-chip-btn"
+                              onClick={() => void openTransformStudio("compress")}
+                            >
+                              Shrink
+                            </button>
+                          </Show>
                         </>
                       )}
                     </Show>
@@ -3253,6 +3403,18 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                     <Show when={isLocal()}>
                       <button
                         class="nv-menu-item"
+                        onClick={() => void openTransformStudio("convert")}
+                      >
+                        <span>Convert Type…</span>
+                      </button>
+                      <button
+                        class="nv-menu-item"
+                        onClick={() => void openTransformStudio("compress")}
+                      >
+                        <span>Compress / Shrink…</span>
+                      </button>
+                      <button
+                        class="nv-menu-item"
                         onClick={() => {
                           setMenu(null);
                           void neutronArchiveCreate([...selected()]).then((r) => {
@@ -3261,7 +3423,7 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                           });
                         }}
                       >
-                        <span>Compress (.zip)</span>
+                        <span>Quick Zip (.zip)</span>
                       </button>
                     </Show>
                     <Show when={ent().kind === "archive" && isLocal()}>
@@ -3453,6 +3615,315 @@ const NeutronView: Component<NeutronViewProps> = (props) => {
                 </button>
                 <button class="nv-btn-primary" onClick={() => void applyBatchRename()}>
                   Rename
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      </Show>
+
+      {/* Convert & Compress Studio Modal */}
+      <Show when={studioOpen()}>
+        <Portal>
+          <div class="nv-backdrop" onClick={() => setStudioOpen(false)}>
+            <div class="nv-modal nv-studio-modal" onClick={(e) => e.stopPropagation()}>
+              <div class="nv-modal-head nv-studio-head">
+                <div class="nv-seg" role="tablist" aria-label="Transform mode">
+                  <button
+                    type="button"
+                    classList={{ "nv-seg-btn": true, active: studioTab() === "convert" }}
+                    onClick={() => {
+                      setStudioTab("convert");
+                      setStudioResult(null);
+                      setStudioErr(null);
+                    }}
+                  >
+                    Convert Type
+                  </button>
+                  <button
+                    type="button"
+                    classList={{ "nv-seg-btn": true, active: studioTab() === "compress" }}
+                    onClick={() => {
+                      setStudioTab("compress");
+                      setStudioResult(null);
+                      setStudioErr(null);
+                    }}
+                  >
+                    Compress / Shrink
+                  </button>
+                </div>
+                <Show when={studioCaps()}>
+                  {(caps) => (
+                    <span class="nv-studio-meta">
+                      {caps().item_count} item(s) · {formatBytes(caps().total_bytes)} · {caps().category}
+                    </span>
+                  )}
+                </Show>
+              </div>
+
+              <Show when={studioCaps()}>
+                {(caps) => (
+                  <div class="nv-studio-accels">
+                    <For each={caps().accelerators}>
+                      {(acc) => <span class="nv-studio-chip">{acc}</span>}
+                    </For>
+                  </div>
+                )}
+              </Show>
+
+              <div class="nv-studio-body">
+                <Show
+                  when={studioTab() === "convert"}
+                  fallback={
+                    <>
+                      <div class="nv-studio-row">
+                        <span class="nv-studio-lbl">Mode</span>
+                        <div class="nv-pill-group">
+                          <Show when={studioCaps()?.supports_smart_shrink !== false}>
+                            <button
+                              type="button"
+                              classList={{
+                                "nv-chip-btn": true,
+                                active: studioCompressMode() === "smart",
+                              }}
+                              onClick={() => setStudioCompressMode("smart")}
+                            >
+                              Smart Shrink (keep usable)
+                            </button>
+                          </Show>
+                          <button
+                            type="button"
+                            classList={{
+                              "nv-chip-btn": true,
+                              active: studioCompressMode() === "archive",
+                            }}
+                            onClick={() => setStudioCompressMode("archive")}
+                          >
+                            Pack Archive
+                          </button>
+                        </div>
+                      </div>
+
+                      <Show when={studioCompressMode() === "archive"}>
+                        <div class="nv-studio-row">
+                          <span class="nv-studio-lbl">Archive Format</span>
+                          <div class="nv-pill-group">
+                            <For each={studioCaps()?.archive_formats ?? ["zip", "tar.gz"]}>
+                              {(fmt) => (
+                                <button
+                                  type="button"
+                                  classList={{
+                                    "nv-chip-btn": true,
+                                    active: studioArchiveFmt() === fmt,
+                                  }}
+                                  onClick={() => setStudioArchiveFmt(fmt)}
+                                >
+                                  .{fmt}
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </div>
+                      </Show>
+
+                      <div class="nv-studio-row">
+                        <span class="nv-studio-lbl">Speed / Ratio Preset</span>
+                        <div class="nv-pill-group">
+                          {(["fast", "balanced", "max"] as const).map((p) => (
+                            <button
+                              type="button"
+                              classList={{
+                                "nv-chip-btn": true,
+                                active: studioPreset() === p,
+                              }}
+                              onClick={() => setStudioPreset(p)}
+                            >
+                              {p === "fast" ? "Fast" : p === "balanced" ? "Balanced" : "Max Shrink"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <Show
+                        when={
+                          studioCompressMode() === "smart" &&
+                          (studioCaps()?.category === "image" ||
+                            studioCaps()?.category === "video" ||
+                            studioCaps()?.category === "mixed")
+                        }
+                      >
+                        <div class="nv-studio-row">
+                          <span class="nv-studio-lbl">Quality ({studioQuality()})</span>
+                          <input
+                            class="nv-studio-slider"
+                            type="range"
+                            min="30"
+                            max="98"
+                            value={studioQuality()}
+                            onInput={(e) => setStudioQuality(Number(e.currentTarget.value))}
+                          />
+                        </div>
+                      </Show>
+
+                      <div class="nv-studio-toggles">
+                        <label class="nv-studio-check">
+                          <input
+                            type="checkbox"
+                            checked={studioKeepSmaller()}
+                            onChange={(e) => setStudioKeepSmaller(e.currentTarget.checked)}
+                          />
+                          <span>Only keep output if smaller than original</span>
+                        </label>
+                        <label class="nv-studio-check">
+                          <input
+                            type="checkbox"
+                            checked={studioReplace()}
+                            onChange={(e) => setStudioReplace(e.currentTarget.checked)}
+                          />
+                          <span>Replace original (moves original to Trash)</span>
+                        </label>
+                      </div>
+                    </>
+                  }
+                >
+                  <Show
+                    when={(studioCaps()?.convert_targets.length ?? 0) > 0}
+                    fallback={
+                      <div class="nv-studio-note">
+                        Mixed folders/unknown binary files cannot convert formats directly — switch to <strong>Compress / Shrink</strong> to pack or shrink them.
+                      </div>
+                    }
+                  >
+                    <div class="nv-studio-row">
+                      <span class="nv-studio-lbl">Target Format</span>
+                      <div class="nv-pill-group">
+                        <For each={studioCaps()?.convert_targets ?? []}>
+                          {(fmt) => (
+                            <button
+                              type="button"
+                              classList={{
+                                "nv-chip-btn": true,
+                                active: studioTarget() === fmt,
+                              }}
+                              onClick={() => setStudioTarget(fmt)}
+                            >
+                              .{fmt}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+
+                    <Show
+                      when={
+                        studioCaps()?.category === "image" || studioCaps()?.category === "video"
+                      }
+                    >
+                      <div class="nv-studio-row">
+                        <span class="nv-studio-lbl">Quality ({studioQuality()})</span>
+                        <input
+                          class="nv-studio-slider"
+                          type="range"
+                          min="30"
+                          max="100"
+                          value={studioQuality()}
+                          onInput={(e) => setStudioQuality(Number(e.currentTarget.value))}
+                        />
+                      </div>
+                    </Show>
+
+                    <Show when={studioCaps()?.category === "image"}>
+                      <div class="nv-studio-row">
+                        <span class="nv-studio-lbl">Max Dimension</span>
+                        <div class="nv-pill-group">
+                          {[
+                            { label: "Original", val: null },
+                            { label: "2560px", val: 2560 },
+                            { label: "1920px", val: 1920 },
+                            { label: "1280px", val: 1280 },
+                            { label: "800px", val: 800 },
+                          ].map((opt) => (
+                            <button
+                              type="button"
+                              classList={{
+                                "nv-chip-btn": true,
+                                active: studioMaxDim() === opt.val,
+                              }}
+                              onClick={() => setStudioMaxDim(opt.val)}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </Show>
+
+                    <div class="nv-studio-toggles">
+                      <label class="nv-studio-check">
+                        <input
+                          type="checkbox"
+                          checked={studioReplace()}
+                          onChange={(e) => setStudioReplace(e.currentTarget.checked)}
+                        />
+                        <span>Move original file(s) to Trash after conversion</span>
+                      </label>
+                    </div>
+                  </Show>
+                </Show>
+
+                <Show when={studioErr()}>
+                  {(e) => <div class="nv-studio-err">{e()}</div>}
+                </Show>
+
+                <Show when={studioResult()}>
+                  {(res) => (
+                    <div class="nv-studio-result">
+                      <div class="nv-studio-res-top">
+                        <strong>
+                          {formatBytes(res().total_original_bytes)} →{" "}
+                          {formatBytes(res().total_output_bytes)}
+                        </strong>
+                        <span class="nv-studio-res-pct">
+                          {res().total_saved_bytes >= 0
+                            ? `-${res().saved_pct}% saved`
+                            : `+${Math.abs(res().saved_pct)}%`}
+                        </span>
+                      </div>
+                      <div class="nv-studio-res-sub">
+                        {res().succeeded} done
+                        {res().skipped ? ` · ${res().skipped} skipped (already optimal)` : ""}
+                        {res().failed ? ` · ${res().failed} failed` : ""} · {res().elapsed_ms} ms ·{" "}
+                        {res().throughput_mb_s} MB/s
+                      </div>
+                    </div>
+                  )}
+                </Show>
+              </div>
+
+              <div class="nv-modal-foot">
+                <button
+                  type="button"
+                  class="nv-chip-btn"
+                  onClick={() => setStudioOpen(false)}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  class="nv-btn-primary"
+                  disabled={
+                    studioBusy() ||
+                    (studioTab() === "convert" && !studioTarget())
+                  }
+                  onClick={() => void runTransformStudio()}
+                >
+                  {studioBusy()
+                    ? "Running…"
+                    : studioTab() === "convert"
+                      ? `Convert to .${studioTarget()}`
+                      : studioCompressMode() === "archive"
+                        ? `Pack .${studioArchiveFmt()}`
+                        : "Shrink Now"}
                 </button>
               </div>
             </div>

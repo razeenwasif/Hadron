@@ -8,9 +8,10 @@ mod real {
     use std::sync::Arc;
 
     use flux_neutron::{
-        ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FolderVcsDto, FuzzyHit, ListOptions,
-        NeutronEngine, NeutronError, NeutronListing, NeutronPlaces, PreviewData, RecentFile,
-        RemoteStorageGroup, SortBy, SortDir, StorageScanDto,
+        ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, CompressRequestDto,
+        ConvertRequestDto, FolderVcsDto, FuzzyHit, ListOptions, NeutronEngine, NeutronError,
+        NeutronListing, NeutronPlaces, PreviewData, RecentFile, RemoteStorageGroup, SortBy,
+        SortDir, StorageScanDto, TransformBatchResultDto, TransformCapsDto,
     };
     use tauri::{AppHandle, Emitter, State};
 
@@ -294,6 +295,33 @@ mod real {
     ) -> Result<StorageScanDto, String> {
         let eng = manager.engine();
         run_blocking(move || eng.storage_lens(&location)).await
+    }
+
+    #[tauri::command]
+    pub async fn neutron_transform_caps(
+        manager: State<'_, NeutronManager>,
+        paths: Vec<String>,
+    ) -> Result<TransformCapsDto, String> {
+        let eng = manager.engine();
+        run_blocking(move || eng.transform_caps(&paths)).await
+    }
+
+    #[tauri::command]
+    pub async fn neutron_convert(
+        manager: State<'_, NeutronManager>,
+        request: ConvertRequestDto,
+    ) -> Result<TransformBatchResultDto, String> {
+        let eng = manager.engine();
+        run_blocking(move || eng.convert_files(&request)).await
+    }
+
+    #[tauri::command]
+    pub async fn neutron_compress(
+        manager: State<'_, NeutronManager>,
+        request: CompressRequestDto,
+    ) -> Result<TransformBatchResultDto, String> {
+        let eng = manager.engine();
+        run_blocking(move || eng.compress_files(&request)).await
     }
 }
 #[cfg(desktop)]
@@ -643,6 +671,89 @@ mod stub {
         _manager: State<'_, NeutronManager>,
         _location: String,
     ) -> Result<StorageScanDto, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct TransformCapsDto {
+        pub category: String,
+        pub convert_targets: Vec<String>,
+        pub archive_formats: Vec<String>,
+        pub supports_smart_shrink: bool,
+        pub total_bytes: u64,
+        pub item_count: usize,
+        pub accelerators: Vec<String>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ConvertRequestDto {
+        pub paths: Vec<String>,
+        pub target_format: String,
+        pub quality: Option<u8>,
+        pub max_dimension: Option<u32>,
+        pub replace_original: bool,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct CompressRequestDto {
+        pub paths: Vec<String>,
+        pub mode: String,
+        pub preset: String,
+        pub archive_format: Option<String>,
+        pub quality: Option<u8>,
+        pub max_dimension: Option<u32>,
+        pub keep_smaller_only: bool,
+        pub replace_original: bool,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct TransformItemResultDto {
+        pub source: String,
+        pub output: Option<String>,
+        pub original_bytes: u64,
+        pub output_bytes: u64,
+        pub saved_bytes: i64,
+        pub saved_pct: f64,
+        pub engine: String,
+        pub skipped: bool,
+        pub error: Option<String>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct TransformBatchResultDto {
+        pub items: Vec<TransformItemResultDto>,
+        pub succeeded: usize,
+        pub skipped: usize,
+        pub failed: usize,
+        pub total_original_bytes: u64,
+        pub total_output_bytes: u64,
+        pub total_saved_bytes: i64,
+        pub saved_pct: f64,
+        pub elapsed_ms: u64,
+        pub throughput_mb_s: f64,
+    }
+
+    #[tauri::command]
+    pub async fn neutron_transform_caps(
+        _manager: State<'_, NeutronManager>,
+        _paths: Vec<String>,
+    ) -> Result<TransformCapsDto, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn neutron_convert(
+        _manager: State<'_, NeutronManager>,
+        _request: ConvertRequestDto,
+    ) -> Result<TransformBatchResultDto, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    #[tauri::command]
+    pub async fn neutron_compress(
+        _manager: State<'_, NeutronManager>,
+        _request: CompressRequestDto,
+    ) -> Result<TransformBatchResultDto, String> {
         Err(UNAVAILABLE.into())
     }
 }

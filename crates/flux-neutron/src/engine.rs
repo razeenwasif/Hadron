@@ -30,9 +30,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, FolderVcsDto, FuzzyHit, ListOptions,
-    NeutronEntry, NeutronError, NeutronListing, NeutronPlace, NeutronPlaces, NtrInfoDto,
-    PreviewData, RecentFile, RemoteStorageGroup, RemoteVolumeDto, StorageEntryDto, StorageScanDto,
+    ArchiveSummaryDto, BatchRenamePair, BatchRenameResult, CompressRequestDto, ConvertRequestDto,
+    FolderVcsDto, FuzzyHit, ListOptions, NeutronEntry, NeutronError, NeutronListing, NeutronPlace,
+    NeutronPlaces, NtrInfoDto, PreviewData, RecentFile, RemoteStorageGroup, RemoteVolumeDto,
+    StorageEntryDto, StorageScanDto, TransformBatchResultDto, TransformCapsDto,
 };
 
 const MAX_ARCHIVE_CACHE: usize = 8;
@@ -1433,6 +1434,22 @@ impl NeutronEngine {
     pub fn reveal(&self, paths: &[String]) -> Result<(), NeutronError> {
         let pbs: Vec<PathBuf> = paths.iter().map(|s| expand_local(s)).collect();
         shell_reveal(&pbs).map_err(NeutronError::Shell)
+    }
+
+    pub fn transform_caps(&self, paths: &[String]) -> Result<TransformCapsDto, NeutronError> {
+        crate::transform::inspect_caps(paths)
+    }
+
+    pub fn convert_files(&self, req: &ConvertRequestDto) -> Result<TransformBatchResultDto, NeutronError> {
+        let res = crate::transform::convert_files(req)?;
+        self.walk_cache.lock().clear();
+        Ok(res)
+    }
+
+    pub fn compress_files(&self, req: &CompressRequestDto) -> Result<TransformBatchResultDto, NeutronError> {
+        let res = crate::transform::compress_files(req)?;
+        self.walk_cache.lock().clear();
+        Ok(res)
     }
 
     pub fn tag_toggle(&self, paths: &[String], color: u8, on: bool) -> Result<(), NeutronError> {

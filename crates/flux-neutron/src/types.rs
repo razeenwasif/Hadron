@@ -252,3 +252,80 @@ pub struct RemoteStorageGroup {
     pub label: String,
     pub volumes: Vec<RemoteVolumeDto>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransformCapsDto {
+    pub category: String,
+    pub convert_targets: Vec<String>,
+    pub archive_formats: Vec<String>,
+    pub supports_smart_shrink: bool,
+    pub total_bytes: u64,
+    pub item_count: usize,
+    pub accelerators: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConvertRequestDto {
+    pub paths: Vec<String>,
+    pub target_format: String,
+    #[serde(default)]
+    pub quality: Option<u8>,
+    #[serde(default)]
+    pub max_dimension: Option<u32>,
+    #[serde(default)]
+    pub replace_original: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompressRequestDto {
+    pub paths: Vec<String>,
+    #[serde(default = "default_smart_mode")]
+    pub mode: String,
+    #[serde(default = "default_balanced_preset")]
+    pub preset: String,
+    #[serde(default)]
+    pub archive_format: Option<String>,
+    #[serde(default)]
+    pub quality: Option<u8>,
+    #[serde(default)]
+    pub max_dimension: Option<u32>,
+    #[serde(default = "default_true")]
+    pub keep_smaller_only: bool,
+    #[serde(default)]
+    pub replace_original: bool,
+}
+
+fn default_smart_mode() -> String {
+    "smart".to_string()
+}
+
+fn default_balanced_preset() -> String {
+    "balanced".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransformItemResultDto {
+    pub source: String,
+    pub output: Option<String>,
+    pub original_bytes: u64,
+    pub output_bytes: u64,
+    pub saved_bytes: i64,
+    pub saved_pct: f64,
+    pub engine: String,
+    pub skipped: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransformBatchResultDto {
+    pub items: Vec<TransformItemResultDto>,
+    pub succeeded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub total_original_bytes: u64,
+    pub total_output_bytes: u64,
+    pub total_saved_bytes: i64,
+    pub saved_pct: f64,
+    pub elapsed_ms: u64,
+    pub throughput_mb_s: f64,
+}

@@ -146,6 +146,60 @@ export interface RemoteStorageGroup {
   volumes: RemoteVolumeDto[];
 }
 
+export interface TransformCapsDto {
+  category: string;
+  convert_targets: string[];
+  archive_formats: string[];
+  supports_smart_shrink: boolean;
+  total_bytes: number;
+  item_count: number;
+  accelerators: string[];
+}
+
+export interface ConvertRequestDto {
+  paths: string[];
+  target_format: string;
+  quality?: number | null;
+  max_dimension?: number | null;
+  replace_original: boolean;
+}
+
+export interface CompressRequestDto {
+  paths: string[];
+  mode: "smart" | "archive";
+  preset: "fast" | "balanced" | "max";
+  archive_format?: string | null;
+  quality?: number | null;
+  max_dimension?: number | null;
+  keep_smaller_only: boolean;
+  replace_original: boolean;
+}
+
+export interface TransformItemResultDto {
+  source: string;
+  output: string | null;
+  original_bytes: number;
+  output_bytes: number;
+  saved_bytes: number;
+  saved_pct: number;
+  engine: string;
+  skipped: boolean;
+  error: string | null;
+}
+
+export interface TransformBatchResultDto {
+  items: TransformItemResultDto[];
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  total_original_bytes: number;
+  total_output_bytes: number;
+  total_saved_bytes: number;
+  saved_pct: number;
+  elapsed_ms: number;
+  throughput_mb_s: number;
+}
+
 export const neutronPlaces = () => invoke<NeutronPlaces>("neutron_places");
 
 export const neutronRecent = () => invoke<RecentFile[]>("neutron_recent");
@@ -231,6 +285,15 @@ export const neutronVcs = (location: string) =>
 
 export const neutronStorageLens = (location: string) =>
   invoke<StorageScanDto>("neutron_storage_lens", { location });
+
+export const neutronTransformCaps = (paths: string[]) =>
+  invoke<TransformCapsDto>("neutron_transform_caps", { paths });
+
+export const neutronConvert = (request: ConvertRequestDto) =>
+  invoke<TransformBatchResultDto>("neutron_convert", { request });
+
+export const neutronCompress = (request: CompressRequestDto) =>
+  invoke<TransformBatchResultDto>("neutron_compress", { request });
 
 export const onNeutronWatch = (
   cb: (payload: { path: string }) => void,

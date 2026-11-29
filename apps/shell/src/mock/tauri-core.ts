@@ -1519,6 +1519,30 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "neutron_archive_extract":
     case "neutron_archive_create":
       return Promise.resolve({ destination: "/home/you/Archive.zip", files: 0, bytes: 0, refused: [] } as T);
+    case "neutron_transform_caps":
+      return Promise.resolve({
+        category: "image",
+        convert_targets: ["webp", "jpg", "png", "bmp", "gif", "tiff", "ico", "gz", "br"],
+        archive_formats: ["zip", "tar.gz", "br", "gz"],
+        supports_smart_shrink: true,
+        total_bytes: 102400,
+        item_count: 1,
+        accelerators: ["Rayon Multi-core", "zlib-rs SIMD", "Brotli"],
+      } as T);
+    case "neutron_convert":
+    case "neutron_compress":
+      return Promise.resolve({
+        items: [],
+        succeeded: 1,
+        skipped: 0,
+        failed: 0,
+        total_original_bytes: 102400,
+        total_output_bytes: 34800,
+        total_saved_bytes: 67600,
+        saved_pct: 66.0,
+        elapsed_ms: 8,
+        throughput_mb_s: 12.5,
+      } as T);
     case "neutron_unwatch":
     case "neutron_copy":
     case "neutron_move":

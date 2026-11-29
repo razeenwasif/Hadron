@@ -1,6 +1,7 @@
 //! Headless Neutron file engine, fuzzy finder, archives, and remote SFTP/FTP bridge.
 
 pub mod engine;
+pub mod transform;
 pub mod types;
 
 pub use engine::{neutron_data_dir, NeutronEngine};

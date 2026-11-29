@@ -21,3 +21,10 @@ tracing.workspace = true
 thiserror.workspace = true
 rayon.workspace = true
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico", "tiff"] }
+flate2 = "1"
+brotli = "8"
+tar = "0.4"
+zip = { version = "6", default-features = false, features = ["deflate"] }
+csv = "1"
+toml = "0.8"

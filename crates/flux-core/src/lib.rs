@@ -1948,6 +1948,9 @@ pub fn run(intent: cli::LaunchIntent) {
             neutron::neutron_archive_create,
             neutron::neutron_vcs,
             neutron::neutron_storage_lens,
+            neutron::neutron_transform_caps,
+            neutron::neutron_convert,
+            neutron::neutron_compress,
         ])
         .build(context)
         .expect("error while building Flux");
