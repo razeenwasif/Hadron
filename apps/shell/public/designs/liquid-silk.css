@@ -703,8 +703,6 @@
 }
 :root[data-design][data-silk] .pages-bar .pages-chip:hover {
   background: rgba(var(--silk-tint), 0.55);
-  backdrop-filter: var(--silk-blur);
-  -webkit-backdrop-filter: var(--silk-blur);
 }
 :root[data-design][data-silk] .pages-bar .pages-chip.active {
   background: rgba(var(--silk-tint), 0.72);
@@ -1843,6 +1841,8 @@
 }
 :root[data-design][data-silk][data-theme="graphite"] .pages-bar .pages-chip:hover {
   background: #111114;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 :root[data-design][data-silk][data-theme="graphite"] .pages-bar .pages-chip.active {
   background: #16161b;

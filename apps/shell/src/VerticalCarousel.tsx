@@ -29,6 +29,7 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
   let reduced = false;
   let rafId = 0;
   let lastTs = 0;
+  let scrollClearTimer = 0;
 
   const pitch = () => props.itemHeight + props.gap;
   const looping = () => props.count >= 3 && availH() >= pitch() * 2;
@@ -68,7 +69,7 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
       if (pos > total - p) pos -= total;
       if (pos <= -itemH || pos >= viewH) {
         el.style.opacity = "0";
-        el.style.pointerEvents = "none";
+        if (el.style.pointerEvents !== "none") el.style.pointerEvents = "none";
         el.style.transform = `translate3d(-50%, ${pos.toFixed(1)}px, 0) scale(0.72)`;
       } else {
         const center = pos + itemH * 0.5;
@@ -79,7 +80,7 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
         const opacity = 0.14 + 0.86 * s;
         el.style.transform = `translate3d(-50%, ${pos.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
         el.style.opacity = opacity.toFixed(3);
-        el.style.pointerEvents = "";
+        if (el.style.pointerEvents !== "") el.style.pointerEvents = "";
       }
     }
     viewportEl.dataset.voffset = offset.toFixed(1);
@@ -162,14 +163,31 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
       render();
       startLoop();
     };
+    const clearScrolling = () => {
+      if (scrollClearTimer) {
+        clearTimeout(scrollClearTimer);
+        scrollClearTimer = 0;
+      }
+      delete viewportEl.dataset.scrolling;
+      if (trackEl.style.pointerEvents) trackEl.style.pointerEvents = "";
+    };
+    const onPointerDown = () => clearScrolling();
     const onWheel = (e: WheelEvent) => {
       if (!looping()) return;
       e.preventDefault();
+      if (!viewportEl.dataset.scrolling) {
+        viewportEl.dataset.scrolling = "1";
+        trackEl.style.pointerEvents = "none";
+      }
+      if (scrollClearTimer) clearTimeout(scrollClearTimer);
+      scrollClearTimer = window.setTimeout(clearScrolling, 120);
       offset += e.deltaY * 0.85;
       wheelVel = Math.max(-420, Math.min(420, wheelVel + e.deltaY * 1.4));
       props.onScroll?.();
-      render();
-      startLoop();
+      if (!rafId) {
+        render();
+        startLoop();
+      }
     };
     const onVis = () => {
       if (document.hidden) stopLoop();
@@ -178,6 +196,7 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
 
     viewportEl.addEventListener("pointerenter", onEnter);
     viewportEl.addEventListener("pointerleave", onLeave);
+    viewportEl.addEventListener("pointerdown", onPointerDown);
     viewportEl.addEventListener("focusin", onFocusIn);
     viewportEl.addEventListener("focusout", onFocusOut);
     viewportEl.addEventListener("dragstart", onDragStart);
@@ -187,11 +206,13 @@ const VerticalCarousel: Component<VerticalCarouselProps> = (props) => {
 
     onCleanup(() => {
       stopLoop();
+      clearScrolling();
       ro.disconnect();
       mo.disconnect();
       mql?.removeEventListener("change", onMotion);
       viewportEl.removeEventListener("pointerenter", onEnter);
       viewportEl.removeEventListener("pointerleave", onLeave);
+      viewportEl.removeEventListener("pointerdown", onPointerDown);
       viewportEl.removeEventListener("focusin", onFocusIn);
       viewportEl.removeEventListener("focusout", onFocusOut);
       viewportEl.removeEventListener("dragstart", onDragStart);
