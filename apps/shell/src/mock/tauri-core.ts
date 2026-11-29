@@ -3072,7 +3072,188 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "alias_set_muted":
     case "alias_remove":
       return Promise.resolve(undefined as T);
+    case "electron_vault_snapshot":
+    case "electron_set_vault": {
+      const notes = Object.entries(mockVaultFiles)
+        .filter(([p]) => p.endsWith(".md"))
+        .map(([p, body]) => ({
+          path: p,
+          title: body.match(/^#\s+(.+)/m)?.[1]?.trim() ?? p.replace(/\.md$/, ""),
+          outgoing: [...body.matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)].map((m) => m[1]!.trim()),
+          unresolved: [],
+          tags: [...body.matchAll(/(?:^|\s)#([A-Za-z_][A-Za-z0-9_-]*)/g)].map((m) => m[1]!),
+          aliases: [],
+          properties: [],
+          mtime: Math.floor(Date.now() / 1000),
+          size: body.length,
+          word_count: body.split(/\s+/).filter(Boolean).length,
+        }));
+      return Promise.resolve({
+        root: String(args?.path ?? "~/OnyxVault"),
+        name: "OnyxVault",
+        exists: true,
+        tree: {
+          path: "",
+          name: "OnyxVault",
+          is_dir: true,
+          mtime: 0,
+          children: Object.keys(mockVaultFiles).map((p) => ({
+            path: p,
+            name: p,
+            is_dir: false,
+            children: [],
+            mtime: Math.floor(Date.now() / 1000),
+            ext: p.split(".").pop() ?? null,
+          })),
+        },
+        notes,
+        bookmarks: mockVaultBookmarks,
+        todos: [{ path: "Welcome.md", title: "Welcome to Electron in Hadron", line: 5, text: "Explore the Knowledge Graph", mtime: 1 }],
+        graph: {
+          nodes: [
+            ...notes.map((n) => ({ id: n.path, title: n.title, kind: "note", degree: 1, folder: "", tags: n.tags })),
+            { id: "scribe:mock-scribe-1", title: "Kinematics Notes", kind: "scribe", degree: 1, folder: "Physics/Lecture 1", tags: [] },
+          ],
+          links: notes.length > 1 ? [{ source: 0, target: 1, kind: "link" }] : [],
+        },
+      } as T);
+    }
+    case "electron_read_file":
+      return Promise.resolve((mockVaultFiles[String(args?.relPath ?? "")] ?? "") as T);
+    case "electron_write_file": {
+      const p = String(args?.relPath ?? "Untitled.md");
+      const content = String(args?.content ?? "");
+      mockVaultFiles[p] = content;
+      return Promise.resolve({
+        path: p,
+        title: content.match(/^#\s+(.+)/m)?.[1]?.trim() ?? p.replace(/\.md$/, ""),
+        outgoing: [],
+        unresolved: [],
+        tags: [],
+        aliases: [],
+        properties: [],
+        mtime: Math.floor(Date.now() / 1000),
+        size: content.length,
+        word_count: content.split(/\s+/).filter(Boolean).length,
+      } as T);
+    }
+    case "electron_create_file": {
+      const p = String(args?.relPath ?? "Untitled.md");
+      const name = p.includes(".") ? p : `${p}.md`;
+      mockVaultFiles[name] = String(args?.content ?? `# ${name.replace(/\.md$/, "")}\n\n`);
+      return Promise.resolve(name as T);
+    }
+    case "electron_create_folder":
+      return Promise.resolve(undefined as T);
+    case "electron_rename_path": {
+      const from = String(args?.from ?? "");
+      const to = String(args?.to ?? "");
+      if (from in mockVaultFiles) {
+        mockVaultFiles[to] = mockVaultFiles[from]!;
+        delete mockVaultFiles[from];
+      }
+      return Promise.resolve([] as T);
+    }
+    case "electron_delete_path":
+      delete mockVaultFiles[String(args?.relPath ?? "")];
+      return Promise.resolve(undefined as T);
+    case "electron_search": {
+      const q = String(args?.query ?? "").toLowerCase();
+      return Promise.resolve(
+        Object.entries(mockVaultFiles)
+          .filter(([, b]) => b.toLowerCase().includes(q))
+          .map(([path, b]) => ({ path, title: path.replace(/\.md$/, ""), line: 1, snippet: b.slice(0, 80), score: 50 })) as T,
+      );
+    }
+    case "electron_backlinks":
+      return Promise.resolve([] as T);
+    case "electron_toggle_task": {
+      const p = String(args?.relPath ?? "");
+      return Promise.resolve((mockVaultFiles[p] ?? "") as T);
+    }
+    case "electron_toggle_bookmark": {
+      const p = String(args?.relPath ?? "");
+      const idx = mockVaultBookmarks.indexOf(p);
+      if (idx >= 0) mockVaultBookmarks.splice(idx, 1);
+      else mockVaultBookmarks.push(p);
+      return Promise.resolve([...mockVaultBookmarks] as T);
+    }
+    case "electron_daily_note": {
+      const p = `Daily/${new Date().toISOString().slice(0, 10)}.md`;
+      mockVaultFiles[p] ??= `# ${new Date().toISOString().slice(0, 10)}\n\n## Notes\n`;
+      return Promise.resolve(p as T);
+    }
+    case "scribe_status":
+      return Promise.resolve({
+        available: false,
+        native_loaded: false,
+        root: "~/Documents/Scribe Notebooks",
+        dylib_path: null,
+        detail: "Preview mode (Scribe notebook reader)",
+      } as T);
+    case "scribe_list_notebooks":
+      return Promise.resolve([
+        {
+          name: "Physics",
+          path: "Physics",
+          sections: [
+            {
+              name: "Lecture 1",
+              path: "Physics/Lecture 1",
+              pages: [
+                {
+                  id: "mock-scribe-1",
+                  title: "Kinematics Notes",
+                  path: "Physics/Lecture 1/Kinematics Notes.json",
+                  notebook: "Physics",
+                  section: "Lecture 1",
+                  modified: Math.floor(Date.now() / 1000),
+                  preview: "v = u + at · See [[Welcome]]",
+                  links: ["Welcome"],
+                },
+              ],
+            },
+          ],
+        },
+      ] as T);
+    case "scribe_read_page_preview":
+      return Promise.resolve({
+        id: "mock-scribe-1",
+        title: "Kinematics Notes",
+        path: String(args?.path ?? ""),
+        notebook: "Physics",
+        section: "Lecture 1",
+        blocks: ["v = u + at", "s = ut + 1/2 at^2", "Linked with [[Welcome]]"],
+        stroke_count: 14,
+        image_count: 0,
+        links: ["Welcome"],
+      } as T);
+    case "scribe_search":
+      return Promise.resolve([] as T);
+    case "scribe_show":
+    case "scribe_set_bounds":
+    case "scribe_hide":
+    case "scribe_open_page":
+    case "scribe_open_link":
+      return Promise.resolve(undefined as T);
+    case "scribe_perform":
+      return Promise.resolve(true as T);
     default:
       return Promise.resolve(undefined as T);
   }
 }
+
+const mockVaultFiles: Record<string, string> = {
+  "Welcome.md":
+    "---\ntags: [hadron, electron]\nstatus: ready\n---\n# Welcome to Electron in Hadron\n\nWrite Markdown notes alongside your browser tabs, or switch to [[Research]] and [[scribe:mock-scribe-1]].\n\n- [ ] Explore the Knowledge Graph #todo\n",
+  "Research.md":
+    "---\ntags: [research]\n---\n# Research\n\nBack to [[Welcome]]. Inline math: $E = mc^2$.\n",
+  "Board.canvas": JSON.stringify({
+    nodes: [
+      { id: "n1", type: "text", text: "Hadron × Electron", x: 60, y: 60, width: 220, height: 110, color: "4" },
+      { id: "n2", type: "text", text: "Scribe Pen Studio", x: 360, y: 120, width: 220, height: 110, color: "2" },
+    ],
+    edges: [{ id: "e1", fromNode: "n1", toNode: "n2", label: "links" }],
+  }),
+};
+const mockVaultBookmarks: string[] = ["Welcome.md"];

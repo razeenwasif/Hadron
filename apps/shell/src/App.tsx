@@ -9,15 +9,9 @@ import {
   type TabMode,
 } from "./tabMode";
 import "./interfacePreferences";
-import {
-  launcherInitial,
-  launcherMode,
-  launcherOpen,
-  setLauncherOpen,
-  setLauncherOpener,
-  setLauncherShown,
-  setNewSpaceOpen,
-} from "./launcherOpen";
+import { launcherInitial, launcherMode, launcherOpen, setLauncherOpen, setLauncherOpener, setLauncherShown, setNewSpaceOpen } from "./launcherOpen";
+import { electronOpen } from "./electronOpen";
+import { invoke } from "@tauri-apps/api/core";
 import { setPageStill } from "./pageStill";
 /**
  * Flux shell — Arc-style vertical layout (ADR 0002).
@@ -1430,6 +1424,32 @@ const App: Component = () => {
       (open) => {
         if (open) hideActivePage();
         else showActivePageIfClear();
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      electronOpen,
+      (open) => {
+        if (open) {
+          setSidebarOpen(true);
+          hideActivePage();
+          for (const t of tilePanes() ?? []) {
+            if (t.kind === "browser" && openedWebviews.has(t.id)) wv(webviewHide(t.id));
+          }
+        } else {
+          void invoke("scribe_hide").catch(() => {});
+          showActivePageIfClear();
+          const tp = tilePanes();
+          if (tp && !pageOverlayActive()) {
+            for (const t of tp) {
+              if (t.kind === "browser" && openedWebviews.has(t.id) && !isStartUrl(t.url)) {
+                wv(webviewShow(t.id));
+              }
+            }
+          }
+        }
       },
       { defer: true },
     ),

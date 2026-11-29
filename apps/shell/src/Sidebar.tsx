@@ -1,6 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
 import { keyOf, withKey } from "./keyLabel";
 import { setLauncherOpen } from "./launcherOpen";
+import { closeElectronStudio, electronOpen } from "./electronOpen";
 /**
  * Sidebar — the Arc-style left rail (ADR 0002): tab strip (pinned tiles, groups,
  * folders, split-view pairs), omnibox + suggestions, workspaces, footer panels
@@ -29,7 +29,6 @@ import {
   type OmniAnswerSource,
   type TabGroup,
   type TabMeta,
-  type Workspace,
 } from "./ipc";
 import {
   activeId,
@@ -58,7 +57,6 @@ import {
   focusTab,
   folderTabs,
   folders,
-  generateWorkspaceIcon,
   groupByTopic,
   groupColor,
   groupWithTab,
@@ -75,12 +73,10 @@ import {
   playgroundOpen,
   readerOpen,
   recolorGroup,
-  recolorWorkspace,
   refreshFavicon,
   renameFolder,
   renameGroup,
   renameTab,
-  renameWorkspace,
   wsRenameRequest,
   clearWorkspaceRename,
   reorderPanels,
@@ -89,7 +85,6 @@ import {
   setSplitPickerOpen,
   setTabFolder,
   setTabGroup,
-  setWorkspaceIcon,
   setWatchPanelOpen,
   setTile,
   setTileLayout,
@@ -105,7 +100,6 @@ import {
   unpinnedTabs,
   workspaceColor,
   workspaces,
-  refreshWorkspaces,
   wsPanelOpen,
   setWsPanelOpen,
   toolbarOpen,
@@ -140,7 +134,6 @@ import {
   onMount,
   type Component,
 } from "solid-js";
-import { Portal } from "solid-js/web";
 
 // Footer panels / overlays — lazy: their chunks load on first open (ADR 0001).
 const SidebarPanels = lazy(() => import("./SidebarPanels"));
@@ -156,6 +149,8 @@ const Downloads = lazy(() => import("./Downloads"));
 const VerticalCarousel = lazy(() => import("./VerticalCarousel"));
 const NewSpaceSheet = lazy(() => import("./NewSpaceSheet"));
 const TabContextMenu = lazy(() => import("./TabContextMenu"));
+const ElectronSidebar = lazy(() => import("./electron/ElectronSidebar"));
+const WorkspacePanel = lazy(() => import("./WorkspacePanel"));
 
 // The pinned web-app rail folds away like the toolbar and footer (#150), giving
 // its 32px gutter back to the tab list. Persisted, default open. Kept here
@@ -599,20 +594,6 @@ const Sidebar: Component<SidebarProps> = (props) => {
   // Inline rename (window.prompt is a no-op in the webview, so edit in place).
   const [editGroup, setEditGroup] = createSignal<number | null>(null);
   const [editWs, setEditWs] = createSignal<number | null>(null);
-  const [ctxWs, setCtxWs] = createSignal<number | null>(null);
-  const [ctxHost, setCtxHost] = createSignal("");
-  const [ctxSession, setCtxSession] = createSignal("");
-  const [ctxRoot, setCtxRoot] = createSignal("");
-  const openCtxWs = (w: Workspace) => {
-    if (ctxWs() === w.id) {
-      setCtxWs(null);
-      return;
-    }
-    setCtxWs(w.id);
-    setCtxHost(w.tachyon_host ?? "");
-    setCtxSession(w.tachyon_session ?? "");
-    setCtxRoot(w.neutron_root ?? "");
-  };
   const activeWs = () => workspaces().find((w) => w.id === activeWorkspace());
   const activeWorkspaceName = () => activeWs()?.name ?? "Workspace";
   const activeWorkspaceColor = () => {
@@ -665,7 +646,6 @@ const Sidebar: Component<SidebarProps> = (props) => {
     setTabDraft(tabDraftFrom);
     setEditTab(t.id);
   };
-  const [wsIconBusy, setWsIconBusy] = createSignal<number | null>(null);
   const wsIconSrc = (icon?: string | null) =>
     icon && icon.trimStart().startsWith("<svg")
       ? `data:image/svg+xml;utf8,${encodeURIComponent(icon)}`
@@ -698,11 +678,6 @@ const Sidebar: Component<SidebarProps> = (props) => {
   const cycleGroupColor = (g: TabGroup) => {
     const i = GROUP_PALETTE.indexOf(g.color);
     void recolorGroup(g.id, GROUP_PALETTE[(i + 1) % GROUP_PALETTE.length]!);
-  };
-  const WS_PALETTE = [0x9d8df1, 0x5bc0eb, 0x7cf5b0, 0xffcc66, 0xff8a8a, 0x2ff3ff];
-  const cycleWsColor = (w: Workspace) => {
-    const i = WS_PALETTE.indexOf(w.color);
-    void recolorWorkspace(w.id, WS_PALETTE[(i + 1) % WS_PALETTE.length]!);
   };
 
   /** A tab row's inline rename field (its draft is `tabDraft`). */
@@ -1234,12 +1209,18 @@ const Sidebar: Component<SidebarProps> = (props) => {
         ref={navEl}
         class="sidebar"
         // Velvet Paper (design.ts) sets this into the pane's top edge.
-        data-legend={legend()}
-        data-mode={vp() && !props.collapsed ? tabMode() : undefined}
+        data-legend={electronOpen() ? "Electron" : legend()}
+        data-mode={vp() && !props.collapsed && !electronOpen() ? tabMode() : undefined}
         classList={{
-          collapsed: props.collapsed,
+          collapsed: props.collapsed && !electronOpen(),
+          "electron-active": electronOpen(),
         }}
       >
+        <Show when={electronOpen()}>
+          <Suspense>
+            <ElectronSidebar onExit={closeElectronStudio} />
+          </Suspense>
+        </Show>
         {/* Nav row. Also a drag region (`deep`) for extra grab area; buttons
             still click through. Traffic lights live in the title bar now. */}
         <div class="sidebar-controls" classList={{ collapsed: props.collapsed }} data-tauri-drag-region="deep">
@@ -2155,159 +2136,15 @@ const Sidebar: Component<SidebarProps> = (props) => {
           It carries every control the hover-dot rail used to — switch, recolour,
           rename, delete — because it is now the only place they exist. */}
       <Show when={wsPanelOpen()}>
-        <Portal>
-          <div class="rail-ws-scrim" onClick={() => setWsPanelOpen(false)} />
-          <div class="rail-ws-panel glass">
-            <div class="rail-ws-head">Workspaces</div>
-            <For each={workspaces()}>
-              {(w) => (
-                <>
-                <div classList={{ "rail-ws-row": true, active: activeWorkspace() === w.id }}>
-                  <Show
-                    when={w.icon}
-                    fallback={
-                      <span
-                        class="ws-dot rail-ws-swatch"
-                        title="Recolor"
-                        style={{ background: workspaceColor(w) }}
-                        onClick={() => cycleWsColor(w)}
-                      />
-                    }
-                  >
-                    <span
-                      class="rail-ws-swatch"
-                      title="Recolor"
-                      onClick={() => cycleWsColor(w)}
-                    >
-                      <Show
-                        when={wsIconSrc(w.icon)}
-                        fallback={<span class="ws-icon-glyph">{w.icon}</span>}
-                      >
-                        {(s) => <img class="ws-icon-svg" src={s()} alt="" />}
-                      </Show>
-                    </span>
-                  </Show>
-                  <Show
-                    when={editWs() === w.id}
-                    fallback={
-                      <button
-                        classList={{ "rail-ws-item": true, active: activeWorkspace() === w.id }}
-                        title={`Switch to ${w.name}`}
-                        onDblClick={() => setEditWs(w.id)}
-                        onClick={() => {
-                          props.onSwitchWorkspace(w.id);
-                          setWsPanelOpen(false);
-                        }}
-                      >
-                        <span class="rail-ws-name">{w.name}</span>
-                      </button>
-                    }
-                  >
-                    <input
-                      class="inline-edit ws"
-                      value={w.name}
-                      autofocus
-                      onClick={(e) => e.stopPropagation()}
-                      onBlur={(e) => {
-                        if (editWs() !== w.id) return; // Escape cancelled it
-                        const v = e.currentTarget.value.trim();
-                        if (v) void renameWorkspace(w.id, v);
-                        setEditWs(null);
-                      }}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        else if (e.key === "Escape") setEditWs(null);
-                      }}
-                    />
-                  </Show>
-                  {/* Rename was double-click-only on the old rail, which left the
-                      destructive action as the only visible control. Give the
-                      safe one an affordance too. */}
-                  <button class="rail-ws-edit" title="Workspace context (Tachyon & Neutron)" onClick={() => openCtxWs(w)}>
-                    ⌘
-                  </button>
-                  <button class="rail-ws-edit" title="Rename workspace" onClick={() => setEditWs(w.id)}>
-                    ✎
-                  </button>
-                  <button
-                    class="rail-ws-x"
-                    title="Delete workspace"
-                    onClick={() => props.onDeleteWorkspace(w.id)}
-                  >
-                    ✕
-                  </button>
-                </div>
-                <Show when={ctxWs() === w.id}>
-                  <div class="rail-ws-ctx" onKeyDown={(e) => e.stopPropagation()}>
-                    <input
-                      placeholder="Tachyon host (e.g. local)"
-                      value={ctxHost()}
-                      onInput={(e) => setCtxHost(e.currentTarget.value)}
-                    />
-                    <input
-                      placeholder="Tachyon session"
-                      value={ctxSession()}
-                      onInput={(e) => setCtxSession(e.currentTarget.value)}
-                    />
-                    <input
-                      placeholder="Neutron root (e.g. ~/Github)"
-                      value={ctxRoot()}
-                      onInput={(e) => setCtxRoot(e.currentTarget.value)}
-                    />
-                    <button
-                      class="rail-ws-ctx-save"
-                      onClick={() => {
-                        void invoke("workspace_set_context", {
-                          id: w.id,
-                          tachyonHost: ctxHost().trim() || null,
-                          tachyonSession: ctxSession().trim() || null,
-                          neutronRoot: ctxRoot().trim() || null,
-                        })
-                          .then(() => refreshWorkspaces())
-                          .then(() => setCtxWs(null))
-                          .catch(() => {});
-                      }}
-                    >
-                      Save
-                    </button>
-                    <button
-                      class="rail-ws-ctx-save"
-                      disabled={wsIconBusy() === w.id}
-                      onClick={() => {
-                        setWsIconBusy(w.id);
-                        void generateWorkspaceIcon(w.id)
-                          .catch(() => {})
-                          .finally(() => setWsIconBusy(null));
-                      }}
-                    >
-                      {wsIconBusy() === w.id ? "Creating icon…" : "✨ Generate icon"}
-                    </button>
-                    <Show when={w.icon}>
-                      <button
-                        class="rail-ws-ctx-save"
-                        onClick={() => void setWorkspaceIcon(w.id, null).catch(() => {})}
-                      >
-                        Clear icon
-                      </button>
-                    </Show>
-                  </div>
-                </Show>
-                </>
-              )}
-            </For>
-            <button
-              class="rail-ws-item rail-ws-add"
-              onClick={() => {
-                props.onNewWorkspace();
-                setWsPanelOpen(false);
-              }}
-            >
-              <span class="ws-dot rail-ws-plus">+</span>
-              <span class="rail-ws-name">New workspace</span>
-            </button>
-          </div>
-        </Portal>
+        <Suspense>
+          <WorkspacePanel
+            editWs={editWs()}
+            setEditWs={setEditWs}
+            onSwitchWorkspace={props.onSwitchWorkspace}
+            onNewWorkspace={props.onNewWorkspace}
+            onDeleteWorkspace={props.onDeleteWorkspace}
+          />
+        </Suspense>
       </Show>
 
       {/* Tab folders — parking buckets above the footer. Members are kept

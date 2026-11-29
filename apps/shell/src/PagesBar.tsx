@@ -8,10 +8,17 @@ import { hideTip, showTip } from "./RailTip";
 import { PAGES } from "./launcherCatalog";
 import { loadTerminalApps, terminalApps } from "./launcherData";
 import { setLauncherOpen } from "./launcherOpen";
+import { electronOpen, toggleElectronStudio } from "./electronOpen";
 import VerticalCarousel from "./VerticalCarousel";
 const PagesBar: Component = () => {
   onMount(() => void loadTerminalApps());
   const entries = createMemo(() => [
+    {
+      name: "Electron & Scribe",
+      icon: "electron",
+      url: "electron://studio" as string | null,
+      launch: () => toggleElectronStudio(),
+    },
     ...PAGES.map((page) => ({
       name: page.label,
       icon: page.icon as string,
@@ -30,7 +37,12 @@ const PagesBar: Component = () => {
     })),
   ]);
   const isEntryActive = (url: string | null) =>
-    !!url && (url === SETTINGS_URL ? tabMode() === "settings" : tabMode() === "page" && panePageUrl() === url);
+    !!url &&
+    (url === "electron://studio"
+      ? electronOpen()
+      : url === SETTINGS_URL
+        ? tabMode() === "settings"
+        : tabMode() === "page" && panePageUrl() === url);
   return (
     <div class="pages-bar launcher-rail">
       <button

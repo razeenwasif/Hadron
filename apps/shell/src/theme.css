@@ -2765,6 +2765,9 @@ body.resizing .panel-edge-resize::after {
   padding: 10px 8px 12px;
   gap: 8px;
 }
+.sidebar.electron-active > :not(.el-sidebar-root) {
+  display: none !important;
+}
 
 /* ── Collapsed rail (flux-plan1) ──────────────────────────────────────────────
    Pinned tabs, open tabs, workspaces — in the expanded sidebar's order, at 36px

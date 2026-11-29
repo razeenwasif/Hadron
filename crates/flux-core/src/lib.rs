@@ -29,6 +29,7 @@ pub mod currency;
 pub mod darkmode;
 pub mod dom;
 pub mod downloads;
+pub mod electron;
 pub mod embedding;
 pub mod error;
 pub mod exec;
@@ -88,6 +89,7 @@ pub mod peek;
 pub mod permissions;
 pub mod persist;
 pub mod plus;
+pub mod scribe;
 pub mod porcupine;
 pub mod prefetch;
 pub mod proxy;
@@ -1283,6 +1285,7 @@ pub fn run(intent: cli::LaunchIntent) {
             init_extensions(app, boot_started);
             init_page_intel(app, boot_started);
             init_knowledge(app, boot_started);
+            app.manage(electron::ElectronState::new());
             init_user_content(app, boot_started);
             init_sessions_history(app, boot_started);
             init_vault(app, boot_started);
@@ -1953,6 +1956,29 @@ pub fn run(intent: cli::LaunchIntent) {
             neutron::neutron_transform_caps,
             neutron::neutron_convert,
             neutron::neutron_compress,
+            electron::electron_vault_snapshot,
+            electron::electron_set_vault,
+            electron::electron_read_file,
+            electron::electron_write_file,
+            electron::electron_create_file,
+            electron::electron_create_folder,
+            electron::electron_rename_path,
+            electron::electron_delete_path,
+            electron::electron_search,
+            electron::electron_backlinks,
+            electron::electron_toggle_task,
+            electron::electron_toggle_bookmark,
+            electron::electron_daily_note,
+            scribe::scribe_status,
+            scribe::scribe_show,
+            scribe::scribe_set_bounds,
+            scribe::scribe_hide,
+            scribe::scribe_search,
+            scribe::scribe_open_page,
+            scribe::scribe_open_link,
+            scribe::scribe_list_notebooks,
+            scribe::scribe_read_page_preview,
+            scribe::scribe_perform,
         ])
         .build(context)
         .expect("error while building Flux");

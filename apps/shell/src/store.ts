@@ -3,6 +3,7 @@ import { indexerPanelOpen } from "./indexerOpen";
 import { dialogsOpen } from "./dialogs";
 import { linkMenuOpen } from "./linkMenu";
 import { bookmarkMenuOpen } from "./bookmarkMenuOpen";
+import { electronOpen } from "./electronOpen";
 /**
  * Shared tab store. Module-level Solid signals: the tab strip, pinned rail,
  * and web area all read the same source of truth, so a pin/focus mutation is
@@ -1247,6 +1248,7 @@ export { fillRequest, setFillRequest };
 // only this. Forgetting a flag here is the bug class that hid split view and
 // buried expanded home widgets — don't re-grow per-effect boolean chains.
 export const pageOverlayActive = (): boolean =>
+  electronOpen() ||
   dialogsOpen() > 0 ||
   launcherOpen() ||
   indexerPanelOpen() ||

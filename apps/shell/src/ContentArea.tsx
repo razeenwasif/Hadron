@@ -95,8 +95,10 @@ const TachyonWorkspace = lazy(() => import("./TachyonWorkspace"));
 const EditorColumn = lazy(() => import("./EditorColumn")); // the permanent nvim split (#174)
 import InternalPage from "./InternalPage";
 import { cardLayout, design } from "./design";
+import { electronOpen } from "./electronOpen";
 const ReaderView = lazy(() => import("./ReaderView"));
 const BookmarkBar = lazy(() => import("./BookmarkBar"));
+const ElectronStudio = lazy(() => import("./electron/ElectronStudio"));
 // ─── Content card ─────────────────────────────────────────────────────────
 
 /** The floating card. Holds, by active tab: a Terminal PTY, the start-page
@@ -350,8 +352,14 @@ const ContentArea: Component<{
               : undefined
           }
         >
+          {/* Electron & Scribe studio: occupies the content card when active. */}
+          <Show when={electronOpen()}>
+            <Suspense>
+              <ElectronStudio />
+            </Suspense>
+          </Show>
           {/* Reader mode (#41): a decluttered DOM view over the (hidden) webview. */}
-          <Show when={readerOpen()}>
+          <Show when={!electronOpen() && readerOpen()}>
             <ReaderView />
           </Show>
           {/* Split-view seams (#43): each sits in a gutter between tiled panes —

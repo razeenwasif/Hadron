@@ -32,6 +32,9 @@ sign_app() {
   # The first time, macOS asks to let codesign use the certificate's key:
   # "Always Allow" stops it asking on every install.
   # ${a[@]+"${a[@]}"}: an empty array is "unbound" to the bash 3.2 macOS ships.
+  if [ -f "$app/Contents/Resources/scribe-embed/libScribeEmbed.dylib" ]; then
+    codesign --force --sign "$id" --timestamp=none "$app/Contents/Resources/scribe-embed/libScribeEmbed.dylib" || true
+  fi
   codesign --force --sign "$id" --timestamp=none ${hardened[@]+"${hardened[@]}"} "$app" ||
     echo "warn: signing failed; Hadron.app keeps its ad-hoc signature." >&2
 }

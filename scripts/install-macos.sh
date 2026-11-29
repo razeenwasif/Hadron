@@ -81,6 +81,17 @@ if [ -d "$APP_SRC" ]; then
   if [ -n "$NEUTRON_HELPER" ] && [ -x "$NEUTRON_HELPER" ]; then
     install -m 755 "$NEUTRON_HELPER" "$APP_SRC/Contents/MacOS/neutron-macos"
   fi
+  SCRIBE_STAGE="$ROOT/../onyx/desktop/scribe-embed"
+  if [ -f "$SCRIBE_STAGE/libScribeEmbed.dylib" ]; then
+    say "Bundling Scribe (libScribeEmbed.dylib + SwiftUI resource bundles)"
+    mkdir -p "$APP_SRC/Contents/Resources/scribe-embed"
+    cp "$SCRIBE_STAGE/libScribeEmbed.dylib" "$APP_SRC/Contents/Resources/scribe-embed/"
+    for sb in "$SCRIBE_STAGE"/*.bundle; do
+      [ -e "$sb" ] || continue
+      cp -R "$sb" "$APP_SRC/Contents/Resources/scribe-embed/"
+      cp -R "$sb" "$APP_SRC/Contents/Resources/"
+    done
+  fi
   node "$ROOT/scripts/oss-audit.mjs" --binary "$APP_SRC/Contents/MacOS/flux"
   sign_app "$APP_SRC"
   rm -rf "/Applications/Hadron.app"
