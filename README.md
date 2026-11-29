@@ -1,742 +1,343 @@
-# Hadron (Flux)
+<div align="center">
+  <img src="site/assets/hadron-icon.png" alt="Hadron Logo" width="96" height="96" />
+  <h1>Hadron</h1>
+  <p>
+    <strong>The AI-native, local-first browser with a built-in GPU terminal, file explorer, MCP server, and encrypted vault.</strong>
+  </p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-7c5cff?style=flat-square" alt="License: MPL-2.0" /></a>
+    <img src="https://img.shields.io/badge/Rust-1.80%2B-dea584?style=flat-square&logo=rust" alt="Rust 1.80+" />
+    <img src="https://img.shields.io/badge/Core-Tauri%20v2%20%2B%20SolidJS-24c8db?style=flat-square" alt="Tauri v2 + SolidJS" />
+    <img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-22c55e?style=flat-square" alt="Platforms" />
+    <a href="https://hadron-browser.web.app"><img src="https://img.shields.io/badge/Website-hadron--browser.web.app-e88255?style=flat-square" alt="Website" /></a>
+  </p>
+  <p>
+    <a href="#why-hadron">Highlights</a> ·
+    <a href="#benchmarks--performance-budgets">Benchmarks</a> ·
+    <a href="#how-hadron-compares">Comparison</a> ·
+    <a href="#hadron-mcp-server">MCP Server</a> ·
+    <a href="#quick-start--install">Install</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#deep-dive-documentation">Docs</a>
+  </p>
+</div>
 
-**An AI-native browser with a built-in GPU terminal and a fully local agent.**
+<p align="center">
+  <img src="docs/media/start-waves.gif" alt="Hadron Liquid Silk start page around the macOS notch" width="100%" />
+</p>
 
-Hadron Core is **free & open source under `MPL-2.0`** ([Website](https://hadron-browser.web.app) · [LICENSE](LICENSE) · [TRADEMARK.md](TRADEMARK.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Open-Source & Release Guide](docs/open-source-release.md) · [Cloud Deploy](docs/hadron-cloud-deploy.md)). Optional server-backed **Hadron+** cloud features plug in cleanly behind trait boundaries (`--features hadron-plus`).
+> **Hadron Core is 100% free & open source under `MPL-2.0`.** Built with Rust + Tauri v2, native OS webviews (`WKWebView` / `WebView2` / `WebKitGTK`), SolidJS chrome, the **Tachyon** GPU Canvas terminal, the **Neutron** file explorer, and **Axion**-ready local encryption — all guarded by CI-enforced byte and latency budgets ([Website](https://hadron-browser.web.app) · [ADR 0001](docs/adr/0001-architecture-and-performance-budgets.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)).
 
-Rust + Tauri v2 core · native OS webviews · SolidJS chrome · Tachyon GPU terminal (Canvas) ·
-Neutron file explorer · llama.cpp (Gemma-class 12B) & BYOK on-device inference. See
-[ADR 0001](docs/adr/0001-architecture-and-performance-budgets.md) for the
-architecture rationale and the CI-enforced performance budgets.
+---
 
-![Hadron's start page in Liquid Silk, full screen around the notch, the Opal wallpaper moving](docs/media/start-waves.gif)
+## Visual Tour
 
-| Start page | Baryon / local agent panel |
-|---|---|
-| ![Start page](docs/media/start.jpg) | ![Agent panel](docs/media/agent.jpg) |
+| Home & Vertical Browser Workspace | Built-in Neutron File Explorer |
+| :---: | :---: |
+| <img src="site/assets/hadron-home.png" alt="Hadron Start Page" width="100%" /> | <img src="site/assets/hadron-files.png" alt="Neutron File Explorer inside Hadron" width="100%" /> |
+| **Start Dashboard (Liquid Glass / Silk)** | **Baryon & Local Agent Sidebar** |
+| <img src="docs/media/start.jpg" alt="Hadron glassmorphic start page" width="100%" /> | <img src="docs/media/agent.jpg" alt="Hadron local AI agent sidebar" width="100%" /> |
 
-A sharper clip of the moving wallpaper: [docs/media/start-waves.mp4](docs/media/start-waves.mp4).
+<p align="center">
+  <sub>A sharper clip of the animated Opal start page is available at <a href="docs/media/start-waves.mp4"><code>docs/media/start-waves.mp4</code></a>.</sub>
+</p>
 
-## Monorepo layout
+---
 
-```
-flux/
-├── Cargo.toml                 # Rust workspace root (profiles, shared deps)
-├── package.json               # npm workspace root (Tauri CLI, scripts)
-├── BACKLOG.md                 # stable-numbered unimplemented work (code refs: BACKLOG #n)
-├── CHANGELOG.md               # Keep-a-Changelog; updated in the same commit as code
-├── CONTRIBUTING.md            # Contributor workflow, perf budgets & OSS publish gates
-├── CODE_OF_CONDUCT.md         # Community standards
-├── SECURITY.md                # Coordinated vulnerability disclosure & hardening posture
-├── docs/adr/                  # Architecture Decision Records (0001 perf, 0002 UI)
-├── apps/
-│   └── shell/                 # SolidJS chrome (vertical sidebar, Graphite/Silk/Paper UI)
-├── functions/                 # Standalone Hadron+ Firebase Functions v2 API (Node 22)
-├── site/                      # Static landing page & checkout return pages (hadron-browser.web.app)
-└── crates/
-    ├── flux-core/             # Tauri daemon: windows, FluxState, zero-copy IPC, CLI entry
-    ├── flux-agent/            # Local LLM planner → structured DOM actions → JS
-    ├── flux-embed/            # Embeddings + mmap VecStore / Indexer semantic clustering
-    ├── flux-filter/           # Network/adblock filter engine
-    ├── flux-import/           # Chrome/Firefox import: bookmarks, extensions
-    ├── flux-neutron/          # Headless Neutron file explorer & SFTP bridge
-    ├── flux-search/           # Pluggable search backend: engines + URL resolution
-    ├── flux-tachyon/          # Tachyon Mux v2 terminal daemon & protocol client
-    └── flux-vault/            # Encrypted password & passkey storage
-```
+## Why Hadron
 
-## Setup
+Most browsers bolt AI on top of an 800 MB Chromium shell. Hadron replaces Electron and bundled Chromium with your OS's native webview engine and a Rust core (`25.30 MB` binary, `47.2 KB` eager chrome JS) — leaving your RAM for your editor, builds, and local models.
+
+- **⚡ Native OS Webviews, Zero Chromium Bloat** — Powered by `WKWebView` on macOS and `WebView2` on Windows inside a Stratus / Liquid Silk workspace layout (workspaces, tab groups, hibernated folders, split panes, web panels, and lazy chunk loading).
+- **🖥️ Tachyon GPU Terminal (Mux v2)** — High-DPI Canvas terminal with ligatures (`=>`, `|>`, `!=`), Sixel/iTerm inline images, split-tree panes, persistent `dtach`/`tmux` + scrollback recovery, and live browser DOM context (`hadron dom`, `hadron url`, `hadron links`, `hadron extract-json`).
+- **📁 Neutron File Explorer & Storage Lens** — Full List (virtualized), Grid, and Miller Columns file manager built right into Hadron with macOS copy/cut/paste, HTML5 multi-view drag-and-drop, Finder tags, Git/Neutrino VCS status badges, SFTP/FTP remote mounts, archive browsing/extraction, batch rename, and Storage Lens treemaps.
+- **🤖 Local-First AI, BYOK & Agent Firewall** — Chat and stream with local **Gemma** via Ollama or `llama.cpp`, or connect **Baryon** (BYOK Claude, Codex, Gemini, DeepSeek). Every `/act`, `/task`, or `/note` action uses JSON-Schema constraints inside isolated content worlds with a 4-tier approval firewall (`Read`, `Write`, `Exec`, `Blocked`).
+- **🔌 First-Class MCP Server (`hadron --mcp`)** — Expose active page context, open tabs, bookmarks, history, indexed PDF text, and Neutron file tools to any MCP client over headless stdio JSON-RPC 2.0.
+- **🛡️ Hardened Privacy & Security** — Native `WKContentRuleList` / WebView2 Shields, one-click **🔥 Burner Tabs** (ephemeral storage, WebRTC disabled, zero history/DOM capture), **Tor** hardening mode, **Tab X-Ray** live security/tracker inspection, and AES-256-GCM **Axion Vault** with direct import from Chrome, Safari, Firefox, Edge, Brave + 8 password managers (Bitwarden, Proton Pass, 1Password, Apple Passwords, LastPass, Dashlane, KeePassXC, Chrome/Firefox/NordPass).
+- **📄 Built-in PDF Studio & OCR** — CORS-free Rust byte streaming, persisted per-file zoom/annotations, page reorder/rotate/merge, AcroForm filling, and local `tesseract` OCR for scanned documents.
+
+---
+
+## Benchmarks & Performance Budgets
+
+Hadron treats bloat as a regression bug: **5 artifact & binary budgets block every merge** via [`scripts/perf-budget.mjs`](scripts/perf-budget.mjs), backed by runtime IPC benches ([`crates/flux-core/benches/ipc.rs`](crates/flux-core/benches/ipc.rs)) and a repeatable cross-browser RSS methodology ([`docs/perf/memory-benchmark.md`](docs/perf/memory-benchmark.md)).
+
+### CI-Gated Build & Binary Footprint (Measured)
+
+> Measured on release builds via `npm run perf` (`vite` production build + LTO release binary).
+
+| Metric | Measured | Enforced Ceiling | What It Guards |
+| :--- | :---: | :---: | :--- |
+| **Core Chrome JS (eager, gzip)** | **`47.2 KB`** | `48.0 KB` | First-paint window chrome JavaScript |
+| **Desktop Preloads (gzip)** | **`73.0 KB`** | `73.0 KB` | Core shell + sidebar + dock + icons bundle |
+| **Default Desktop Boot (gzip)** | **`156.9 KB`** | `248.0 KB` | Full default layout (chrome + Agent + Tachyon chunks) |
+| **Entry Stylesheet (gzip)** | **`29.0 KB`** | `31.0 KB` | Startup CSS payload (`theme.css`) |
+| **Release Binary Size (LTO, fat)** | **`25.30 MB`** | `28.00 MB` | Self-contained Rust binary (incl. embedded shell) |
+
+### Runtime & Architecture Targets (ADR 0001)
+
+| Benchmark / Target | Target | Mechanism | Reference |
+| :--- | :---: | :--- | :--- |
+| **IPC Roundtrip (`1 KB`)** | `< 1 ms` (p99) | Lock-free `AtomicU64` + sharded `DashMap` | [`benches/ipc.rs`](crates/flux-core/benches/ipc.rs) |
+| **DOM Snapshot Transfer (`5 MB`)** | `< 12 ms` (p99) | Raw `ArrayBuffer` zero-copy IPC + `Arc<DomSnapshot>` | [`ADR 0001`](docs/adr/0001-architecture-and-performance-budgets.md) |
+| **Idle Shell + Daemon RSS** | `< 150 MB` | Native OS webviews (vs `300–500 MB` typical Chromium idle process tree) | [`memory-benchmark.md`](docs/perf/memory-benchmark.md) |
+| **Tab Wake / Sleep Overhead** | `~0 MB` dormant | Automatic per-tab hibernation & memory-pressure trim | `crates/flux-core/src/hibernate.rs` |
+
+<details>
+<summary>Run the reproducible benchmark & RSS comparison suite yourself</summary>
 
 ```sh
-# 1. Toolchains: Rust ≥ 1.80, Node ≥ 20.
-#    Linux additionally needs the Tauri webview deps:
-sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libssl-dev libayatana-appindicator3-dev librsvg2-dev
+# 1. Verify all 5 bundle & binary size budgets
+npm run perf
 
-# 2. JS deps (npm workspaces — installs the shell + Tauri CLI)
+# 2. Run Criterion IPC & 5 MB DOM snapshot latency benchmarks
+cargo bench -p flux-core --bench ipc
+
+# 3. Inspect per-process resident memory inside Hadron
+# Open flux://tasks (⌘K → "Open Task manager") and compare Chrome / Edge
+# on the 10-tab fixed set in docs/perf/memory-benchmark.md
+```
+
+</details>
+
+---
+
+## How Hadron Compares
+
+| Capability | **Hadron** | Chrome / Brave | Arc | Zen (Firefox) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Engine & Core** | Rust + Native OS WebView (`25.3 MB`) | Bundled Chromium | Bundled Chromium | Bundled Gecko |
+| **CI Bundle Budgets** | Enforced (`47.2 KB` eager JS) | — | — | — |
+| **Built-in GPU Terminal** | **Tachyon Mux v2** (DOM-aware) | — | — | — |
+| **Built-in File Explorer** | **Neutron** (List/Grid/Miller/SFTP/Lens) | — | — | — |
+| **Local AI + BYOK** | Gemma / `llama.cpp` / Ollama / Baryon | Cloud only | Cloud only | Sidebar webview |
+| **Prompt-Injection Firewall** | **Isolated Content World + 4-Tier Gate** | — | — | — |
+| **Headless MCP Server** | **`hadron --mcp` (10 stdio tools)** | Extension / CDP | — | — |
+| **Ephemeral Burner Tabs** | **One-click WebRTC-off Burner Tabs** | Incognito window | Incognito window | Container / Private |
+| **Password Vault & Importers** | **Axion AES-256-GCM + 8 Managers** | Chromium Manager | Chromium Manager | Firefox Lockwise |
+| **Zero-Knowledge Sync** | **BYO Folder (`Argon2id` + `AES-GCM`)** | Google / Brave Sync | Account required | Mozilla Account |
+| **Core License** | **MPL-2.0 Open Source** | Proprietary / MPL-2.0 | Proprietary | MPL-2.0 |
+
+---
+
+## Open-Core Model (`MPL-2.0` Core + Optional `Hadron+`)
+
+| Layer | Availability | What's Included |
+| :--- | :---: | :--- |
+| **Hadron Core** | **Free & Open Source (`MPL-2.0`)** | Native multi-webview browser, Workspaces, Split View, Shields, Burner Tabs, Tor hardening, Tachyon Terminal, Neutron File Explorer, `hadron --mcp`, Axion Password Vault, PDF Studio + OCR, Local Gemma AI / Baryon BYOK, BYO Folder Sync (`flux-sync.enc`). |
+| **Hadron+** | Optional Cloud (`--features hadron-plus`) | Hosted encrypted multi-device sync, managed fast cloud AI gateway, privacy-preserving relay, and curated Boost registry — wired cleanly behind Rust trait boundaries (`license.rs`, `sync.rs`, `functions/`). Self-hostable or disabled by default. |
+
+---
+
+## Hadron MCP Server
+
+Connect **Claude Desktop**, **Antigravity**, **Cursor**, or any stdio MCP client directly to Hadron without launching a browser window:
+
+```json
+{
+  "mcpServers": {
+    "hadron": {
+      "command": "/Applications/Hadron.app/Contents/MacOS/flux",
+      "args": ["--mcp"],
+      "disabled": false
+    }
+  }
+}
+```
+
+<details>
+<summary>All 10 exposed MCP tools (stdio JSON-RPC 2.0, <code>protocolVersion: 2024-11-05</code>)</summary>
+
+| Tool | Description |
+| :--- | :--- |
+| `hadron_get_active_page` | Reads the active tab's URL, title, visible text, and links (strictly redacted on Private / Burner tabs) |
+| `hadron_list_tabs` | Lists open tabs and workspaces in the current Hadron session |
+| `hadron_open_url` | Opens a validated `http://` or `https://` URL inside Hadron |
+| `hadron_search_bookmarks` | Searches saved bookmarks by title, URL, or folder |
+| `hadron_search_history` | Searches browsing history ranked by recency and visits |
+| `hadron_search_pdfs` | Searches extracted & OCR'd text across indexed PDFs |
+| `hadron_neutron_list` | Lists local, `archive://`, or `remote://` directories via Neutron |
+| `hadron_neutron_fuzzy_find` | Fuzzy-finds files and folders beneath a root directory |
+| `hadron_neutron_preview` | Inspects file metadata, text/code/markdown/table previews |
+| `hadron_neutron_places` | Lists Known folders, Neutron pins, drives, and cloud folders |
+
+</details>
+
+---
+
+## Quick Start & Install
+
+### Prerequisites
+- **Rust** ≥ `1.80` (`rustup`) & **Node.js** ≥ `20`
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`) — `WKWebView` is built in.
+- **Windows:** MSVC C++ Build Tools + Edge WebView2 Runtime (already on Win 10/11).
+- **Linux:** `libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev`.
+
+### One-Command Desktop Install
+
+```sh
+# macOS → builds LTO release, signs & installs /Applications/Hadron.app + ~/.cargo/bin/hadron
+bash scripts/install-macos.sh
+
+# Linux → installs ~/.cargo/bin/flux + desktop entry
+bash scripts/install-linux.sh
+```
+
+```powershell
+# Windows (PowerShell, WebView2 build)
+.\scripts\install-windows.ps1
+```
+
+### Run from CLI & Development Mode
+
+```sh
+hadron                          # launch with the start dashboard
+hadron https://example.com      # open URL (or add tab to running instance)
+hadron -t                       # open with Tachyon terminal focused
+hadron --ask "summarize this"   # query notes / local model over active page
+hadron --mcp                    # start headless stdio MCP server
+```
+
+```sh
+# Local development (Vite HMR + Cargo)
 npm install
-
-# 3. Dev loop: vite + cargo, hot-reload on both sides
 npm run dev
 
-# 4. Checks (what CI runs)
-cargo test --workspace            # grid/agent/embed unit tests
-cargo check --workspace
-npm run typecheck --workspace apps/shell
-
-# 5. Release build (LTO, ~10–15 MB binary)
-npm run build
-```
-
-> **Platform note — don't develop browsing under WSL2.** Launching Flux from
-> WSL2 builds a **Linux/WebKitGTK** app (shown via WSLg), even on a Windows
-> host. Tauri's multi-webview child positioning — how Flux places each tab's
-> page over the content card — is **not reliable on WebKitGTK**: pages render
-> mispositioned (stacked at the window bottom). The chrome, terminal, start
-> page, search, drag, and resize all work under WSL2, but **per-tab web pages
-> need WebView2 (Windows) or WKWebView (macOS)**. For real browsing, build and
-> run Flux **natively on Windows/macOS** with that OS's Rust + Node toolchain.
-
-## Mobile — iPhone (ADR 0021)
-
-Flux builds for iOS with **Tauri v2 mobile**, signed with your Apple Development
-identity and installed straight onto a paired iPhone:
-
-```sh
-bash scripts/build-ios.sh              # build, install and launch on the iPhone
-bash scripts/build-ios.sh --no-install # just build (→ crates/flux-core/gen/apple/build/arm64/Flux.ipa)
-```
-
-Debug builds can be driven from the Mac: `bash scripts/ios-drive.sh js script.js`
-runs a script in the app and prints what it returns, and `ios-drive.sh shot out.png`
-takes a screenshot (ADR 0021).
-
-One-time setup: Xcode (signed in, so it has made an Apple Development
-certificate), `rustup target add aarch64-apple-ios`, `brew install xcodegen`,
-and the iPhone paired with Developer Mode on (Settings → Privacy & Security). No
-iOS Simulator runtime is needed for a device build. The first launch may ask you
-to trust the developer in Settings → General → VPN & Device Management.
-
-## Mobile — Android (ADR 0012)
-
-### Native APK (recommended) — build here, install on the phone
-
-Flux builds a real installable `.apk` via **Tauri v2 mobile**. It cross-compiles
-on your desktop/WSL2 box — the phone never compiles anything, it just downloads
-and installs. One command:
-
-```sh
-# on the dev box (Linux/WSL2), after the one-time toolchain setup below
-bash scripts/build-apk.sh          # → flux-arm64.apk (debug, sideloadable)
-adb install -r flux-arm64.apk      # or copy the .apk to the phone and tap it
-```
-
-One-time toolchain (no root needed): Android SDK + NDK r27 under `~/Android`, the
-Rust android targets (`rustup target add aarch64-linux-android …`), cargo-tauri
-v2 (`cargo install tauri-cli --version '^2'`), and a portable Temurin JDK under
-`~/jdk` (Gradle needs `javac` — untar the tarball from adoptium.net). The build
-script resolves all of these and scaffolds the Gradle project on first run.
-
-Milestone 1 (done): the APK boots the full chrome and every internal page
-(Notebook, Trail, Settings). In-tab web browsing (a single system
-WebView) and the on-device llama.cpp agent are the next milestones — the desktop
-multi-webview/terminal/peek layers are `#[cfg(mobile)]` stubs for now.
-
-### Termux/proot (alternative — dev-grade, no cross-build machine needed)
-
-Flux also runs as its *Linux* build inside **Termux + proot-distro + termux-x11**,
-built on the phone itself (slower, WebKitGTK class like WSL2). One script sets up
-both layers and installs a launcher:
-
-```sh
-# inside Termux (install the Termux + Termux:X11 apps from F-Droid first)
-pkg install git && git clone https://github.com/razeenwasif/flux && bash flux/scripts/install-termux.sh
-flux-mobile         # then open the Termux:X11 app
-```
-
-The chrome starts collapsed on narrow screens and grows its touch targets on
-touchscreens either way.
-
-## Install (`flux` on your PATH)
-
-Package Flux into a self-contained binary (the SolidJS frontend is embedded at
-build time) and install it so `flux` launches from any directory.
-
-**Linux / WSL** — installs to `~/.cargo/bin/flux`, and adds Flux to the app menu
-with its icon (`~/.local/share/applications/dev.flux.browser.desktop`):
-
-```sh
-scripts/install-linux.sh
-```
-
-**Windows** (the WebView2 build — required for real browsing) — installs to
-`%USERPROFILE%\.cargo\bin\flux.exe`:
-
-```powershell
-# from the repo root, in PowerShell
-scripts\install-windows.ps1                # rebuilds the frontend + binary (default)
-scripts\install-windows.ps1 -SkipFrontend  # reuse an existing apps\shell\dist (e.g. built under WSL)
-```
-
-The Windows script checks prerequisites first. The one most often missing is the
-**MSVC C++ build tools** (`link.exe`) — installing only the Windows SDK is *not*
-enough. Install the "Desktop development with C++" workload:
-
-```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override `
-  "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-```
-
-You also need the **WebView2 Runtime** (preinstalled on current Win10/11; else
-`winget install Microsoft.EdgeWebView2Runtime`). If the repo lives on the WSL
-filesystem, building over the `\\wsl.localhost\...` share works but is slow —
-copy it to a local Windows path (e.g. `C:\src\Flux`) for a faster build.
-
-**macOS** (native WKWebView — real browsing works) — installs **both**
-`/Applications/Flux.app` (the icon'd, double-clickable app) and `~/.cargo/bin/flux`
-(the CLI):
-
-```sh
-scripts/install-macos.sh
-```
-
-Prerequisites the script checks for: the **Xcode Command Line Tools**
-(`xcode-select --install`), **Rust ≥ 1.80** (rustup), and **Node.js** (`brew
-install node`). No WebView runtime to install — WKWebView is built into macOS. It
-runs `tauri build`, which produces the `.app`/`.dmg` bundle *and* the `flux`
-binary in one pass, then copies the app to `/Applications` and the binary to
-`~/.cargo/bin`, clearing the Gatekeeper quarantine flag on the local build.
-The `flux` command there is a two-line shim that runs the binary inside
-`/Applications/Flux.app`, so an update to the app reaches the command too.
-Shields uses native `WKContentRuleList` rules on macOS. The Shields panel reports
-whether those rules attached to the selected page. WebKit does not expose the
-request counters used on Windows, and Flux's global/site request-blocking
-switches, HTTPS-only upgrades, tracking-prevention levels, and Lean mode are not
-wired on this backend. Their controls are unavailable in the UI; cosmetic
-element hiding is a separate path. Restart Flux after a filter-list update to
-apply refreshed native rules. The custom download interceptor remains unavailable
-on macOS. This describes implementation support, not verified protection parity
-with WebView2; controlled native request tests are still needed.
-
-### Updates (macOS)
-
-A release build of the Mac app updates itself from this repo's GitHub releases.
-It looks a minute after launch and every six hours after (Settings → Updates
-turns that off, or checks now), downloads a newer build in the background, and
-shows a bar: **Restart now**, or **Later**, which installs it when you quit.
-Nothing is installed unless it's signed with the updater key whose public half
-is in `crates/flux-core/tauri.conf.json`, and the signature has to name the
-version being offered, so an older build can't be passed off as a newer one.
-Debug and smoke builds don't look unless `FLUX_UPDATE_URL` points them at a
-`latest.json`.
-
-To publish one, from a clean `main`:
-
-```sh
-scripts/release.sh 0.2.0 "What changed"
-```
-
-It bumps the version, builds the app, signs it with your Apple Development
-certificate (as `install-macos.sh` does, so macOS keeps what it allowed Flux),
-packs and signs the update with `~/.tauri/flux-updater.key`, commits and tags
-`v0.2.0`, and publishes the release with its `latest.json`. **Back up that key.**
-Without it, installed copies of Flux can't take another update and would need
-reinstalling with a new key. Builds aren't notarized (that needs a Developer ID
-certificate), so they're for your own Macs. Windows and Linux builds don't
-update themselves yet.
-
-The key has a password, so a copy of the key file on its own can't sign an
-update. `release.sh` reads it from your login Keychain and passes it to the
-signer in its environment, never on a command line. Store it once:
-
-```sh
-security add-generic-password -s flux-updater-key -a "$USER" -w   # asks for it
-```
-
-A key made without a password is refused, unless
-`FLUX_UPDATER_KEY_UNPROTECTED=1` says you mean it. That is for one release only,
-the one that carries a new, protected key's public half to copies of Flux that
-still trust the old key.
-
-`FLUX_HARDENED_RUNTIME=1` signs the app with macOS's hardened runtime, which
-stops another process from loading its own code into Flux. It's opt-in until
-it has been tried on an install; `scripts/flux.entitlements` lists what Flux
-keeps under it (the microphone and camera, for pages you allow).
-
-Then, on any platform:
-
-```sh
-flux                       # start page
-flux example.com           # open a tab
-flux -t                    # open with a terminal tab focused
-flux --help
-```
-
-### Terminal apps (TUI bar)
-
-Flux's TUI bar launches your terminal apps (Onyx, Scroll, Council, AudioPulse,
-…) in a one-click Terminal tab. The chip list is seeded automatically, but the
-binaries are separate projects. On a fresh machine, install them all with:
-
-```sh
-./tools/setup-tui-apps.sh           # clone (or pull) + build everything
-./tools/setup-tui-apps.sh onyx kata # just these
-```
-
-It reads `tools/tui-apps.json` (each app's repo + build command) and installs
-the binaries onto your PATH. Edit that manifest to add/adjust apps; apps without
-a `repo` are local-only and need a git remote (or a manual copy) to travel.
-
-## UI / UX
-
-The shell follows an **Arc-style vertical layout** (ADR 0002) with a
-**Royal Velvet × Liquid Glass** aesthetic: a left sidebar owns navigation
-(collapsible to an icon rail), the active tab floats in a rounded content card,
-the terminal is a **vertical right-side column**, and the Flux Agent docks far
-right — all frosted-glass panels over a deep velvet gradient.
-
-**Themes** (Settings → Appearance, ADR 0015): **Velvet** (deep navy-plum, teal
-and amethyst) and **Ember** (oxblood, rose and ember orange). A theme is five
-base tones plus six role-named RGB channels in `theme.css` — `--accent-rgb` is
-"the primary interactive colour", whatever hue that is in a given theme — and
-everything downstream resolves through them, including the WebGL shaders, the
-Trail/Omni canvases and the terminal palette. Adding one is ~20 lines; adding a
-hardcoded colour anywhere is how you break the other theme silently.
-
-**Columns.** Left to right: sidebar, content card, web panel, the **launcher
-column** (Flux's own pages over your terminal apps — icon-only, names on hover),
-calendar + mail, the shared agent/terminal stack, and the connections rail
-(related notes, a system monitor, and the Trail). Each is independently
-toggleable, and when the window gets narrow they're shed in priority order
-rather than squeezing the page. The sidebar's toolbar and footer fold away when
-you want the height for tabs, and stay folded when the sidebar collapses to its
-icon rail; workspaces live behind the footer's ▤ button.
-
-To iterate on the UI without a Rust runtime, run the mocked preview and open
-`http://localhost:8847`:
-
-```sh
+# UI-only preview without Rust runtime (http://localhost:8847)
 npm run preview:ui --workspace apps/shell
+
+# Verification & CI gates
+cargo test --workspace
+npm run typecheck --workspace apps/shell
+npm test --workspace apps/shell
+npm run perf
+node scripts/oss-audit.mjs
 ```
 
-## Start page
+> **Platform Note:** Avoid developing web browsing under WSL2 (WebKitGTK multi-webview positioning stacks tabs at the bottom). Build natively on **macOS (`WKWebView`)** or **Windows (`WebView2`)** for multi-webview tab layouts.
 
-New tabs open a glassmorphic dashboard (`flux://start`): a central search hero
-(routed through the pluggable backend), a live clock, recent tabs, a quick-link
-speed dial, and quick actions. It's `apps/shell/src/StartPage.tsx`; a fully
-user-owned/scriptable start page with custom widgets is the rest of BACKLOG #71.
+---
 
-## Browsing
+## Architecture
 
-Browser tabs render real web pages: each is a native child webview (Tauri
-multiwebview) positioned over the floating content card and kept in sync with
-it as the layout changes. The address bar navigates the active tab; back /
-forward / reload work. Omnibox suggestions, loading/security state, and a
-pluggable search backend are on the roadmap (BACKLOG #31/#32/#68). DOM capture
-for the agent/terminal (#5) is wired client-side but gated by a Tauri remote-
-content security boundary — see BACKLOG #5.
-
-## PDFs (`flux://pdf`)
-
-PDFs open in Flux's own viewer rather than a download, so they render the same
-on both engines and the agent can read them. Bytes come from the Rust core, so
-there's no CORS to fight.
-
-**Reading.** `⟨ n / N ⟩` in the toolbar jumps to a page — type a number and press
-Enter, or step with the arrows. `Ctrl`+wheel and `Ctrl`+`=`/`-`/`0` zoom the
-**document** (they're intercepted, so they never scale the Flux window), and
-zooming keeps your place instead of snapping to the top. Where you were, how far
-you'd zoomed, your bookmarks and your comments are remembered per file — leaving
-the tab, closing it, or restarting Flux all bring you back to the same page.
-
-**Notes** (🔖 tab) holds **bookmarks** and per-page **comments**. These are kept
-by Flux and are *never* written into the PDF — nothing there dirties the file or
-changes what you'd hand to someone else. They're stored on this machine and keyed
-to the file's path, so moving the file loses them.
-
-**Editing** (✎ Edit) is the other half and behaves the opposite way: highlight,
-pen, text, shapes and arrows are **burned into the bytes** by `Save`, which
-writes an edited copy to Downloads. ▦ Pages reorders, rotates, deletes, extracts
-and merges; 🖊 Forms fills AcroForm fields in place, with an optional flatten on
-save.
-
-**Scanned PDFs** have no text layer, so the agent would otherwise see an empty
-document. Ask her to read one and she runs OCR herself (up to 40 pages; longer
-scans stay a deliberate act you start from the viewer). The viewer detects the
-same thing, says so, and offers **Read with OCR** if a local `tesseract` binary
-is installed — recognised text is indexed under its own
-`pdf-ocr` source so every citation carries that a machine read it off an image.
-
-## Search
-
-The omnibox runs through a **pluggable search backend** (`flux-search`). Engines
-are pure data — a URL template with `{query}`, an optional suggest endpoint, and
-an optional keyword — so hooking up your **own** search engine is a config
-change, not a code change. Seeded with DuckDuckGo (default), Google, and Bing;
-typing routes by `!bang`/keyword (`!g rust`, `g rust`) or falls back to the
-default, and anything that looks like a URL/host navigates directly.
-
-To make your engine the default (e.g. once your own search service is live):
-
-```ts
-import { searchAddEngine, searchSetDefault } from "./ipc";
-
-await searchAddEngine({
-  id: "flux",
-  name: "Flux Search",
-  keyword: "f",
-  search_template: "https://search.example.com/?q={query}",
-  suggest_template: "https://search.example.com/ac?q={query}", // optional (BACKLOG #32)
-});
-await searchSetDefault("flux");
+```text
+flux/
+├── Cargo.toml                  # Rust workspace root (fat LTO + panic=abort + lints)
+├── package.json                # npm workspace root (Tauri v2 CLI + perf gates)
+├── apps/
+│   └── shell/                  # SolidJS chrome, Liquid Silk UI, Tachyon Canvas, NeutronView
+├── crates/
+│   ├── flux-core/              # Tauri v2 daemon: windows, FluxState, zero-copy IPC, Shields, MCP
+│   ├── flux-agent/             # Local LLM planner → JSON-Schema DOM actions & playbooks
+│   ├── flux-embed/             # EmbeddingGemma / hashing embeddings + mmap VecStore
+│   ├── flux-filter/            # Adblock & content-rule filter engine
+│   ├── flux-import/            # Multi-browser importer (Chrome, Safari, Firefox, Edge, Brave)
+│   ├── flux-neutron/           # Headless Neutron file engine, fuzzy finder, SFTP & Storage Lens
+│   ├── flux-search/            # Pluggable search backends & !bang routing
+│   ├── flux-tachyon/           # Tachyon Mux v2 terminal daemon & binary cell protocol
+│   └── flux-vault/             # Argon2id + AES-256-GCM vault + 8 password-manager CSV/JSON importers
+├── functions/                  # Optional Hadron+ Firebase Functions v2 API (Node 22)
+├── site/                       # Landing page & checkout return pages (hadron-browser.web.app)
+└── docs/
+    ├── adr/                    # Architecture Decision Records (0001 perf … 0021 iOS)
+    └── perf/                   # Reproducible memory benchmark & startup profiling guides
 ```
 
-The config persists to `search.json` in the app config dir, so you can also edit
-it there directly. Live typeahead suggestions (using `suggest_template`) are the
-omnibox-suggestions work in BACKLOG #32.
+---
 
-### `flux://omni` — index dashboard
+## Deep-Dive Documentation
 
-If your engine is the [Omni](https://github.com) index, **`flux://omni`** (from
-the omnibox or the start-page "Omni index" quick action) is a native velvet/glass
-view of its live health: stat cards (live docs, segments, embeddings, ANN),
-per-segment fill bars, an essential-sites grid, and the PageRank authority list,
-auto-refreshed every 2.5s. It reads Omni's `/stats` through a Rust proxy
-(`omni_stats`) so the shell CSP doesn't block it; the base URL follows your
-default engine (`FLUX_OMNI_URL` overrides).
+<details>
+<summary><strong>Browser Context in Tachyon Terminal</strong> (<code>hadron url|title|dom|links|extract-json</code>)</summary>
 
-## Flux Agent (local AI)
-
-The agent runs a local **Gemma** model via **Ollama** (ADR 0005) — no cloud, no
-token cost. Pull a model and start Ollama:
+Inside any embedded Tachyon terminal (`$FLUX_RPC_DIR` is populated automatically for non-private tabs):
 
 ```sh
-ollama pull gemma4:12b-it-qat   # or e4b-it-qat (faster) / e2b-it-qat (fastest)
+hadron url            # print the active page URL
+hadron title          # print the active page title
+hadron dom            # print the active page's visible text
+hadron links          # print http(s) links, one per line
+hadron extract-json   # print full active context as JSON (pipe to jq)
+```
+
+</details>
+
+<details>
+<summary><strong>PDF Studio & Local OCR</strong> (<code>flux://pdf</code>)</summary>
+
+- **Zero-CORS Rust Byte Channel:** PDFs travel over Tauri's raw binary IPC channel directly into an in-memory `Uint8Array` up to `256 MB`.
+- **Per-File State & Non-Destructive Notes:** Zoom level, scroll position, bookmarks, and per-page comments are stored locally per file without mutating the PDF.
+- **Destructive Editor & AcroForm Fill:** Highlight, pen, text, shapes, arrows, page reorder/rotate/delete/merge, and AcroForm flattening burn into a clean copy saved to Downloads.
+- **Scanned PDF OCR:** Detects image-only PDFs automatically and runs local `tesseract` OCR (indexed separately under `pdf-ocr` for transparent citations).
+
+</details>
+
+<details>
+<summary><strong>Local AI, Ollama, Baryon & Voice Stack</strong></summary>
+
+Pull a local Gemma model and run Ollama:
+
+```sh
+ollama pull gemma4:12b-it-qat   # or e4b-it-qat / e2b-it-qat
 ollama serve                    # http://localhost:11434
 ```
 
-With **Fairy**, your assistant app, on the Mac, her chip in the agent panel sends
-your question to her instead; she answers on her own model, so that question and
-the page leave the Mac. Ollama is the only model Flux runs itself.
+| Capability | Config / Cargo Feature | Behavior |
+| :--- | :--- | :--- |
+| **Ollama / Local Model** | `FLUX_MODEL`, `FLUX_OLLAMA_URL` | Defaults to `gemma4:12b-it-qat` at `localhost:11434`; **Unloads from VRAM** on demand (`⏏`) |
+| **Embedded llama.cpp** | `--features llama`, `FLUX_MODEL_PATH` | In-process GGUF inference without a separate Ollama daemon |
+| **Voice Recognition** | `--features voice`, `FLUX_VOSK_MODEL` / `FLUX_WHISPER_MODEL` | Offline push-to-talk & wake word via Vosk / Whisper (`whisper-cli`) |
+| **Neural TTS** | `FLUX_PIPER_MODEL`, `FLUX_PIPER_BIN` | Local Piper `.onnx` neural voices with automatic OS speech fallback |
+| **Baryon Companion** | Unix socket (`flux.sock`) | Routes questions cleanly to your macOS assistant app with explicit network disclosure |
 
-The sidebar is **chat-first**: talk to Gemma about anything, with no page
-required (if a page is open, its text is added as context so you can ask about
-it). Replies **stream in token-by-token** as the model generates them. To make
-it **act on the page**, prefix with **`/act`** — e.g. *"/act find the
-unsubscribe link and click it"*: the agent reads the page DOM, the model returns
-a **JSON-Schema-constrained** structured action, and Flux compiles it to
-injection-safe JS run in the tab. (**`/task <goal>`** runs the multi-step loop:
-plan → approve → execute → re-plan across pages.)
+</details>
 
-**Asking for work in plain words is enough** — you don't have to know a slash
-command exists. *"In `~/Courses/Optimization/slides/` you'll find some lecture
-PDFs; go through all of them and summarise them into my Optimization notebook"*
-runs as a multi-step task: it lists the folder, reads each PDF (real text, page
-by page — a scan needs OCR first), and drafts the note. One step at a time, each
-visible, and **every step that changes anything stops for approval**: commands
-get a Run card, edits get a diff, notes show the exact text. Questions stay
-questions — *"what's in that folder?"* is answered, not executed.
+<details>
+<summary><strong>Pluggable Search & <code>flux://omni</code> Index Dashboard</strong></summary>
 
-The loop's tools are `list <dir>`, `read <path>`, `edit <path>: <change>`,
-`run <cmd>`, `search <query>`, `note <what to add>` and
-`summarise <path> into <where>` — the last one reads a single document and
-drafts its note in one step, used once per file, so a folder of lectures is
-summarised one at a time rather than accumulated into a single request that
-outgrows the model's context window. Each summary is approved and written
-before the next file is read, so stopping halfway keeps what you have. **`/fix <goal>`** is the
-same loop invoked explicitly (*"/fix make the tests in src/foo.rs pass"* → run →
-read the failure → edit → re-run).
+Configure search engines in `search.json` (DuckDuckGo, Google, Bing seeded by default; supports `!bang` prefixes and custom suggest URLs). If pointing at an [Omni](https://github.com) index, open **`flux://omni`** for live health metrics (live docs, segments, embeddings, ANN, PageRank authority). Override endpoint via `FLUX_OMNI_URL`.
 
-**Named places.** You don't have to give her paths. `onyx`, `downloads`
-and `home` resolve to the real directories, and your Onyx vault's
-folders are known by name — so *"summarise these into onyx under
-00 - Optimization"* is enough, in chat and in the agent's file tools alike
-(`list onyx`, `read onyx/00 - Optimization/duality.md`). They're resolved fresh
-each time, so changing your vault path in Settings takes effect immediately.
+</details>
 
-The model picker (the `gemma4 · local ▾` button) also has **⏏ Unload from
-VRAM** — a 12B stays resident for 30 minutes so your next question doesn't pay
-a cold load, which is the wrong trade the moment you want the GPU for something
-else. It reloads on your next message.
+<details>
+<summary><strong>Zero-Knowledge BYO Folder Sync (ADR 0017) & Importers</strong></summary>
 
-She can also **write to your notes** (ADR 0016) — ask in plain words (*"save
-this into my Convex notebook"*) or use **`/note <what to add>`**. You see the
-exact text on a card and approve it before anything is written. She can only
-**add**: the action vocabulary has no variant that replaces, rewrites or deletes,
-so a model that decides your notes would read better rewritten has no way to say
-so, and neither does a prompt injection buried in a page. Config via env: `FLUX_MODEL`
-(default `gemma4:12b-it-qat`),
-`FLUX_OLLAMA_URL` (default `http://localhost:11434`), or
-`FLUX_AGENT_BACKEND=mock` to run the pipeline without a model.
+- **BYO Folder Sync (`flux://sync`):** Stores bookmarks, sessions, workspaces, history, tasks, and calendars as a single `Argon2id` + `AES-256-GCM` ciphertext blob (`flux-sync.enc`) inside any replicated folder (iCloud Drive, Syncthing, Dropbox, USB). Merges use additive sets + deletion tombstones. Password vault blobs remain isolated unless synced through Axion/Hadron+.
+- **Welcome & Password Manager Import:** Onboarding scans Chrome, Safari, Firefox, Edge, and Brave profiles automatically. Axion's importer (`crates/flux-vault`) parses exports from **Bitwarden, Proton Pass, 1Password, Apple Passwords / Safari, LastPass, Dashlane, KeePassXC, Chrome, Firefox, and NordPass** directly into the encrypted vault.
 
-## Research OS — the Trail (in progress)
+</details>
 
-Flux is growing from a browser into an **external scientific memory**: a local,
-private *co-scientist* that turns what you read into a personal knowledge graph.
-It builds on the **Knowledge Base** (ADR 0010 — cited retrieval over your own
-corpora: Onyx notes, Scroll papers, Council briefs) by making *browsing itself* a
-native, cited source.
-
-The foundation is a **provenance spine** (ADR 0011): every page becomes a
-**Visit** — url, title, *why* you got there (the page you came from = a free
-navigation edge, plus the search query and active workspace), the captured
-content, highlights/notes, and an AI conversation attached to that page. Graph,
-time-travel ("what did my workspace look like Tuesday?"), per-page chat that
-survives months, and context search ("the page with the CUDA error") are all
-*views over that one object* rather than separate features.
-
-Privacy is designed in, not bolted on: **private windows are never recorded**,
-typed-draft capture is off by default with structural redaction (a half-typed
-password can't be stored), and `trace_forget` drops a page, site, or time range.
-Capture is lazy — a cheap Visit on navigation, content snapshot + embed only
-after you actually *dwell* on a page, idle-scheduled so the browser never
-stalls. Everything stays local; the spine is never a network source. Vertical
-slice in progress — see `docs/adr/0011-browsing-provenance-spine.md`.
-
-## Sync (ADR 0017)
-
-No server and no account: Flux syncs through **a folder you already replicate**
-(Syncthing, Dropbox, iCloud Drive, a USB stick). Two transports, chosen by what
-the content is:
-
-| What | How |
-|---|---|
-| Bookmarks, sessions, history, tasks, calendars | one AES-256-GCM blob (`flux-sync.enc`) in the folder |
-| Onyx vault | plaintext files — point the sync tool at it directly |
-
-Set it up at **`flux://sync`**: choose the folder, set a passphrase (the same one
-on every device), unlock, turn on auto-sync. The key is derived with Argon2id
-from your passphrase *and a salt stored in the blob*, so every device deriving
-from the same passphrase gets the same key — and whatever replicates the folder
-only ever sees ciphertext. The **password vault is never synced.**
-
-Merges are additive with deletion tombstones, keyed by content rather than id
-(ids are per-device counters): a task by list+title, a session tab by workspace
-*name*. Restoring a session rebuilds its workspaces.
-
-> **Set up the second device only after the first device's `flux-sync.enc` has
-> arrived.** Unlocking into an empty folder mints a *new* salt, so the same
-> passphrase yields a different key and the two devices can never read each
-> other. Flux warns when it does this, but the fix is to wait for the file.
-
-## Terminal
-
-A real, usable dev terminal (ADR 0003): a Rust PTY (`portable-pty`) running your
-`$SHELL` (on Windows, MSYS2 — or Git-Bash — `bash`, auto-detected; `FLUX_SHELL`
-overrides, and `FLUX_MSYS_ROOT` / `FLUX_MSYSTEM` steer the detection) with the
-`FLUX_TAB_*` context env, rendered by xterm.js. Open it as the **vertical
-column** (the persistent dev shell, ⌨ in the sidebar footer) or as a **Terminal
-tab** (the new-tab picker). xterm is lazy-loaded so it never weighs down the
-browser chrome. Terminal tabs are kept alive across tab switches (the shell
-keeps running when you switch away).
-
-The bundled font's **ligatures** are on (`=>`, `!=`, `|>`). **Inline images** work
-over Sixel and iTerm's image protocol, for tools such as `img2sixel`, `chafa -f sixel`
-and `imgcat`. Kitty's graphics protocol isn't supported, so `kitten icat` won't show
-anything, and tmux needs its own passthrough settings.
-
-**Persist sessions across closing Flux** — Settings → Terminal → *Keep sessions
-across restarts*. Off by default. Two independent halves, because they fix
-different things and neither covers the other:
-
-| Mode | What survives | How |
-| --- | --- | --- |
-| **Running processes** | the shell and its children | the shell is handed to `dtach` (preferred) or `tmux`, whose master outlives Flux, so closing detaches and reopening re-attaches |
-| **Scrollback** | what was on screen | output is recorded to a capped file (256 KB/session, under Flux's data dir) and replayed on reopen |
-| **Both** | both | the recommended pairing |
-
-Why the pair: a broker keeps your `npm run dev` alive but **dtach restores no
-earlier output** — it asks the program to redraw, so a shell comes back with a
-bare prompt. And a broker dies with the machine, so neither tmux nor dtach
-survives a reboot. Scrollback needs nothing installed, works even when no POSIX
-shell is present, and survives a crash *and* a reboot — but the processes are
-gone. Together you get the running work and the history.
-
-`dtach` is preferred over `tmux` because it does only this one thing (~50 KB, no
-config, no prefix key) and, since xterm.js is already the terminal emulator,
-avoids running the screen through tmux's emulation a second time. Install either
-where your shell lives (`apt install dtach`, `pacman -S tmux` in MSYS2 — which
-has no `dtach` package); with neither present the live half falls back to a plain
-shell and the scrollback half still works. Force one with
-`FLUX_TERM_ENGINE=dtach|tmux`.
-
-`FLUX_TERM_PERSIST` still works as an override for scripted runs and accepts
-`off` / `live` / `transcript` / `both` (`1` remains a synonym for `live`).
-
-⚠ **Scrollback writes terminal output to disk**, including anything a command
-prints — keys echoed by a careless script, tokens in a log line. That's why it's
-off by default and why an explicit tab close deletes that session's file.
-
-## Troubleshooting
-
-**Read the log first.** Release builds on Windows have no console, so this file is
-the only place Flux's output appears — including confirmation that a diagnostic
-environment variable actually took effect:
-
-```powershell
-Get-Content "$env:LOCALAPPDATA\dev.flux.browser\flux.log" -Tail 40
-```
-
-**A page dies with `STATUS_ACCESS_VIOLATION` (Windows).** That's the WebView2
-renderer crashing. It can be provoked by what Flux injects into the page, so start
-there — that's where the one real instance of this turned out to be.
-
-The examples are PowerShell. Set the variable as its own statement (there is no
-`VAR=value command` form) and launch Flux from that same window, or it won't reach
-the process. Check the log line each time before trusting a result.
-
-1. **Rule out Flux's page scripts** — the highest-yield step. `none` injects
-   nothing; a comma-separated list injects only those named, so ten scripts
-   bisect in three or four runs. Diagnostic only: it disables real features while
-   set, and says so in the log.
-
-   ```powershell
-   $env:FLUX_PAGE_SCRIPTS = "none"
-   flux
-   ```
-
-   If the page loads, halve the list until one name reproduces it
-   (`"capture,shortcuts,hibernate,darkmode,nav"`, then narrow).
-
-2. **Compare against Edge**, which is the same engine. If Edge crashes too, it's
-   the runtime rather than Flux: `winget install Microsoft.EdgeWebView2Runtime`.
-   Check both versions match — they update independently.
-
-3. **Try a private tab.** Private tabs use an in-memory session, so if the page
-   loads there and not otherwise, the trigger depends on stored state or on being
-   signed in. That narrows it, but note it does *not* prove the profile is corrupt
-   — a signed-in page is a different page.
-
-4. **Rule out the GPU** — the standard WebView2 access-violation workaround. A fix
-   here points at the graphics driver.
-
-   ```powershell
-   $env:FLUX_WEBVIEW2_ARGS = "--disable-gpu"
-   flux
-   ```
-
-5. **Rule out HTTP/3** (`$env:FLUX_NO_QUIC = "1"`, which passes `--disable-quic` —
-   omitting `--enable-quic` isn't enough, since H3 is the WebView2 default) and
-   **Shields** for that site (Settings → Privacy & security).
-
-6. **Capture the crash dump.** WebView2 writes Crashpad reports under
-   `%LOCALAPPDATA%\dev.flux.browser\EBWebView\Crashpad\reports`, but uploads and
-   deletes them within a few minutes — copy one out promptly. The exception record
-   and module list name the faulting module, which beats guessing.
-
-**Browsing data has grown large.** Settings → Browsing data → *Measure* shows what
-the engine keeps on disk by group, and clears what you select on the next launch.
-Nothing evicts these stores on a schedule, so a service-worker cache can reach
-hundreds of megabytes. This is housekeeping — an oversized store has not been
-shown to break anything.
-
-## Files
-
-A native filesystem explorer, opened as a 📁 **Files tab** from the new-tab
-picker (ADR 0006). Rendered in the content card (no webview), backed by
-`std::fs` in `flux-core::files`. It's built for speed and the velvet/glass
-feel: a **virtualized** columned list (only visible rows hit the DOM — a
-10k-entry directory scrolls smoothly), a quick-access rail (home,
-Desktop/Documents/Downloads, drive roots), breadcrumb + back/forward/up nav,
-live filter, sort (name/size/modified, folders-first), a hidden-file toggle,
-and full keyboard nav. The listing call runs off the main thread and returns
-compact entries, so even huge directories never block the UI. On Windows the
-rail also lists installed **WSL distributions** (a "Linux" section, opened at
-`\\wsl.localhost\<distro>`).
-
-**File operations:** new folder/file (inline-named), rename (F2), copy/cut/
-paste (⌘/Ctrl-C/X/V), drag-to-move (onto folders, the rail, or breadcrumbs),
-and delete — to the **OS trash** by default (recoverable) or permanent with
-⇧. Multi-select (click / ⌘-click / ⇧-click / ⌘A, or **marquee** drag on empty
-space), a right-click context menu, and a confirm dialog on every destructive
-op. The listing **watches the directory** and updates itself on external
-changes (no manual refresh), and reversible ops are **undoable** with ⌘/Ctrl-Z
-(rename/move/trash → restore).
-
-## Code style
-
-Formatting and lints are pinned, mechanical, and CI-checkable — no style debates:
+<details>
+<summary><strong>Mobile Builds (iOS ADR 0021 & Android ADR 0012)</strong></summary>
 
 ```sh
-cargo fmt --all                      # Rust: default rustfmt, no custom config
-cargo clippy --workspace --all-targets   # zero warnings is the bar ([workspace.lints])
-npx prettier --write "apps/shell/src/**/*.{ts,tsx,css}"   # frontend (.prettierrc.json)
+# iOS (Apple Development identity + xcodegen + aarch64-apple-ios)
+bash scripts/build-ios.sh
+bash scripts/build-ios.sh --no-install
+
+# Android APK (NDK r27 + Temurin JDK + aarch64-linux-android)
+bash scripts/build-apk.sh
+adb install -r flux-arm64.apk
 ```
 
-Escapes are per-site `#[allow(...)]` with a reason comment, never a blanket
-toggle. The two mechanical adopt-the-formatter commits are listed in
-`.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`
-keeps `git blame` useful). `apps/shell/src/bindings.gen.ts` is generated
-(specta) and excluded from formatting — the drift test byte-compares it.
+</details>
 
-## Roadmap
+<details>
+<summary><strong>Terminal Session Persistence, Updates, Code Style & Troubleshooting</strong></summary>
 
-`BACKLOG.md` carries the full feature roadmap — table-stakes browser features,
-best-in-class power features (split view, spaces, tab hibernation, web panels,
-boosts…), privacy/security, and Flux's under-served wedge (local-AI agentic
-browsing, the DOM-aware terminal, semantic search, a pluggable custom search
-backend). Each item is stable-numbered and referenced from code as `BACKLOG #n`.
+- **Terminal Persistence:** Enable *Settings → Terminal → Keep sessions across restarts* (`dtach` preferred over `tmux` for live processes + capped 256 KB scrollback replay; `FLUX_TERM_ENGINE=dtach|tmux`).
+- **Auto-Updates (macOS):** Release builds check GitHub releases against Minisign public key (`crates/flux-core/tauri.conf.json`), signed via macOS Keychain password (`security add-generic-password -s flux-updater-key -a "$USER" -w`).
+- **Formatting & Lints:** `cargo fmt --all`, `cargo clippy --workspace --all-targets`, and `npx prettier --write "apps/shell/src/**/*.{ts,tsx,css}"`. Never hand-edit `apps/shell/src/bindings.gen.ts` (generated by `specta`).
+- **Windows WebView2 Troubleshooting:** Inspect `"$env:LOCALAPPDATA\dev.flux.browser\flux.log"`, bisect injected scripts with `$env:FLUX_PAGE_SCRIPTS = "none"`, test `--disable-gpu` via `FLUX_WEBVIEW2_ARGS`, or disable HTTP/3 with `$env:FLUX_NO_QUIC = "1"`.
 
-## Launching from a terminal
+</details>
 
-Install the `flux` binary onto your PATH once:
+---
 
-```sh
-cargo install --path crates/flux-core
-```
+## Community & License
 
-Then from any shell:
-
-```sh
-flux                          # open Flux with the start page
-flux example.com https://b.dev   # one browser tab per URL (https:// inferred)
-flux -t                       # open with a terminal tab focused
-flux --ask                    # ask your notes out loud; the answer floats over the page
-flux --ask what is KKT        # the same, with the question typed
-flux --help | flux --version  # never spawns a window
-```
-
-A second invocation while Flux is running currently starts a second instance;
-forwarding into the running window is BACKLOG #20. Desktop entry / packaging
-is BACKLOG #26.
-
-## App icon
-
-The master artwork is `assets/brand/flux-icon.svg` — a DeepMind-inspired
-spiral vortex: three logarithmic-spiral arms (teal→royal→magenta) swirling into
-a glowing core on the velvet squircle. Because the local ImageMagick SVG
-delegate can't render gradients/glow, rasterize with **headless Chromium**, then
-regenerate the platform icons:
-
-```sh
-# tune spiral params in the generator, which writes the SVG + an HTML wrapper
-python3 assets/brand/flux_logo_gen.py
-chrome --headless --screenshot=assets/brand/icon-1024.png --window-size=1024,1024 \
-       --default-background-color=00000000 /tmp/flux-icon.html
-npx tauri icon assets/brand/icon-1024.png -o crates/flux-core/icons
-rm -rf crates/flux-core/icons/{android,ios}   # desktop only
-```
-
-## Importing from Chrome
-
-`chrome_import_preview` discovers profiles and reports counts;
-`chrome_import_bookmarks` imports the full bookmark tree (folder paths
-preserved). Extensions are *inventoried* (they cannot execute in native
-webviews — see BACKLOG #24 for the equivalents story); saved tab groups are
-detected, import tracked in BACKLOG #23.
-
-## Feature flags
-
-| Flag | Crate | Effect |
-|---|---|---|
-| `llama` | flux-core / flux-agent | Real llama.cpp inference (needs a GGUF in `models/`, see `FLUX_MODEL_PATH`). Default: deterministic `MockBackend`. |
-| `model` | flux-embed | EmbeddingGemma-class embedder. Default: hashing embedder. |
-| `voice` | flux-core | Push-to-talk + "Hey Gemma" STT via Vosk. Builds without linking to Vosk; at runtime Flux loads `libvosk.dll`/`libvosk.so` from `PATH`, `FLUX_VOSK_LIBRARY`, `FLUX_VOSK_LIB_DIR`, or next to the configured model. `FLUX_VOSK_MODEL` points at a model dir. Default: the 🎤 returns a "not built" stub. |
-
-**Gemma's voice (TTS)** needs no cargo feature. By default Flux speaks with the
-webview's `speechSynthesis` (OS voices). For a higher-quality local neural voice,
-install [Piper](https://github.com/rhasspy/piper) and set `FLUX_PIPER_MODEL` to a
-`.onnx` voice (its `.onnx.json` config must sit beside it; `FLUX_PIPER_BIN` if
-`piper` isn't on `PATH`), then pick **Piper** under Settings → Integrations. If
-Piper is missing, Flux silently falls back to the system voice. Nothing about the
-voice loop touches the network.
-
-**More accurate recognition (Whisper)** is also no-cargo-feature. Vosk handles the
-wake word and (by default) the command. For higher accuracy, install
-[whisper.cpp](https://github.com/ggerganov/whisper.cpp), set `FLUX_WHISPER_MODEL`
-to a ggml model (e.g. `ggml-base.en.bin`; `FLUX_WHISPER_BIN` if `whisper-cli` isn't
-on `PATH`), and pick **Whisper** under Settings → Integrations → Recognition. It
-runs locally on the command utterance and falls back to Vosk if absent.
-
-**Dedicated wake word (Porcupine)** is optional. By default "hey Gemma" is detected
-by Vosk. For far fewer false triggers, pick **Porcupine** under Settings →
-Integrations → Wake word: it needs a free [Picovoice](https://console.picovoice.ai)
-access key (kept in the OS keyring), a custom `Hey Gemma` `.ppn` you generate on
-their console (Web/WASM platform), and `porcupine_params.pv` from the Picovoice
-GitHub. Detection runs locally in the browser; if unconfigured it falls back to Vosk.
-
-On Windows, install a voice-enabled `flux.exe` onto PATH with:
-
-```powershell
-.\scripts\install-windows.ps1 -Voice
-```
+- **Roadmap:** [`BACKLOG.md`](BACKLOG.md) (stable-numbered items referenced as `BACKLOG #n`)
+- **Releases:** [`CHANGELOG.md`](CHANGELOG.md) & [`docs/open-source-release.md`](docs/open-source-release.md)
+- **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md) & [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- **Security:** [`SECURITY.md`](SECURITY.md) & [`TRADEMARK.md`](TRADEMARK.md)
+- **License:** Mozilla Public License 2.0 ([`LICENSE`](LICENSE))
