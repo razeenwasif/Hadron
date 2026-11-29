@@ -1,5 +1,4 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js";
-import { setElectronApp } from "../electronOpen";
 import { electronDailyNote } from "./ipc";
 import {
   createNote,
@@ -9,6 +8,7 @@ import {
   openDailyForDate,
   openGraph,
   openNote,
+  openScribeHome,
   openScribePageInStudio,
   refreshVault,
   scribeNotebooks,
@@ -206,7 +206,7 @@ const ElectronHome: Component = () => {
             <button type="button" class="el-mini-btn" onClick={() => openGraph()}>
               Graph
             </button>
-            <button type="button" class="el-mini-btn" onClick={() => setElectronApp("scribe")}>
+            <button type="button" class="el-mini-btn" onClick={() => openScribeHome()}>
               Open Scribe
             </button>
           </div>

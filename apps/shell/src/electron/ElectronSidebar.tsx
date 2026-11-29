@@ -13,6 +13,7 @@ import Icon from "../Icon";
 import { electronApp, setElectronApp } from "../electronOpen";
 import type { ElectronFileNode } from "./ipc";
 import {
+  activeScribePath,
   activeTab,
   createFolder,
   createNote,
@@ -23,11 +24,14 @@ import {
   openGraph,
   openHomeTab,
   openNote,
+  openScribeCanvas,
+  openScribeHome,
   openScribePageInStudio,
   renameVaultItem,
   runUnifiedSearch,
   scribeHits,
   scribeNotebooks,
+  scribeStat,
   searchHits,
   searchQuery,
   selectedTag,
@@ -207,13 +211,157 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           <button
             type="button"
             classList={{ on: electronApp() === "scribe" }}
-            onClick={() => setElectronApp("scribe")}
+            onClick={() => openScribeHome()}
           >
             <Icon name="scribe" size={12} />
             <span>Scribe</span>
           </button>
         </div>
       </div>
+
+      <Show
+        when={electronApp() === "electron"}
+        fallback={
+          <>
+            <div class="el-vault-bar">
+              <span class="el-vault-name" style={{ cursor: "default" }} title={scribeStat()?.root ?? ""}>
+                Scribe
+              </span>
+              <div class="el-vault-actions">
+                <button type="button" class="el-mini-btn" title="Scribe Home" onClick={() => openScribeHome()}>
+                  ⌂
+                </button>
+                <Show when={scribeStat()?.available}>
+                  <button
+                    type="button"
+                    class="el-mini-btn"
+                    title="New Scribe page"
+                    onClick={() => openScribeCanvas(true)}
+                  >
+                    +Page
+                  </button>
+                  <button
+                    type="button"
+                    class="el-mini-btn"
+                    title="Open Canvas"
+                    onClick={() => openScribeCanvas(false)}
+                  >
+                    Canvas
+                  </button>
+                </Show>
+              </div>
+            </div>
+
+            <div class="el-search-wrap">
+              <input
+                class="el-search"
+                placeholder="Search Scribe pages…"
+                value={searchQuery()}
+                onInput={(e) => void runUnifiedSearch(e.currentTarget.value)}
+              />
+              <Show when={searchQuery()}>
+                <button type="button" class="el-search-clear" onClick={() => void runUnifiedSearch("")}>
+                  ✕
+                </button>
+              </Show>
+            </div>
+
+            <div class="el-side-scroll">
+              <Show when={searchQuery().trim().length > 0}>
+                <div style={{ "margin-bottom": "6px" }}>
+                  <div class="el-sec-head" style={{ cursor: "default" }}>
+                    <span>Search Results</span>
+                    <span class="el-sec-count">{scribeHits().length}</span>
+                  </div>
+                  <For each={scribeHits()}>
+                    {(s) => (
+                      <button
+                        type="button"
+                        classList={{ "el-tree-row": true, active: activeScribePath() === s.path }}
+                        onClick={() => void openScribePageInStudio(s.path)}
+                      >
+                        <Icon name="scribe" size={11} />
+                        <span class="el-tree-label">{s.title}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <div class="el-sec-head" style={{ cursor: "default" }}>
+                <span>Notebooks</span>
+                <span class="el-sec-count">{scribeNotebooks().length}</span>
+              </div>
+              <Show
+                when={scribeNotebooks().length > 0}
+                fallback={
+                  <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--flux-text-mute)" }}>
+                    No Scribe notebooks found yet.
+                  </div>
+                }
+              >
+                <For each={scribeNotebooks()}>
+                  {(nb) => {
+                    const nbPageCount = () => nb.sections.reduce((acc, s) => acc + s.pages.length, 0);
+                    return (
+                      <>
+                        <button type="button" class="el-tree-row" onClick={() => toggleNb(nb.path)}>
+                          <span class="el-twisty">{collapsedNbs()[nb.path] ? "▸" : "▾"}</span>
+                          <Icon name="scribe" size={11} />
+                          <span class="el-tree-label">{nb.name}</span>
+                          <span class="el-sec-count">{nbPageCount()}</span>
+                        </button>
+                        <Show when={!collapsedNbs()[nb.path]}>
+                          <For each={nb.sections}>
+                            {(sec) => (
+                              <>
+                                <div class="el-tree-row" style={{ "padding-left": "18px", opacity: 0.78, cursor: "default" }}>
+                                  <span class="el-twisty">·</span>
+                                  <span class="el-tree-label">{sec.name}</span>
+                                  <span class="el-sec-count">{sec.pages.length}</span>
+                                </div>
+                                <For each={sec.pages}>
+                                  {(pg) => (
+                                    <button
+                                      type="button"
+                                      classList={{ "el-tree-row": true, active: activeScribePath() === pg.path }}
+                                      style={{ "padding-left": "30px" }}
+                                      onClick={() => void openScribePageInStudio(pg.path)}
+                                    >
+                                      <span class="el-twisty">✎</span>
+                                      <span class="el-tree-label">{pg.title}</span>
+                                    </button>
+                                  )}
+                                </For>
+                              </>
+                            )}
+                          </For>
+                        </Show>
+                      </>
+                    );
+                  }}
+                </For>
+              </Show>
+            </div>
+
+            <div class="el-side-foot">
+              <span>
+                {scribeNotebooks().length} notebooks ·{" "}
+                {scribeNotebooks().reduce(
+                  (sum, nb) => sum + nb.sections.reduce((s, sec) => s + sec.pages.length, 0),
+                  0,
+                )}{" "}
+                pages
+              </span>
+              <Show when={scribeStat()?.available}>
+                <button type="button" class="el-mini-btn" onClick={() => openScribeCanvas(true)}>
+                  +Page
+                </button>
+              </Show>
+            </div>
+          </>
+        }
+      >
 
       <div class="el-vault-bar">
         <span
@@ -482,6 +630,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           +Folder
         </button>
       </div>
+      </Show>
 
       <Show when={ctx()}>
         {(c) => (

@@ -16,6 +16,7 @@ import { closeElectronStudio, electronApp, electronOpen, setElectronApp } from "
 import ElectronCanvas from "./ElectronCanvas";
 import ElectronGraph from "./ElectronGraph";
 import ElectronHome from "./ElectronHome";
+import ScribeHome from "./ScribeHome";
 import {
   onScribeLinksChanged,
   onScribeOpenNote,
@@ -39,14 +40,18 @@ import {
   openGraph,
   openHomeTab,
   openNote,
+  openScribeCanvas,
+  openScribeHome,
   openTabs,
   openWikilink,
   refreshScribe,
   refreshVault,
   scribeStat,
+  scribeViewMode,
   setActiveTabId,
   setEditorMode,
   setInspectorOpen,
+  setScribeViewMode,
   setSplitPath,
   splitPath,
   type StudioTab,
@@ -464,7 +469,7 @@ const ScribeView: Component = () => {
   };
 
   createEffect(() => {
-    const active = electronOpen() && electronApp() === "scribe";
+    const active = electronOpen() && electronApp() === "scribe" && scribeViewMode() === "canvas";
     if (!active) {
       void scribeHide().catch(() => {});
       setBoundsReady(false);
@@ -477,7 +482,7 @@ const ScribeView: Component = () => {
       });
     }
     void refreshScribe().then(() => {
-      if (scribeStat()?.available) {
+      if (electronOpen() && electronApp() === "scribe" && scribeViewMode() === "canvas" && scribeStat()?.available) {
         requestAnimationFrame(() => {
           pushBounds(true);
           setBoundsReady(true);
@@ -487,7 +492,7 @@ const ScribeView: Component = () => {
   });
 
   createEffect(() => {
-    if (!electronOpen() || electronApp() !== "scribe" || !stageEl) return;
+    if (!electronOpen() || electronApp() !== "scribe" || scribeViewMode() !== "canvas" || !stageEl) return;
     const ro = new ResizeObserver(() => pushBounds(!boundsReady()));
     ro.observe(stageEl);
     const onWin = () => pushBounds(false);
@@ -517,20 +522,36 @@ const ScribeView: Component = () => {
           <Icon name="scribe" size={16} />
           <strong style={{ "font-size": "13px" }}>Scribe Pen Studio</strong>
           <span class="el-meta-pill">
-            {scribeStat()?.available ? "Native SwiftUI Canvas" : "Notebook Reader"}
+            {scribeViewMode() === "home"
+              ? "Home"
+              : scribeStat()?.available
+                ? "Native SwiftUI Canvas"
+                : "Notebook Reader"}
           </span>
         </div>
         <div class="el-top-controls">
+          <Show when={scribeViewMode() === "canvas"}>
+            <button type="button" class="el-mini-btn" onClick={() => openScribeHome()}>
+              ← Scribe Home
+            </button>
+          </Show>
+          <Show when={scribeViewMode() === "home" && scribeStat()?.available}>
+            <button type="button" class="el-mini-btn" onClick={() => setScribeViewMode("canvas")}>
+              Canvas
+            </button>
+          </Show>
           <Show when={scribeStat()?.available}>
-            <button type="button" class="el-mini-btn" onClick={() => void scribePerform("newPage")}>
+            <button type="button" class="el-mini-btn" onClick={() => openScribeCanvas(true)}>
               + Page
             </button>
-            <button type="button" class="el-mini-btn" onClick={() => void scribePerform("fitWidth")}>
-              Fit Width
-            </button>
-            <button type="button" class="el-mini-btn" onClick={() => void scribePerform("focus")}>
-              Focus
-            </button>
+            <Show when={scribeViewMode() === "canvas"}>
+              <button type="button" class="el-mini-btn" onClick={() => void scribePerform("fitWidth")}>
+                Fit Width
+              </button>
+              <button type="button" class="el-mini-btn" onClick={() => void scribePerform("focus")}>
+                Focus
+              </button>
+            </Show>
           </Show>
           <button type="button" class="el-mini-btn" onClick={() => setElectronApp("electron")}>
             ← Electron
@@ -541,60 +562,62 @@ const ScribeView: Component = () => {
         </div>
       </div>
 
-      <div id="flux-scribe-stage" ref={stageEl} class="el-scribe-stage">
-        <Show when={!scribeStat()?.available || nativeErr() != null}>
-          <div class="el-scribe-fallback">
-            <div class="el-scribe-banner">
-              {nativeErr() ?? scribeStat()?.detail ?? "Browsing Scribe notebooks from ~/Documents/Scribe Notebooks"}
-            </div>
-            <Show
-              when={activeScribePreview()}
-              fallback={
-                <div class="el-empty-state">
-                  <Icon name="scribe" size={28} />
-                  <div>Select a Scribe page from the sidebar to preview its notes, handwriting stats, and links.</div>
-                </div>
-              }
-            >
-              {(pg) => (
-                <div>
-                  <h1 style={{ margin: "0 0 6px" }}>{pg().title}</h1>
-                  <div style={{ display: "flex", gap: "8px", "margin-bottom": "18px" }}>
-                    <span class="el-meta-pill">
-                      {pg().notebook} / {pg().section}
-                    </span>
-                    <span class="el-meta-pill">{pg().stroke_count} ink strokes</span>
-                    <Show when={pg().image_count > 0}>
-                      <span class="el-meta-pill">{pg().image_count} images</span>
+      <Show when={scribeViewMode() === "canvas"} fallback={<ScribeHome />}>
+        <div id="flux-scribe-stage" ref={stageEl} class="el-scribe-stage">
+          <Show when={!scribeStat()?.available || nativeErr() != null}>
+            <div class="el-scribe-fallback">
+              <div class="el-scribe-banner">
+                {nativeErr() ?? scribeStat()?.detail ?? "Browsing Scribe notebooks from ~/Documents/Scribe Notebooks"}
+              </div>
+              <Show
+                when={activeScribePreview()}
+                fallback={
+                  <div class="el-empty-state">
+                    <Icon name="scribe" size={28} />
+                    <div>Select a Scribe page from the sidebar to preview its notes, handwriting stats, and links.</div>
+                  </div>
+                }
+              >
+                {(pg) => (
+                  <div>
+                    <h1 style={{ margin: "0 0 6px" }}>{pg().title}</h1>
+                    <div style={{ display: "flex", gap: "8px", "margin-bottom": "18px" }}>
+                      <span class="el-meta-pill">
+                        {pg().notebook} / {pg().section}
+                      </span>
+                      <span class="el-meta-pill">{pg().stroke_count} ink strokes</span>
+                      <Show when={pg().image_count > 0}>
+                        <span class="el-meta-pill">{pg().image_count} images</span>
+                      </Show>
+                    </div>
+                    <For each={pg().blocks}>
+                      {(b) => (
+                        <p style={{ margin: "0 0 12px", "line-height": 1.65 }}>
+                          <InlineMd text={b} />
+                        </p>
+                      )}
+                    </For>
+                    <Show when={pg().links.length > 0}>
+                      <div style={{ "margin-top": "20px", "padding-top": "12px", "border-top": "1px solid var(--glass-rim-soft)" }}>
+                        <div class="el-insp-title">Links on this Scribe page</div>
+                        <div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px" }}>
+                          <For each={pg().links}>
+                            {(lnk) => (
+                              <button type="button" class="el-meta-pill el-wikilink" onClick={() => void openWikilink(lnk)}>
+                                [[{lnk}]]
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </div>
                     </Show>
                   </div>
-                  <For each={pg().blocks}>
-                    {(b) => (
-                      <p style={{ margin: "0 0 12px", "line-height": 1.65 }}>
-                        <InlineMd text={b} />
-                      </p>
-                    )}
-                  </For>
-                  <Show when={pg().links.length > 0}>
-                    <div style={{ "margin-top": "20px", "padding-top": "12px", "border-top": "1px solid var(--glass-rim-soft)" }}>
-                      <div class="el-insp-title">Links on this Scribe page</div>
-                      <div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px" }}>
-                        <For each={pg().links}>
-                          {(lnk) => (
-                            <button type="button" class="el-meta-pill el-wikilink" onClick={() => void openWikilink(lnk)}>
-                              [[{lnk}]]
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </div>
-                  </Show>
-                </div>
-              )}
-            </Show>
-          </div>
-        </Show>
-      </div>
+                )}
+              </Show>
+            </div>
+          </Show>
+        </div>
+      </Show>
     </div>
   );
 };
@@ -696,7 +719,7 @@ const ElectronStudio: Component = () => {
             <button
               type="button"
               class="el-mini-btn"
-              onClick={() => setElectronApp("scribe")}
+              onClick={() => openScribeHome()}
               title="Switch to Scribe Pen Studio"
             >
               Scribe

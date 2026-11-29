@@ -17,6 +17,7 @@ import {
   scribeListNotebooks,
   scribeOpenLink,
   scribeOpenPage,
+  scribePerform,
   scribeReadPagePreview,
   scribeSearch,
   scribeStatus,
@@ -58,6 +59,7 @@ const [scribeStat, setScribeStat] = createSignal<ScribeStatus | null>(null);
 const [scribeNotebooks, setScribeNotebooks] = createSignal<ScribeNotebookSummary[]>([]);
 const [activeScribePath, setActiveScribePath] = createSignal<string | null>(null);
 const [activeScribePreview, setActiveScribePreview] = createSignal<ScribePagePreview | null>(null);
+const [scribeViewMode, setScribeViewMode] = createSignal<"home" | "canvas">("home");
 
 let initialized = false;
 const saveTimers = new Map<string, number>();
@@ -88,6 +90,8 @@ export {
   scribeNotebooks,
   activeScribePath,
   activeScribePreview,
+  scribeViewMode,
+  setScribeViewMode,
 };
 
 export const activeTab = createMemo<StudioTab | null>(
@@ -394,8 +398,24 @@ export async function switchVault(path: string, createIfMissing = false): Promis
   }
 }
 
+export function openScribeHome(): void {
+  setElectronApp("scribe");
+  setScribeViewMode("home");
+}
+
+export function openScribeCanvas(createNewPage = false): void {
+  setElectronApp("scribe");
+  setScribeViewMode("canvas");
+  if (createNewPage) {
+    window.setTimeout(() => {
+      void scribePerform("newPage").catch(() => {});
+    }, 120);
+  }
+}
+
 export async function openScribePageInStudio(path: string): Promise<void> {
   setElectronApp("scribe");
+  setScribeViewMode("canvas");
   setActiveScribePath(path);
   void scribeOpenPage(path).catch(() => {});
   const preview = await scribeReadPagePreview(path).catch(() => null);
@@ -404,6 +424,7 @@ export async function openScribePageInStudio(path: string): Promise<void> {
 
 export async function openScribeLinkedPage(pageId: string): Promise<void> {
   setElectronApp("scribe");
+  setScribeViewMode("canvas");
   void scribeOpenLink(pageId).catch(() => {});
   for (const nb of scribeNotebooks()) {
     for (const sec of nb.sections) {
