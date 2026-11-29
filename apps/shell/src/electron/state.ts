@@ -31,6 +31,7 @@ import {
 } from "./ipc";
 
 export type StudioTab =
+  | { id: string; kind: "home"; title: string }
   | { id: string; kind: "note"; title: string; path: string }
   | { id: string; kind: "canvas"; title: string; path: string }
   | { id: string; kind: "graph"; title: string };
@@ -42,6 +43,7 @@ const [loading, setLoading] = createSignal(false);
 const [error, setError] = createSignal<string | null>(null);
 const [openTabs, setOpenTabs] = createSignal<StudioTab[]>([]);
 const [activeTabId, setActiveTabId] = createSignal<string | null>(null);
+const [lastNotePath, setLastNotePath] = createSignal<string | null>(null);
 const [docs, setDocs] = createSignal<Record<string, string>>({});
 const [dirtyPaths, setDirtyPaths] = createSignal<Record<string, boolean>>({});
 const [splitPath, setSplitPath] = createSignal<string | null>(null);
@@ -67,6 +69,7 @@ export {
   openTabs,
   activeTabId,
   setActiveTabId,
+  lastNotePath,
   docs,
   dirtyPaths,
   splitPath,
@@ -119,9 +122,8 @@ export async function refreshVault(preferredPath?: string): Promise<void> {
   try {
     const snap = await electronVaultSnapshot(preferredPath);
     setVault(snap);
-    if (snap.exists && openTabs().length === 0 && snap.notes.length > 0) {
-      const first = snap.notes[0]!;
-      await openNote(first.path);
+    if (snap.exists && openTabs().length === 0) {
+      openHomeTab();
     }
   } catch (e) {
     setError(String(e));
@@ -162,6 +164,14 @@ export async function flushSave(relPath?: string): Promise<void> {
   }
 }
 
+export async function ensureDocLoaded(relPath: string): Promise<string> {
+  const cached = docs()[relPath];
+  if (cached != null) return cached;
+  const text = await electronReadFile(relPath).catch(() => "");
+  setDocs((prev) => ({ ...prev, [relPath]: text }));
+  return text;
+}
+
 export async function openNote(relPath: string): Promise<void> {
   setElectronApp("electron");
   const isCanvas = relPath.toLowerCase().endsWith(".canvas");
@@ -177,14 +187,24 @@ export async function openNote(relPath: string): Promise<void> {
   setActiveTabId(id);
 
   if (docs()[relPath] == null) {
-    const text = await electronReadFile(relPath).catch(() => "");
-    setDocs((prev) => ({ ...prev, [relPath]: text }));
+    await ensureDocLoaded(relPath);
   }
   if (!isCanvas) {
+    setLastNotePath(relPath);
     void electronBacklinks(relPath).then(setBacklinks).catch(() => setBacklinks([]));
   } else {
     setBacklinks([]);
   }
+}
+
+export function openHomeTab(): void {
+  setElectronApp("electron");
+  const id = "home";
+  if (!openTabs().some((t) => t.id === id)) {
+    setOpenTabs((prev) => [{ id, kind: "home", title: "Home" }, ...prev]);
+  }
+  setActiveTabId(id);
+  setBacklinks([]);
 }
 
 export async function openWikilink(target: string): Promise<void> {
@@ -282,6 +302,17 @@ export async function openDailyNote(): Promise<void> {
   await openNote(rel);
 }
 
+export async function openDailyForDate(ymd: string): Promise<void> {
+  const rel = `Daily/${ymd}.md`;
+  const exists = vault()?.notes.some((n) => n.path === rel);
+  if (!exists) {
+    await electronCreateFile(rel, `# ${ymd}\n\n## Focus\n- [ ] \n\n## Notes\n`);
+    const snap = await electronVaultSnapshot().catch(() => null);
+    if (snap) setVault(snap);
+  }
+  await openNote(rel);
+}
+
 export async function renameVaultItem(from: string, to: string): Promise<void> {
   await flushSave(from);
   await electronRenamePath(from, to);
@@ -358,8 +389,8 @@ export async function switchVault(path: string, createIfMissing = false): Promis
   setSelectedTag(null);
   const snap = await electronSetVault(path, createIfMissing);
   setVault(snap);
-  if (snap.exists && snap.notes.length > 0) {
-    await openNote(snap.notes[0]!.path);
+  if (snap.exists) {
+    openHomeTab();
   }
 }
 

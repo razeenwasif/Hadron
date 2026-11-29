@@ -21,6 +21,7 @@ import {
   initElectron,
   openDailyNote,
   openGraph,
+  openHomeTab,
   openNote,
   openScribePageInStudio,
   renameVaultItem,
@@ -226,6 +227,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           {vault()?.name ?? "Electron"}
         </span>
         <div class="el-vault-actions">
+          <button type="button" class="el-mini-btn" title="Home (Today view)" onClick={() => openHomeTab()}>
+            ⌂
+          </button>
           <button type="button" class="el-mini-btn" title="New note" onClick={() => void createNote()}>
             +Note
           </button>

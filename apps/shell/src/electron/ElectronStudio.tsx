@@ -15,6 +15,7 @@ import { loadKatex } from "../mathblock";
 import { closeElectronStudio, electronApp, electronOpen, setElectronApp } from "../electronOpen";
 import ElectronCanvas from "./ElectronCanvas";
 import ElectronGraph from "./ElectronGraph";
+import ElectronHome from "./ElectronHome";
 import {
   onScribeLinksChanged,
   onScribeOpenNote,
@@ -29,7 +30,6 @@ import {
   activeTab,
   backlinks,
   closeElectronTab,
-  createNote,
   dirtyPaths,
   docs,
   editorMode,
@@ -37,6 +37,7 @@ import {
   inspectorOpen,
   noteByPath,
   openGraph,
+  openHomeTab,
   openNote,
   openTabs,
   openWikilink,
@@ -445,6 +446,7 @@ const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
 const ScribeView: Component = () => {
   let stageEl: HTMLDivElement | undefined;
   const [boundsReady, setBoundsReady] = createSignal(false);
+  const [nativeErr, setNativeErr] = createSignal<string | null>(null);
 
   const pushBounds = (initial: boolean) => {
     if (!stageEl || !scribeStat()?.available) return;
@@ -452,7 +454,10 @@ const ScribeView: Component = () => {
     if (r.width < 20 || r.height < 20) return;
     const radius = parseFloat(getComputedStyle(stageEl).borderRadius) || 12;
     if (initial) {
-      void scribeShow(r.left, r.top, r.width, r.height, radius, vault()?.root ?? null).catch(() => {});
+      setNativeErr(null);
+      void scribeShow(r.left, r.top, r.width, r.height, radius, vault()?.root ?? null).catch((e) => {
+        setNativeErr(String(e));
+      });
     } else {
       void scribeSetBounds(r.left, r.top, r.width, r.height, radius).catch(() => {});
     }
@@ -464,6 +469,12 @@ const ScribeView: Component = () => {
       void scribeHide().catch(() => {});
       setBoundsReady(false);
       return;
+    }
+    if (scribeStat()?.available) {
+      requestAnimationFrame(() => {
+        pushBounds(true);
+        setBoundsReady(true);
+      });
     }
     void refreshScribe().then(() => {
       if (scribeStat()?.available) {
@@ -531,10 +542,10 @@ const ScribeView: Component = () => {
       </div>
 
       <div id="flux-scribe-stage" ref={stageEl} class="el-scribe-stage">
-        <Show when={!scribeStat()?.available}>
+        <Show when={!scribeStat()?.available || nativeErr() != null}>
           <div class="el-scribe-fallback">
             <div class="el-scribe-banner">
-              {scribeStat()?.detail ?? "Browsing Scribe notebooks from ~/Documents/Scribe Notebooks"}
+              {nativeErr() ?? scribeStat()?.detail ?? "Browsing Scribe notebooks from ~/Documents/Scribe Notebooks"}
             </div>
             <Show
               when={activeScribePreview()}
@@ -610,7 +621,7 @@ const ElectronStudio: Component = () => {
                   onClick={() => setActiveTabId(tab.id)}
                 >
                   <span class="el-tab-title">
-                    {tab.kind === "graph" ? "◎ " : tab.kind === "canvas" ? "❖ " : ""}
+                    {tab.kind === "home" ? "⌂ " : tab.kind === "graph" ? "◎ " : tab.kind === "canvas" ? "❖ " : ""}
                     {tab.title}
                   </span>
                   <Show when={(tab.kind === "note" || tab.kind === "canvas") && dirtyPaths()[tab.path]}>
@@ -676,6 +687,9 @@ const ElectronStudio: Component = () => {
                 ☰
               </button>
             </Show>
+            <button type="button" class="el-mini-btn" onClick={() => openHomeTab()} title="Home">
+              ⌂ Home
+            </button>
             <button type="button" class="el-mini-btn" onClick={() => openGraph()}>
               Graph
             </button>
@@ -718,20 +732,15 @@ const ElectronStudio: Component = () => {
         >
           <Show
             when={activeTab()}
-            fallback={
-              <div class="el-empty-state">
-                <Icon name="electron" size={28} />
-                <div>Select a note in the sidebar or create a new one.</div>
-                <button type="button" class="el-btn-primary" onClick={() => void createNote()}>
-                  + New Note
-                </button>
-              </div>
-            }
+            fallback={<ElectronHome />}
           >
             {(tab) => (
               <div class="el-work-row">
                 <div class="el-panes">
                   <Switch>
+                    <Match when={tab().kind === "home"}>
+                      <ElectronHome />
+                    </Match>
                     <Match when={tab().kind === "graph"}>
                       <ElectronGraph />
                     </Match>

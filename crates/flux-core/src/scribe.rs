@@ -814,7 +814,7 @@ mod mac {
             (api.create_view, api.set_active)
         };
         let win = app
-            .get_webview_window("main")
+            .get_window(crate::webview::CHROME_WINDOW)
             .ok_or_else(|| "main window not found".to_string())?;
 
         let win_clone = win.clone();
@@ -863,6 +863,7 @@ mod mac {
                         origin: NsPoint { x, y: cocoa_y },
                         size: NsSize { w: width, h: height },
                     };
+                    let _: () = msg_send![view, setTranslatesAutoresizingMaskIntoConstraints: YES];
                     let _: () = msg_send![view, setFrame: rect];
                     let _: () = msg_send![view, setWantsLayer: YES];
                     let layer: *mut Object = msg_send![view, layer];
@@ -870,6 +871,7 @@ mod mac {
                         let _: () = msg_send![layer, setCornerRadius: corner_radius];
                         let _: () = msg_send![layer, setMasksToBounds: YES];
                     }
+                    let _: () = msg_send![view, layoutSubtreeIfNeeded];
                 }
 
                 if let Some(visible) = show {
@@ -917,7 +919,7 @@ mod mac {
     ) -> Result<(), String> {
         apply_frame_and_visibility(app, x, y, width, height, corner_radius, Some(true))?;
         if let Some(v) = vault_path.filter(|s| !s.trim().is_empty()) {
-            set_vault(&v);
+            let _ = app.run_on_main_thread(move || set_vault(&v));
         }
         Ok(())
     }
