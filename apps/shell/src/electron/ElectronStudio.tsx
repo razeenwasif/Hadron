@@ -14,6 +14,23 @@ import {
 import Icon from "../Icon";
 import { loadKatex } from "../mathblock";
 import { closeElectronStudio, electronApp, electronOpen, setElectronApp } from "../electronOpen";
+import {
+  ArrowLeftSvg,
+  CalendarSvg,
+  CanvasSvg,
+  CloseSvg,
+  FolderSvg,
+  GraphSvg,
+  HomeSvg,
+  InspectorSvg,
+  MoreSvg,
+  NoteSvg,
+  PenSvg,
+  PlusSvg,
+  SearchSvg,
+  SplitSvg,
+  StarSvg,
+} from "./ElectronIcons";
 import ElectronCanvas from "./ElectronCanvas";
 import ElectronGraph from "./ElectronGraph";
 import ElectronHome from "./ElectronHome";
@@ -419,7 +436,10 @@ const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
         <div class="el-note-col">
           <div class="el-note-crumb-row">
             <Show when={folderCrumb()}>
-              <span class="el-note-crumb">📁 {folderCrumb()}</span>
+              <span class="el-note-crumb">
+                <FolderSvg size={12} />
+                <span>{folderCrumb()}</span>
+              </span>
             </Show>
             <div style={{ display: "flex", "align-items": "center", gap: "4px", "margin-left": "auto" }}>
               <div class="el-mode-seg">
@@ -451,7 +471,7 @@ const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
                 title="Bookmark note"
                 onClick={() => void toggleVaultBookmark(props.path)}
               >
-                {(vault()?.bookmarks ?? []).includes(props.path) ? "★" : "☆"}
+                <StarSvg size={13} filled={(vault()?.bookmarks ?? []).includes(props.path)} />
               </button>
               <Show when={!props.primary}>
                 <button type="button" class="el-mini-btn" onClick={() => setSplitPath(null)}>
@@ -627,7 +647,8 @@ const ScribeView: Component = () => {
         <div class="el-top-controls">
           <Show when={scribeViewMode() === "canvas"}>
             <button type="button" class="el-mini-btn" onClick={() => openScribeHome()}>
-              ← Library
+              <ArrowLeftSvg size={12} />
+              <span>Library</span>
             </button>
           </Show>
           <Show when={scribeViewMode() === "home" && scribeStat()?.available}>
@@ -649,10 +670,12 @@ const ScribeView: Component = () => {
             </Show>
           </Show>
           <button type="button" class="el-mini-btn" onClick={() => setElectronApp("electron")}>
-            ← Electron
+            <ArrowLeftSvg size={12} />
+            <span>Electron</span>
           </button>
           <button type="button" class="el-back-btn" onClick={closeElectronStudio}>
-            ← Browser
+            <ArrowLeftSvg size={12} />
+            <span>Browser</span>
           </button>
         </div>
       </div>
@@ -798,7 +821,15 @@ const ElectronStudio: Component = () => {
                   onClick={() => setActiveTabId(tab.id)}
                 >
                   <span class="el-tab-icon">
-                    {tab.kind === "home" ? "📅" : tab.kind === "graph" ? "❖" : tab.kind === "canvas" ? "▢" : "📄"}
+                    {tab.kind === "home" ? (
+                      <CalendarSvg size={13} />
+                    ) : tab.kind === "graph" ? (
+                      <GraphSvg size={13} />
+                    ) : tab.kind === "canvas" ? (
+                      <CanvasSvg size={13} />
+                    ) : (
+                      <NoteSvg size={13} />
+                    )}
                   </span>
                   <span class="el-tab-title">{tab.kind === "home" ? "Today" : tab.title}</span>
                   <Show when={(tab.kind === "note" || tab.kind === "canvas") && dirtyPaths()[tab.path]}>
@@ -811,7 +842,7 @@ const ElectronStudio: Component = () => {
                       closeElectronTab(tab.id);
                     }}
                   >
-                    ×
+                    <CloseSvg size={10} />
                   </span>
                 </button>
               )}
@@ -822,12 +853,14 @@ const ElectronStudio: Component = () => {
               title="New note tab"
               onClick={() => void createNote()}
             >
-              +
+              <PlusSvg size={13} />
             </button>
           </div>
 
           <div class="el-top-search-wrap">
-            <span class="el-top-search-ico">⌕</span>
+            <span class="el-top-search-ico">
+              <SearchSvg size={13} />
+            </span>
             <input
               ref={topSearchEl}
               class="el-top-search"
@@ -849,7 +882,7 @@ const ElectronStudio: Component = () => {
                 class="el-search-clear"
                 onClick={() => void runUnifiedSearch("")}
               >
-                ✕
+                <CloseSvg size={11} />
               </button>
             </Show>
 
@@ -882,7 +915,10 @@ const ElectronStudio: Component = () => {
                         setSearchFocused(false);
                       }}
                     >
-                      <strong style={{ color: "var(--el-coral)" }}>✎ {s.title}</strong>
+                      <strong style={{ color: "var(--el-coral)", display: "inline-flex", "align-items": "center", gap: "5px" }}>
+                        <PenSvg size={11} />
+                        <span>{s.title}</span>
+                      </strong>
                       <span>Scribe ink page</span>
                     </button>
                   )}
@@ -903,7 +939,7 @@ const ElectronStudio: Component = () => {
               onClick={() => openGraph()}
               title="Knowledge Graph"
             >
-              ❖
+              <GraphSvg size={14} />
             </button>
             <div style={{ position: "relative" }}>
               <button
@@ -912,7 +948,7 @@ const ElectronStudio: Component = () => {
                 title="Studio actions"
                 onClick={() => setMoreOpen((v) => !v)}
               >
-                •••
+                <MoreSvg size={14} />
               </button>
               <Show when={moreOpen()}>
                 <div class="el-ctx-menu" style={{ top: "30px", right: "0", position: "absolute" }}>
@@ -923,7 +959,8 @@ const ElectronStudio: Component = () => {
                       void openDailyNote();
                     }}
                   >
-                    📅 Daily note
+                    <CalendarSvg size={13} />
+                    <span>Daily note</span>
                   </button>
                   <button
                     type="button"
@@ -932,7 +969,8 @@ const ElectronStudio: Component = () => {
                       void createNote("", ".canvas");
                     }}
                   >
-                    ▢ New canvas
+                    <CanvasSvg size={13} />
+                    <span>New canvas</span>
                   </button>
                   <button
                     type="button"
@@ -941,7 +979,8 @@ const ElectronStudio: Component = () => {
                       openHomeTab();
                     }}
                   >
-                    ⌂ Today dashboard
+                    <HomeSvg size={13} />
+                    <span>Today dashboard</span>
                   </button>
                   <button
                     type="button"
@@ -950,7 +989,8 @@ const ElectronStudio: Component = () => {
                       openScribeHome();
                     }}
                   >
-                    ✎ Scribe Library
+                    <PenSvg size={13} />
+                    <span>Scribe Library</span>
                   </button>
                 </div>
               </Show>
@@ -966,7 +1006,7 @@ const ElectronStudio: Component = () => {
                   else if (t?.kind === "note") setSplitPath(t.path);
                 }}
               >
-                ◫
+                <SplitSvg size={14} />
               </button>
             </Show>
             <button
@@ -975,14 +1015,15 @@ const ElectronStudio: Component = () => {
               title="Toggle inspector sidebar"
               onClick={() => setInspectorOpen((v) => !v)}
             >
-              ▤
+              <InspectorSvg size={14} />
             </button>
             <button
               type="button"
               class="el-btn-indigo"
               onClick={() => void createNote()}
             >
-              + New note
+              <PlusSvg size={12} />
+              <span>New note</span>
             </button>
           </div>
         </div>

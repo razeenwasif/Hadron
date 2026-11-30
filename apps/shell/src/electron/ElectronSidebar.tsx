@@ -10,6 +10,20 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import Icon from "../Icon";
+import {
+  ArrowLeftSvg,
+  CalendarSvg,
+  CanvasSvg,
+  ChevronSvg,
+  CloseSvg,
+  FolderPlusSvg,
+  HomeSvg,
+  NotePlusSvg,
+  PenSvg,
+  SettingsSvg,
+  StarSvg,
+  VaultSvg,
+} from "./ElectronIcons";
 import { electronApp, setElectronApp } from "../electronOpen";
 import type { ElectronFileNode } from "./ipc";
 import {
@@ -176,17 +190,18 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           }}
         >
           <Show when={p.node.is_dir}>
-            <span class="el-twisty">{isCollapsed() ? "▸" : "▾"}</span>
+            <span class="el-twisty">
+              <ChevronSvg open={!isCollapsed()} />
+            </span>
           </Show>
           <Show
             when={renaming() === p.node.path}
             fallback={
               <span class="el-tree-label" title={p.node.path}>
-                {p.node.is_dir
-                  ? p.node.name
-                  : p.node.ext === "canvas"
-                    ? `❖ ${stemName(p.node.name)}`
-                    : stemName(p.node.name)}
+                <Show when={!p.node.is_dir && p.node.ext === "canvas"}>
+                  <CanvasSvg size={11} />{" "}
+                </Show>
+                {p.node.is_dir ? p.node.name : stemName(p.node.name)}
               </span>
             }
           >
@@ -203,7 +218,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             />
           </Show>
           <Show when={isStarred()}>
-            <span style={{ "font-size": "10px", color: "var(--el-indigo)" }}>★</span>
+            <span class="el-twisty" style={{ color: "var(--el-text-mute)" }}>
+              <StarSvg filled size={11} />
+            </span>
           </Show>
           <Show when={isActive()}>
             <span class="el-row-dot" />
@@ -228,7 +245,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             props.onExit();
           }}
         >
-          ←
+          <ArrowLeftSvg size={13} />
         </button>
         <div class="el-app-seg" role="tablist" aria-label="Studio mode">
           <button
@@ -260,7 +277,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               </span>
               <div class="el-vault-actions">
                 <button type="button" class="el-mini-btn" title="Library home" onClick={() => openScribeHome()}>
-                  ⌂
+                  <HomeSvg size={13} />
                 </button>
                 <Show when={scribeStat()?.available}>
                   <button
@@ -286,13 +303,13 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             <div class="el-search-wrap">
               <input
                 class="el-search"
-                placeholder="Search Scribe pages…"
+                placeholder="Search Scribe pages..."
                 value={searchQuery()}
                 onInput={(e) => void runUnifiedSearch(e.currentTarget.value)}
               />
               <Show when={searchQuery()}>
                 <button type="button" class="el-search-clear" onClick={() => void runUnifiedSearch("")}>
-                  ✕
+                  <CloseSvg size={11} />
                 </button>
               </Show>
             </div>
@@ -337,7 +354,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                     return (
                       <>
                         <button type="button" class="el-tree-row" onClick={() => toggleNb(nb.path)}>
-                          <span class="el-twisty">{collapsedNbs()[nb.path] ? "▸" : "▾"}</span>
+                          <span class="el-twisty">
+                            <ChevronSvg open={!collapsedNbs()[nb.path]} />
+                          </span>
                           <span
                             class="el-ink-swatch"
                             style={{ background: INK_SWATCHES[i() % INK_SWATCHES.length] }}
@@ -350,7 +369,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                             {(sec) => (
                               <>
                                 <div class="el-tree-row" style={{ "padding-left": "20px", opacity: 0.72, cursor: "default" }}>
-                                  <span class="el-twisty">·</span>
+                                  <span class="el-twisty" />
                                   <span class="el-tree-label">{sec.name}</span>
                                   <span class="el-sec-count">{sec.pages.length}</span>
                                 </div>
@@ -362,7 +381,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                                       style={{ "padding-left": "32px" }}
                                       onClick={() => void openScribePageInStudio(pg.path)}
                                     >
-                                      <span class="el-twisty">✎</span>
+                                      <span class="el-twisty">
+                                        <PenSvg size={11} />
+                                      </span>
                                       <span class="el-tree-label">{pg.title}</span>
                                     </button>
                                   )}
@@ -403,7 +424,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           onClick={() => openHomeTab()}
           title="Open Today dashboard"
         >
-          <span class="el-today-icon">📅</span>
+          <span class="el-today-icon">
+            <CalendarSvg size={15} />
+          </span>
           <div class="el-today-date">
             <span>{todaySummary().dayName}</span>
             <span>{todaySummary().dayNum} {todaySummary().month}</span>
@@ -416,7 +439,8 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
         <div class="el-side-scroll">
           {/* PINNED Section */}
           <button type="button" class="el-sec-head" onClick={() => setBmOpen((v) => !v)}>
-            <span>{bmOpen() ? "▾" : "▸"} PINNED</span>
+            <ChevronSvg open={bmOpen()} />
+            <span>PINNED</span>
             <Show when={(vault()?.bookmarks.length ?? 0) > 0}>
               <span class="el-sec-count">{vault()?.bookmarks.length ?? 0}</span>
             </Show>
@@ -426,7 +450,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               when={(vault()?.bookmarks.length ?? 0) > 0}
               fallback={
                 <div class="el-pinned-hint">
-                  Bookmark a note with ★ or right-click in Notes to pin it here.
+                  Bookmark a note or right-click in Notes to pin it here.
                 </div>
               }
             >
@@ -437,7 +461,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                     classList={{ "el-tree-row": true, active: bp === activePath() }}
                     onClick={() => void openNote(bp)}
                   >
-                    <span class="el-twisty" style={{ color: "var(--el-indigo)" }}>★</span>
+                    <span class="el-twisty" style={{ color: "var(--el-text-mute)" }}>
+                      <StarSvg filled size={11} />
+                    </span>
                     <span class="el-tree-label">{stemName(bp.split("/").pop() ?? bp)}</span>
                   </button>
                 )}
@@ -448,12 +474,13 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           {/* NOTES Section */}
           <div class="el-sec-head-row">
             <button type="button" class="el-sec-head" onClick={() => setFilesOpen((v) => !v)}>
-              <span>{filesOpen() ? "▾" : "▸"} NOTES</span>
+              <ChevronSvg open={filesOpen()} />
+              <span>NOTES</span>
               <span class="el-sec-count">{vault()?.notes.length ?? 0}</span>
             </button>
             <div class="el-sec-actions">
               <button type="button" class="el-mini-btn" title="New note" onClick={() => void createNote()}>
-                📝
+                <NotePlusSvg size={13} />
               </button>
               <button
                 type="button"
@@ -464,7 +491,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                   void createFolder(folder);
                 }}
               >
-                📁
+                <FolderPlusSvg size={13} />
               </button>
             </div>
           </div>
@@ -485,7 +512,8 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
 
           {/* INK Section (Scribe Notebooks with colored swatches matching Image 5) */}
           <button type="button" class="el-sec-head" onClick={() => setInkOpen((v) => !v)}>
-            <span>{inkOpen() ? "▾" : "▸"} INK</span>
+            <ChevronSvg open={inkOpen()} />
+            <span>INK</span>
             <span class="el-sec-count">{scribeNotebooks().length}</span>
           </button>
           <Show when={inkOpen()}>
@@ -521,7 +549,9 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                                   style={{ "padding-left": "24px" }}
                                   onClick={() => void openScribePageInStudio(pg.path)}
                                 >
-                                  <span class="el-twisty">✎</span>
+                                  <span class="el-twisty">
+                                    <PenSvg size={11} />
+                                  </span>
                                   <span class="el-tree-label">{pg.title}</span>
                                 </button>
                               )}
@@ -539,7 +569,8 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           {/* TAGS Section */}
           <Show when={tagCounts().length > 0}>
             <button type="button" class="el-sec-head" onClick={() => setTagsOpen((v) => !v)}>
-              <span>{tagsOpen() ? "▾" : "▸"} TAGS</span>
+              <ChevronSvg open={tagsOpen()} />
+              <span>TAGS</span>
               <span class="el-sec-count">{tagCounts().length}</span>
             </button>
             <Show when={tagsOpen()}>
@@ -548,10 +579,10 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                   {([tag, count]) => (
                     <button
                       type="button"
-                      classList={{ "el-tag-chip": true, on: selectedTag() === tag }}
+                      classList={{ "el-tag-chip": true, active: selectedTag() === tag }}
                       onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
                     >
-                      #{tag} · {count}
+                      #{tag} ({count})
                     </button>
                   )}
                 </For>
@@ -560,7 +591,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                 <For each={taggedNotes()}>
                   {(n) => (
                     <button type="button" class="el-tree-row" onClick={() => void openNote(n.path)}>
-                      <span class="el-twisty">·</span>
+                      <span class="el-twisty" />
                       <span class="el-tree-label">{n.title}</span>
                     </button>
                   )}
@@ -611,9 +642,13 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               setVaultPickerOpen((v) => !v);
             }}
           >
-            <span class="el-vault-badge">◉</span>
+            <span class="el-vault-badge">
+              <VaultSvg size={12} />
+            </span>
             <span class="el-tree-label">{vault()?.name ?? "OnyxVault"}</span>
-            <span style={{ opacity: 0.6 }}>▾</span>
+            <span style={{ opacity: 0.55, display: "inline-flex" }}>
+              <ChevronSvg open={vaultPickerOpen()} />
+            </span>
           </button>
           <button
             type="button"
@@ -624,7 +659,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               setVaultPickerOpen((v) => !v);
             }}
           >
-            ⚙
+            <SettingsSvg size={14} />
           </button>
         </div>
       </Show>

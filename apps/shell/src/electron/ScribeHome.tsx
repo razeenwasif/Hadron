@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal, type Component } from "solid-js";
 import Icon from "../Icon";
 import { setElectronApp } from "../electronOpen";
+import { ChevronSvg, CloseSvg, SortSvg } from "./ElectronIcons";
 import type { ScribePageSummary } from "./ipc";
 import {
   activeScribePath,
@@ -185,9 +186,11 @@ const ScribeHome: Component = () => {
               onClick={() => setFolderSort((s) => (s === "recent" ? "az" : "recent"))}
               title="Toggle folder sort"
             >
-              <span>⇅</span>
+              <SortSvg size={12} />
               <span>{folderSort() === "recent" ? "Recent" : "A–Z"}</span>
-              <span style={{ opacity: 0.65 }}>▾</span>
+              <span style={{ opacity: 0.65, display: "inline-flex" }}>
+                <ChevronSvg open />
+              </span>
             </button>
           </div>
 
@@ -255,7 +258,8 @@ const ScribeHome: Component = () => {
                       setSelectedSection(null);
                     }}
                   >
-                    ✕ Close
+                    <CloseSvg size={11} />
+                    <span>Close</span>
                   </button>
                 </div>
 

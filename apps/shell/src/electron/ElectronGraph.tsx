@@ -53,9 +53,9 @@ const ElectronGraph: Component = () => {
 
   onMount(() => {
     const style = getComputedStyle(document.documentElement);
-    const indigo = style.getPropertyValue("--el-indigo").trim() || "#7c86ff";
-    const text = style.getPropertyValue("--el-text").trim() || "#eef0f6";
-    const mute = style.getPropertyValue("--el-text-mute").trim() || "#8a90a2";
+    const edgeHi = "rgba(255, 255, 255, 0.45)";
+    const text = style.getPropertyValue("--el-text").trim() || "#f0f0f3";
+    const mute = style.getPropertyValue("--el-text-mute").trim() || "#7c7c86";
 
     let simNodes: SimNode[] = [];
     let zoom = 1;
@@ -216,7 +216,7 @@ const ElectronGraph: Component = () => {
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = "#06060a";
+        ctx.fillStyle = "#000000";
         ctx.fillRect(0, 0, rect.width, rect.height);
         ctx.translate(rect.width / 2 + panX, rect.height / 2 + panY);
         ctx.scale(zoom, zoom);
@@ -230,7 +230,7 @@ const ElectronGraph: Component = () => {
           const t = simNodes[l.target];
           if (!s || !t) continue;
           const activeEdge = hov != null && (s.id === hov || t.id === hov);
-          ctx.strokeStyle = activeEdge ? indigo : "rgba(255,255,255,0.085)";
+          ctx.strokeStyle = activeEdge ? edgeHi : "rgba(255,255,255,0.08)";
           ctx.beginPath();
           ctx.moveTo(s.x, s.y);
           ctx.lineTo(t.x, t.y);
