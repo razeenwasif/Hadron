@@ -330,6 +330,9 @@ fn build_client_data_json(kind: CeremonyKind, challenge_b64: &str, origin: &str)
 }
 
 fn emit_request_event(app: &AppHandle, req_id: &str, p: &PendingCeremony, vault: &VaultState) {
+    if vault.is_locked() && !vault.requires_master_password() {
+        let _ = vault.ensure_local_passkey_store();
+    }
     let locked = vault.is_locked();
     let choices = if locked {
         Vec::new()
@@ -391,6 +394,9 @@ pub async fn passkey_begin_get(
         )));
     }
 
+    if vault.is_locked() && !vault.requires_master_password() {
+        let _ = vault.ensure_local_passkey_store();
+    }
     let locked = vault.is_locked();
     let matches = if locked {
         Vec::new()
@@ -481,6 +487,9 @@ pub async fn passkey_begin_create(
     }
     if !broker.admit_tab(tab) {
         return Ok(PasskeyCreateResult::cancelled("too many passkey prompts"));
+    }
+    if vault.is_locked() && !vault.requires_master_password() {
+        let _ = vault.ensure_local_passkey_store();
     }
 
     let client_data_json =
@@ -858,13 +867,17 @@ fn scan_and_import_inbox_internal(
     vault: &VaultState,
     inbox_dir: &Path,
 ) -> Result<Vec<PasskeyImportReport>, String> {
+    if vault.is_locked() && !vault.requires_master_password() {
+        let _ = vault.ensure_local_passkey_store();
+    }
     if vault.is_locked() {
-        return Ok(Vec::new());
+        return Err("Vault is locked — unlock Hadron Vault before scanning the drop folder".into());
     }
     let Ok(rd) = std::fs::read_dir(inbox_dir) else {
         return Ok(Vec::new());
     };
     let mut reports = Vec::new();
+    let mut last_err: Option<String> = None;
     for entry in rd.flatten() {
         let path = entry.path();
         let filename = entry.file_name().to_string_lossy().into_owned();
@@ -879,10 +892,20 @@ fn scan_and_import_inbox_internal(
         if !supported {
             continue;
         }
-        if let Ok(rep) = import_path_internal(vault, &path, None, true) {
-            if rep.logins > 0 || rep.passkeys > 0 {
-                reports.push(rep);
+        match import_path_internal(vault, &path, None, true) {
+            Ok(rep) => {
+                if rep.logins > 0 || rep.passkeys > 0 {
+                    reports.push(rep);
+                }
             }
+            Err(e) => {
+                last_err = Some(format!("{filename}: {e}"));
+            }
+        }
+    }
+    if reports.is_empty() {
+        if let Some(err) = last_err {
+            return Err(err);
         }
     }
     Ok(reports)
@@ -903,7 +926,7 @@ pub fn passkey_transfer_status(
     PasskeyTransferStatus {
         inbox_dir: broker.inbox_dir.display().to_string(),
         passkey_count,
-        vault_locked: vault.is_locked(),
+        vault_locked: vault.is_locked() && vault.requires_master_password(),
         axion_running: ax.running,
         axion_locked: ax.locked,
         axion_mirror_present: mirror_present,

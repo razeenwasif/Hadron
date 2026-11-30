@@ -392,6 +392,36 @@ impl VaultState {
         *self.protection.read() == Protection::Password
     }
 
+    /// Initialize (or open) the Keychain-sealed local vault on demand when
+    /// Axion thin-client mode left `open == None` and no `vault.bin` existed yet.
+    pub(crate) fn ensure_local_passkey_store(&self) -> Result<(), String> {
+        if self.open.read().is_some() {
+            return Ok(());
+        }
+        if *self.protection.read() == Protection::Password {
+            return Err("vault is locked — unlock with your master password first".into());
+        }
+        let (key_opt, source) = obtain_key(&self.dir, keychain_key());
+        let Some(dk) = key_opt else {
+            return Err("could not obtain OS keychain or fallback vault key".into());
+        };
+        let vault = match std::fs::read(&self.path) {
+            Ok(blob) if !blob.is_empty() => {
+                Vault::decrypt(&dk, &blob).map_err(|e| format!("vault decrypt failed: {e}"))?
+            }
+            Ok(_) => Vault::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vault::default(),
+            Err(e) => return Err(format!("vault read error: {e}")),
+        };
+        *self.open.write() = Some(Unlocked {
+            vault,
+            dk: Zeroizing::new(dk),
+        });
+        *self.source.write() = source;
+        self.touch();
+        Ok(())
+    }
+
     /// Unlock password-mode vault (or delegate to Axion when remote-only).
     pub(crate) fn unlock_with_password(&self, password: &str) -> Result<(), String> {
         unlock(self, password.to_string())
@@ -440,6 +470,7 @@ impl VaultState {
         pub_key_alg_params: &[i32],
         exclude_ids: &[String],
     ) -> Result<(flux_vault::Passkey, flux_vault::webauthn::CreatedCredential), String> {
+        self.ensure_local_passkey_store()?;
         let excluded: Vec<String> = exclude_ids
             .iter()
             .filter(|id| !id.trim().is_empty())
@@ -1172,7 +1203,10 @@ fn import_bytes_detailed_impl(
         return Err("export file exceeds 32 MiB limit".into());
     }
     let ax = crate::axion::query_status();
-    let has_local = state.probe_open(|_| ()).is_ok();
+    let mut has_local = state.probe_open(|_| ()).is_ok();
+    if !has_local && !state.requires_master_password() {
+        has_local = state.ensure_local_passkey_store().is_ok();
+    }
     if !has_local && !(ax.running && !ax.locked) {
         if ax.running && ax.locked {
             return Err("Axion is locked — unlock Axion before importing".into());
