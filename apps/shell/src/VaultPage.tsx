@@ -9,7 +9,9 @@
  */
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { VaultImportReport } from "./bindings.gen";
+import type { PasskeyMeta } from "./passkeyState";
 
 import { visibleInterval } from "./poll";
 import {
@@ -41,7 +43,42 @@ import { titleInternalTab } from "./store";
 import { PASSWORD_MANAGERS, bytesToBase64 } from "./pwImportMeta";
 import "./VaultPage.css";
 
-type Pane = "detail" | "add" | "import" | "export" | "security";
+type Pane = "detail" | "add" | "import" | "passkeys" | "export" | "security";
+
+interface DetectedExport {
+  path: string;
+  filename: string;
+  source_hint: string;
+  size_bytes: number;
+  modified_ms: number;
+}
+
+interface PasskeyImportReport {
+  source: string;
+  logins: number;
+  passkeys: number;
+  synced_to_axion: number;
+  removed_source: boolean;
+  imported_at_ms: number;
+}
+
+interface PasskeyTransferStatus {
+  inbox_dir: string;
+  passkey_count: number;
+  vault_locked: boolean;
+  axion_running: boolean;
+  axion_locked: boolean;
+  axion_mirror_present: boolean;
+  detected_exports: DetectedExport[];
+  last_auto_import: PasskeyImportReport | null;
+}
+
+interface PasskeyAxionSyncReport {
+  rpc_supported: boolean;
+  synced: number;
+  mirror_written: boolean;
+  mirror_path: string | null;
+}
 
 function avatarColor(name: string): string {
   let h = 0;
@@ -79,6 +116,12 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
   const [expAck, setExpAck] = createSignal(false); // plaintext-CSV acknowledgement
   const [mpw, setMpw] = createSignal("");
   const [mpw2, setMpw2] = createSignal("");
+  // passkeys & transfer hub
+  const [passkeys, setPasskeys] = createSignal<PasskeyMeta[]>([]);
+  const [pkStatus, setPkStatus] = createSignal<PasskeyTransferStatus | null>(null);
+  const [pkQuery, setPkQuery] = createSignal("");
+  const [pkPassphrase, setPkPassphrase] = createSignal("");
+  const [pkBusy, setPkBusy] = createSignal(false);
 
   const locked = () => !!status()?.locked;
   const protection = () => status()?.protection ?? "keychain";
@@ -93,6 +136,12 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
     void vaultList()
       .then(setList)
       .catch(() => setList([]));
+    void invoke<PasskeyMeta[]>("passkey_list")
+      .then(setPasskeys)
+      .catch(() => setPasskeys([]));
+    void invoke<PasskeyTransferStatus>("passkey_transfer_status")
+      .then(setPkStatus)
+      .catch(() => {});
   };
   onMount(() => {
     titleInternalTab(VAULT_URL, "Passwords");
@@ -105,6 +154,7 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
         refresh();
       }),
       onVaultReady(() => refresh()),
+      listen("flux://passkeys-updated", () => refresh()),
     ];
     onCleanup(() => {
       for (const p of subs) void p.then((un) => un()).catch(() => {});
@@ -123,6 +173,104 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
     );
   });
   const selected = () => list().find((c) => c.id === selId()) ?? null;
+
+  const filteredPasskeys = createMemo(() => {
+    const q = pkQuery().trim().toLowerCase();
+    const items = [...passkeys()].sort((a, b) => a.rp_id.localeCompare(b.rp_id));
+    if (!q) return items;
+    return items.filter(
+      (p) =>
+        p.rp_id.toLowerCase().includes(q) ||
+        p.rp_name.toLowerCase().includes(q) ||
+        p.user_name.toLowerCase().includes(q) ||
+        p.source.toLowerCase().includes(q),
+    );
+  });
+
+  const openInboxFolder = async () => {
+    setMsg(null);
+    try {
+      const dir = await invoke<string>("passkey_open_inbox");
+      setMsg(`Opened passkey inbox: ${dir}`);
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+
+  const scanInboxNow = async () => {
+    setPkBusy(true);
+    setMsg(null);
+    try {
+      const reps = await invoke<PasskeyImportReport[]>("passkey_scan_inbox");
+      const totalPk = reps.reduce((acc, r) => acc + r.passkeys, 0);
+      const totalLogins = reps.reduce((acc, r) => acc + r.logins, 0);
+      refresh();
+      setMsg(
+        reps.length === 0
+          ? "No new export files found in passkey inbox."
+          : `Auto-imported ${totalPk} passkeys and ${totalLogins} logins (${reps.length} file${reps.length === 1 ? "" : "s"}, plaintext wiped).`,
+      );
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setPkBusy(false);
+    }
+  };
+
+  const importDetectedFile = async (exp: DetectedExport, deleteAfter: boolean) => {
+    setPkBusy(true);
+    setMsg(null);
+    try {
+      const rep = await invoke<PasskeyImportReport>("passkey_import_file", {
+        path: exp.path,
+        passphrase: pkPassphrase().trim() || null,
+        deleteAfter,
+      });
+      setPkPassphrase("");
+      refresh();
+      setMsg(
+        `Imported ${rep.passkeys} passkey(s) & ${rep.logins} login(s) from ${exp.filename}` +
+          (rep.synced_to_axion ? ` (${rep.synced_to_axion} synced/mirrored to Axion)` : "") +
+          (rep.removed_source ? " — plaintext export wiped." : "."),
+      );
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setPkBusy(false);
+    }
+  };
+
+  const syncPasskeysToAxion = async () => {
+    setPkBusy(true);
+    setMsg(null);
+    try {
+      const rep = await invoke<PasskeyAxionSyncReport>("passkey_sync_axion");
+      refresh();
+      setMsg(
+        rep.rpc_supported
+          ? `Synced ${rep.synced} passkey(s) live to Axion daemon.`
+          : rep.mirror_written
+            ? `Updated encrypted Axion passkey mirror (${rep.synced} passkey(s) at ${rep.mirror_path}).`
+            : "Axion directory not found locally; passkeys remain sealed in Hadron Vault.",
+      );
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setPkBusy(false);
+    }
+  };
+
+  const removePasskey = async (id: string) => {
+    setPkBusy(true);
+    try {
+      await invoke("passkey_remove", { id });
+      refresh();
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setPkBusy(false);
+    }
+  };
 
   const select = async (c: CredentialMeta) => {
     setSelId(c.id);
@@ -375,6 +523,16 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
               }}
             >
               Import
+            </button>
+            <button
+              class="vault-btn"
+              classList={{ on: pane() === "passkeys" }}
+              onClick={() => {
+                setPane("passkeys");
+                setSelId(null);
+              }}
+            >
+              Passkeys ({pkStatus()?.passkey_count ?? passkeys().length})
             </button>
             <button
               class="vault-btn"
@@ -668,6 +826,185 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
                 >
                   Export {status()?.count ?? 0} login{(status()?.count ?? 0) === 1 ? "" : "s"}
                 </button>
+              </div>
+            </Show>
+
+            <Show when={pane() === "passkeys"}>
+              <h3>Passkeys & Automated Transfer</h3>
+              <p class="vault-hint">
+                Drop any <strong>Proton Pass</strong> (<code>.json</code> / <code>.zip</code>) or{" "}
+                <strong>macOS Passwords</strong> (<code>.cxf</code> / <code>.zip</code> /{" "}
+                <code>.json</code>) export into the watched inbox below — Hadron automatically
+                imports your passkey private keys & logins, mirrors them encrypted to Axion, and
+                securely wipes the plaintext export.
+              </p>
+
+              <div class="vault-row" style={{ "flex-wrap": "wrap", gap: "8px", "margin-bottom": "10px" }}>
+                <button
+                  type="button"
+                  class="vault-btn primary"
+                  disabled={pkBusy()}
+                  onClick={() => void openInboxFolder()}
+                >
+                  Open Drop Folder
+                </button>
+                <button
+                  type="button"
+                  class="vault-btn"
+                  disabled={pkBusy()}
+                  onClick={() => void scanInboxNow()}
+                >
+                  Scan Drop Folder Now
+                </button>
+                <button
+                  type="button"
+                  class="vault-btn"
+                  onClick={() => void invoke("passkey_open_source", { source: "proton_pass" })}
+                >
+                  Open Proton Pass ↗
+                </button>
+                <button
+                  type="button"
+                  class="vault-btn"
+                  onClick={() => void invoke("passkey_open_source", { source: "apple_passwords" })}
+                >
+                  Open macOS Passwords ↗
+                </button>
+                <button
+                  type="button"
+                  class="vault-btn"
+                  disabled={pkBusy() || passkeys().length === 0}
+                  onClick={() => void syncPasskeysToAxion()}
+                >
+                  Sync to Axion
+                </button>
+              </div>
+
+              <Show when={pkStatus()}>
+                {(st) => (
+                  <p class="vault-hint">
+                    Watched folder: <code>{st().inbox_dir}</code> · Axion:{" "}
+                    {st().axion_running
+                      ? st().axion_locked
+                        ? "running (locked)"
+                        : st().axion_mirror_present
+                          ? "connected + sealed mirror active"
+                          : "connected"
+                      : st().axion_mirror_present
+                        ? "sealed mirror present (~/.axion/hadron-passkeys.enc)"
+                        : "offline"}
+                  </p>
+                )}
+              </Show>
+
+              <Show when={(pkStatus()?.detected_exports.length ?? 0) > 0}>
+                <div style={{ "margin-top": "12px", "margin-bottom": "14px" }}>
+                  <h4 style={{ margin: "0 0 6px" }}>Detected exports in ~/Downloads</h4>
+                  <label class="vault-field" style={{ "margin-bottom": "8px" }}>
+                    <span>Export passphrase (only needed for encrypted .pgp / .fluxvault)</span>
+                    <input
+                      class="vault-input"
+                      type="password"
+                      placeholder="Optional passphrase"
+                      value={pkPassphrase()}
+                      onInput={(e) => setPkPassphrase(e.currentTarget.value)}
+                    />
+                  </label>
+                  <For each={pkStatus()?.detected_exports ?? []}>
+                    {(exp) => (
+                      <div
+                        class="vault-row"
+                        style={{
+                          "justify-content": "space-between",
+                          padding: "6px 0",
+                          "border-bottom": "1px solid var(--border, rgba(255,255,255,0.08))",
+                        }}
+                      >
+                        <div>
+                          <strong>{exp.filename}</strong>{" "}
+                          <span class="vault-hint">
+                            ({exp.source_hint} · {Math.max(1, Math.round(exp.size_bytes / 1024))} KB)
+                          </span>
+                        </div>
+                        <div class="vault-row" style={{ gap: "6px" }}>
+                          <button
+                            type="button"
+                            class="vault-btn primary"
+                            disabled={pkBusy()}
+                            onClick={() => void importDetectedFile(exp, true)}
+                          >
+                            Import & Wipe
+                          </button>
+                          <button
+                            type="button"
+                            class="vault-btn"
+                            disabled={pkBusy()}
+                            onClick={() => void importDetectedFile(exp, false)}
+                          >
+                            Keep File
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <div style={{ "margin-top": "14px" }}>
+                <div class="vault-row" style={{ "justify-content": "space-between", "margin-bottom": "8px" }}>
+                  <h4 style={{ margin: 0 }}>Stored Passkeys ({filteredPasskeys().length})</h4>
+                  <input
+                    class="vault-input"
+                    style={{ "max-width": "220px" }}
+                    placeholder="Filter site or user…"
+                    value={pkQuery()}
+                    onInput={(e) => setPkQuery(e.currentTarget.value)}
+                  />
+                </div>
+                <Show
+                  when={filteredPasskeys().length > 0}
+                  fallback={
+                    <div class="vault-empty">
+                      No passkeys stored yet. Export from Proton Pass or macOS Passwords into the
+                      drop folder, or register a new passkey on any website (e.g. github.com) and
+                      click "Save passkey" in Hadron's top prompt bar.
+                    </div>
+                  }
+                >
+                  <For each={filteredPasskeys()}>
+                    {(pk) => (
+                      <div
+                        class="vault-row"
+                        style={{
+                          "justify-content": "space-between",
+                          padding: "8px 0",
+                          "border-bottom": "1px solid var(--border, rgba(255,255,255,0.08))",
+                        }}
+                      >
+                        <div>
+                          <div>
+                            <strong>{pk.rp_id}</strong>{" "}
+                            <span class="vault-hint">
+                              · {pk.user_name || pk.user_display_name || "default account"}
+                            </span>
+                          </div>
+                          <div class="vault-hint">
+                            source: {pk.source} · {pk.alg === -8 ? "EdDSA" : "ES256"} · uses:{" "}
+                            {pk.sign_count}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          class="vault-btn danger"
+                          disabled={pkBusy()}
+                          onClick={() => void removePasskey(pk.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </div>
             </Show>
 

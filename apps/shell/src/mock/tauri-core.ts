@@ -1767,6 +1767,43 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       } as T);
     case "vault_export":
       return Promise.resolve(mockVault.length as T); // no filesystem in the preview
+    case "passkey_list":
+      return Promise.resolve([] as T);
+    case "passkey_respond":
+    case "passkey_remove":
+    case "passkey_open_source":
+      return Promise.resolve(true as T);
+    case "passkey_open_inbox":
+      return Promise.resolve("passkey-inbox" as T);
+    case "passkey_scan_inbox":
+      return Promise.resolve([] as T);
+    case "passkey_import_file":
+      return Promise.resolve({
+        source: "proton_pass",
+        logins: 1,
+        passkeys: 1,
+        synced_to_axion: 1,
+        removed_source: false,
+        imported_at_ms: Date.now(),
+      } as T);
+    case "passkey_sync_axion":
+      return Promise.resolve({
+        rpc_supported: false,
+        synced: 0,
+        mirror_written: false,
+        mirror_path: null,
+      } as T);
+    case "passkey_transfer_status":
+      return Promise.resolve({
+        inbox_dir: "passkey-inbox",
+        passkey_count: 0,
+        vault_locked: false,
+        axion_running: true,
+        axion_locked: false,
+        axion_mirror_present: false,
+        detected_exports: [],
+        last_auto_import: null,
+      } as T);
     case "vault_fill":
     case "vault_save_confirm":
     case "vault_save_dismiss":

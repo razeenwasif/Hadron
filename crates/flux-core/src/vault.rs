@@ -381,6 +381,206 @@ impl VaultState {
             total_flux_logins,
         })
     }
+
+    /// True if the local vault is currently locked (key not in memory).
+    pub(crate) fn is_locked(&self) -> bool {
+        self.open.read().is_none()
+    }
+
+    /// True if password protection is active (`keywrap.json` mode).
+    pub(crate) fn requires_master_password(&self) -> bool {
+        *self.protection.read() == Protection::Password
+    }
+
+    /// Unlock password-mode vault (or delegate to Axion when remote-only).
+    pub(crate) fn unlock_with_password(&self, password: &str) -> Result<(), String> {
+        unlock(self, password.to_string())
+    }
+
+    /// Read passkeys while unlocked without resetting auto-lock activity timer.
+    pub(crate) fn probe_passkeys<R>(
+        &self,
+        f: impl FnOnce(&[flux_vault::Passkey]) -> R,
+    ) -> Result<R, String> {
+        self.probe_open(|v| f(&v.passkeys))
+    }
+
+    /// List matching passkeys for `(page_host, requested_rp_id)` and optional `allow_ids`
+    /// (base64url credential IDs).
+    pub(crate) fn matching_passkeys_for_rp(
+        &self,
+        host: &str,
+        rp_id: Option<&str>,
+        allow_ids: &[String],
+    ) -> Result<Vec<flux_vault::Passkey>, String> {
+        let allowed: Vec<String> = allow_ids
+            .iter()
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| flux_vault::webauthn::encode_b64url(&flux_vault::webauthn::normalize_b64url(id)))
+            .collect();
+        self.probe_open(|v| {
+            v.passkeys_for_rp(host, rp_id)
+                .into_iter()
+                .filter(|pk| allowed.is_empty() || allowed.iter().any(|a| a == &pk.credential_id))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Create and persist a new WebAuthn passkey inside the vault.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_and_store_passkey(
+        &self,
+        rp_id: &str,
+        rp_name: &str,
+        user_id_b64: &str,
+        user_name: &str,
+        user_display_name: &str,
+        client_data_json: &[u8],
+        pub_key_alg_params: &[i32],
+        exclude_ids: &[String],
+    ) -> Result<(flux_vault::Passkey, flux_vault::webauthn::CreatedCredential), String> {
+        let excluded: Vec<String> = exclude_ids
+            .iter()
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| flux_vault::webauthn::encode_b64url(&flux_vault::webauthn::normalize_b64url(id)))
+            .collect();
+        let conflict = self.probe_open(|v| {
+            v.passkeys_for_rp(rp_id, Some(rp_id))
+                .into_iter()
+                .any(|pk| excluded.iter().any(|ex| ex == &pk.credential_id))
+        })?;
+        if conflict {
+            return Err(
+                "InvalidStateError: an excluded passkey for this account already exists in Hadron Vault"
+                    .into(),
+            );
+        }
+
+        let preferred_alg = if pub_key_alg_params.is_empty()
+            || pub_key_alg_params.contains(&flux_vault::webauthn::ALG_ES256)
+        {
+            flux_vault::webauthn::ALG_ES256
+        } else if pub_key_alg_params.contains(&flux_vault::webauthn::ALG_EDDSA) {
+            flux_vault::webauthn::ALG_EDDSA
+        } else {
+            return Err(
+                "NotSupportedError: site requested unsupported public key algorithm".into(),
+            );
+        };
+
+        let uid = if user_id_b64.trim().is_empty() {
+            flux_vault::webauthn::encode_b64url(user_name.as_bytes())
+        } else {
+            flux_vault::webauthn::encode_b64url(&flux_vault::webauthn::normalize_b64url(user_id_b64))
+        };
+
+        let (pk, created) = flux_vault::webauthn::create_passkey(
+            rp_id,
+            rp_name,
+            &uid,
+            user_name.trim(),
+            user_display_name.trim(),
+            preferred_alg,
+            client_data_json,
+            unix_ms(),
+        )
+        .map_err(|e| e.to_string())?;
+
+        self.write_open(|v| v.upsert_passkey(pk.clone()))?;
+        Ok((pk, created))
+    }
+
+    /// Sign a WebAuthn assertion for `passkey_id` (or `credential_id`), increment
+    /// `sign_count`, and persist.
+    pub(crate) fn sign_passkey_assertion(
+        &self,
+        passkey_id: &str,
+        page_host: &str,
+        requested_rp_id: Option<&str>,
+        client_data_json: &[u8],
+    ) -> Result<(flux_vault::Passkey, flux_vault::webauthn::SignedAssertion), String> {
+        let norm_cred = flux_vault::webauthn::encode_b64url(
+            &flux_vault::webauthn::normalize_b64url(passkey_id),
+        );
+        let pk = self.read_open(|v| {
+            v.passkeys
+                .iter()
+                .find(|p| p.id == passkey_id || p.credential_id == norm_cred)
+                .cloned()
+                .ok_or_else(|| "passkey not found in vault".to_string())
+        })??;
+        if !pk.matches_rp(page_host, requested_rp_id) {
+            return Err(format!(
+                "SecurityError: passkey RP {} does not match host {page_host}",
+                pk.rp_id
+            ));
+        }
+        let next_count = pk.sign_count.saturating_add(1);
+        let assertion = flux_vault::webauthn::sign_assertion(&pk, next_count, client_data_json)
+            .map_err(|e| e.to_string())?;
+        let stable_id = pk.id.clone();
+        let updated = self.write_open(|v| {
+            if let Some(existing) = v.passkeys.iter_mut().find(|p| p.id == stable_id) {
+                existing.sign_count = next_count;
+                return existing.clone();
+            }
+            let mut copy = pk.clone();
+            copy.sign_count = next_count;
+            copy
+        })?;
+        Ok((updated, assertion))
+    }
+
+    pub(crate) fn remove_passkey_by_id(&self, id: &str) -> Result<bool, String> {
+        let norm_cred =
+            flux_vault::webauthn::encode_b64url(&flux_vault::webauthn::normalize_b64url(id));
+        self.write_open(|v| {
+            if v.remove_passkey(id) {
+                return true;
+            }
+            if let Some(target_id) = v
+                .passkeys
+                .iter()
+                .find(|p| p.credential_id == norm_cred)
+                .map(|p| p.id.clone())
+            {
+                return v.remove_passkey(&target_id);
+            }
+            false
+        })
+    }
+
+    /// Sync passkeys with Axion (`flux_sync_passkeys` RPC + sealed mirror in `~/.axion/`).
+    pub(crate) fn sync_passkeys_with_axion(
+        &self,
+    ) -> Result<crate::axion::AxionPasskeySyncResult, String> {
+        let (passkeys, key) = {
+            let guard = self.open.read();
+            let u = guard.as_ref().ok_or("vault is locked")?;
+            (u.vault.passkeys.clone(), *u.dk)
+        };
+        let res = crate::axion::sync_passkeys(&passkeys, Some(key))?;
+        if res.merged_passkeys.len() > passkeys.len() {
+            let merged = res.merged_passkeys.clone();
+            self.write_open(|v| {
+                for pk in merged {
+                    v.upsert_passkey(pk);
+                }
+            })?;
+        }
+        Ok(res)
+    }
+
+    /// Import logins + passkeys from raw export bytes and sync to Axion.
+    pub(crate) fn import_bytes_detailed(
+        &self,
+        data: &[u8],
+        filename: &str,
+        passphrase: Option<&str>,
+    ) -> Result<(VaultImportReport, flux_vault::ImportCounts), String> {
+        import_bytes_detailed_impl(self, data, filename, passphrase)
+    }
 }
 
 // ─── key acquisition (keychain mode) ─────────────────────────────────────────
@@ -958,6 +1158,16 @@ fn import_bytes_and_sync(
     filename: &str,
     passphrase: Option<&str>,
 ) -> Result<VaultImportReport, String> {
+    let (rep, _counts) = import_bytes_detailed_impl(state, data, filename, passphrase)?;
+    Ok(rep)
+}
+
+fn import_bytes_detailed_impl(
+    state: &VaultState,
+    data: &[u8],
+    filename: &str,
+    passphrase: Option<&str>,
+) -> Result<(VaultImportReport, flux_vault::ImportCounts), String> {
     if data.len() > MAX_IMPORT_BYTES {
         return Err("export file exceeds 32 MiB limit".into());
     }
@@ -971,26 +1181,42 @@ fn import_bytes_and_sync(
     }
 
     let mut parsed = Vault::default();
-    let count = parsed
-        .import(data, filename, passphrase)
+    let counts = parsed
+        .import_detailed(data, filename, passphrase)
         .map_err(|e| e.to_string())?;
     let imported_entries = parsed.entries;
+    let imported_passkeys = parsed.passkeys;
+    let total_imported = counts.logins + counts.passkeys;
 
+    let mut synced_to_axion = 0u32;
+    let mut passkey_sync_count = 0u32;
     if has_local {
         state.write_open(|v| {
             for c in imported_entries.iter().cloned() {
                 v.upsert(c);
             }
+            for pk in imported_passkeys.iter().cloned() {
+                v.upsert_passkey(pk);
+            }
         })?;
+        if !imported_passkeys.is_empty() {
+            if let Ok(pk_sync) = state.sync_passkeys_with_axion() {
+                passkey_sync_count = pk_sync.synced as u32;
+            }
+        }
+    } else if !imported_passkeys.is_empty() {
+        return Err(
+            "Hadron local vault is locked — unlock Hadron Vault to store imported passkey private keys"
+                .into(),
+        );
     }
 
-    let mut synced_to_axion = 0u32;
     let axion_connected = ax.running && !ax.locked;
-    if axion_connected && count > 0 {
+    if axion_connected && !imported_entries.is_empty() {
         if has_local {
             // Merge into Axion best-effort so local vault import never fails if Axion hiccups.
             if let Ok((_, merged)) = crate::axion::sync_merge_with_axion(&imported_entries) {
-                synced_to_axion = count as u32;
+                synced_to_axion = counts.logins as u32;
                 let _ = state.write_open(|v| {
                     for c in merged {
                         v.upsert(c);
@@ -999,15 +1225,21 @@ fn import_bytes_and_sync(
             }
         } else {
             let (pushed, _) = crate::axion::sync_merge_with_axion(&imported_entries)?;
-            synced_to_axion = (pushed.max(count)) as u32;
+            synced_to_axion = pushed.max(counts.logins) as u32;
         }
     }
+    if synced_to_axion == 0 {
+        synced_to_axion = passkey_sync_count;
+    }
 
-    Ok(VaultImportReport {
-        imported: count as u32,
-        synced_to_axion,
-        axion_connected,
-    })
+    Ok((
+        VaultImportReport {
+            imported: total_imported as u32,
+            synced_to_axion,
+            axion_connected,
+        },
+        counts,
+    ))
 }
 
 /// Import a Proton Pass export (CSV / ZIP / PGP / JSON; PGP needs `passphrase`).
@@ -1518,12 +1750,19 @@ may render after the check. Focus the login field to retrigger it.";
 
 /// The calling webview's tab id (`tab-{id}` label), or an error for any other
 /// webview (panels, peeks, the chrome itself).
-fn caller_tab(webview: &tauri::Webview) -> Result<u64, String> {
+pub(crate) fn caller_tab(webview: &tauri::Webview) -> Result<u64, String> {
     webview
         .label()
         .strip_prefix("tab-")
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| "not a tab webview".into())
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn require_secure_credential_origin(url: &tauri::Url) -> Result<(), String> {
@@ -1544,17 +1783,19 @@ fn require_secure_credential_origin(url: &tauri::Url) -> Result<(), String> {
 }
 
 /// The origin of the document a webview is running, for a credential decision.
-struct PageOrigin {
-    host: String,
+pub(crate) struct PageOrigin {
+    pub(crate) host: String,
     /// The host as a prompt shows it ([`shown_host`]).
-    shown: String,
+    #[allow(dead_code)]
+    pub(crate) shown: String,
     /// The origin's effective port (443 for https with none written).
-    port: Option<u16>,
+    #[allow(dead_code)]
+    pub(crate) port: Option<u16>,
     /// `https://host`, or with its port when that isn't the scheme's own.
-    origin: String,
+    pub(crate) origin: String,
 }
 
-fn page_origin(webview: &tauri::Webview) -> Result<PageOrigin, String> {
+pub(crate) fn page_origin(webview: &tauri::Webview) -> Result<PageOrigin, String> {
     let url = crate::committed::url_of(webview)?;
     require_secure_credential_origin(&url)?;
     let host = url

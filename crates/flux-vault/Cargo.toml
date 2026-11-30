@@ -23,6 +23,11 @@ argon2 = "0.5"
 rand = "0.8"
 # Wipe decrypted plaintext + secrets from memory on drop.
 zeroize = "1"
+# WebAuthn passkeys (ES256 P-256 + Ed25519 signing/attestation, PKCS#8 import).
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "pem"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "pkcs8"] }
+sha2 = "0.10"
+base64 = "0.22"
 # Proton Pass export formats: CSV, and ZIP (JSON/CSV inside). PGP-encrypted
 # exports are decrypted with `pgp` (pure-rust) given the passphrase.
 csv = "1"

@@ -54,6 +54,7 @@ import {
   updateTabUrl,
 } from "./store";
 import { editorRatioAt } from "./layout";
+import { passkeyRequest } from "./passkeyState";
 import { basename } from "./tabvisual";
 import { tileRects, tileSeams } from "./tiles";
 import {
@@ -87,6 +88,7 @@ const PermissionBar = lazy(() => import("./PermissionBar"));
 const SavePasswordBar = lazy(() => import("./SavePasswordBar"));
 const UpdateBar = lazy(() => import("./UpdateBar"));
 const VaultFillBar = lazy(() => import("./VaultFillBar"));
+const PasskeyBar = lazy(() => import("./PasskeyBar"));
 const ClockAlarm = lazy(() => import("./ClockAlarm")); // mounted once App has loaded the clocks
 // Lazy like the other heavy surfaces: a session with no terminal open shouldn't
 // pay for Tachyon's host component in the eager chrome bundle. Once loaded it stays
@@ -274,6 +276,11 @@ const ContentArea: Component<{
       <Show when={fillRequest()}>
         <Suspense>
           <VaultFillBar />
+        </Suspense>
+      </Show>
+      <Show when={passkeyRequest()}>
+        <Suspense>
+          <PasskeyBar />
         </Suspense>
       </Show>
       <Show when={props.clocksReady}>

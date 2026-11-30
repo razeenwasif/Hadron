@@ -102,6 +102,7 @@ pub mod rpc;
 pub mod screenshot;
 pub mod search;
 pub mod semfind;
+pub mod passkeys;
 pub mod sentinel;
 pub mod services;
 pub mod session;
@@ -1067,6 +1068,12 @@ fn init_vault(app: &tauri::App, boot_started: std::time::Instant) {
     app.manage(boot_phase("vault.load", boot_started, || {
         vault::VaultState::load(app.handle())
     }));
+    let inbox_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."));
+    app.manage(passkeys::PasskeyBroker::new(inbox_dir));
+    passkeys::start_inbox_watcher(app.handle().clone());
     {
         let handle = app.handle().clone();
         std::thread::spawn(move || {
@@ -1333,6 +1340,8 @@ pub fn run(intent: cli::LaunchIntent) {
                     vault::vault_fill_page,
                     vault::vault_suggest_password,
                     vault::vault_save_from_page,
+                    passkeys::passkey_begin_get,
+                    passkeys::passkey_begin_create,
                     vault::vault_offer_save,
                     vault::vault_probe_report,
                     sentinel::sentinel_input_focus,
@@ -1872,6 +1881,15 @@ pub fn run(intent: cli::LaunchIntent) {
             vault::vault_save_confirm,
             vault::vault_save_dismiss,
             vault::vault_never_save,
+            passkeys::passkey_respond,
+            passkeys::passkey_list,
+            passkeys::passkey_remove,
+            passkeys::passkey_transfer_status,
+            passkeys::passkey_import_file,
+            passkeys::passkey_scan_inbox,
+            passkeys::passkey_open_inbox,
+            passkeys::passkey_open_source,
+            passkeys::passkey_sync_axion,
             axion::axion_status,
             axion::axion_totp,
             axion::axion_open,
@@ -1987,6 +2005,23 @@ pub fn run(intent: cli::LaunchIntent) {
     // Plugins initialized; next the event loop starts and makes the window.
     boot::mark("tauri.built");
     app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            use tauri::{Emitter, Manager};
+            let mut opened = false;
+            for url in urls {
+                if matches!(url.scheme(), "http" | "https" | "file") {
+                    let _ = app.emit("flux://open-url", (url.to_string(), false));
+                    opened = true;
+                }
+            }
+            if opened {
+                if let Some(win) = app.get_window(webview::CHROME_WINDOW) {
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+            }
+        }
         if let tauri::RunEvent::Exit = event {
             flush_on_exit(app);
             // After the stores are saved: a downloaded update replaces the app.

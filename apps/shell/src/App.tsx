@@ -13,6 +13,7 @@ import { launcherInitial, launcherMode, launcherOpen, setLauncherOpen, setLaunch
 import { electronOpen } from "./electronOpen";
 import { invoke } from "@tauri-apps/api/core";
 import { setPageStill } from "./pageStill";
+import { initPasskeyListeners } from "./passkeyState";
 /**
  * Flux shell — Arc-style vertical layout (ADR 0002).
  *
@@ -584,6 +585,7 @@ const App: Component = () => {
     // A page's fill chip asked to autofill. Confirm in the chrome first: any
     // script on the page can fake the in-page click.
     holdListener(onVaultFillRequest(setFillRequest));
+    for (const un of initPasskeyListeners()) holdListener(un);
     // A password field took focus on an impersonating site (ADR 0013, Pillar 1).
     // Raise the existing chrome-layer phishing banner — it already names the
     // brand and offers a safe exit — but now BEFORE the first keystroke. This

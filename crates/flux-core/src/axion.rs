@@ -224,7 +224,11 @@ mod link {
 
 #[cfg(not(unix))]
 mod link {
+    use std::path::PathBuf;
     use std::time::Duration;
+    pub fn socket_path() -> PathBuf {
+        PathBuf::from(".axion").join("axiond.sock")
+    }
     pub fn installed() -> bool {
         false
     }
@@ -447,7 +451,105 @@ pub fn axion_open() -> Result<(), String> {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AxionPasskeySyncResult {
+    pub rpc_supported: bool,
+    pub synced: usize,
+    pub merged_passkeys: Vec<flux_vault::Passkey>,
+    pub mirror_written: bool,
+    pub mirror_path: Option<String>,
+}
+
+/// Sync Hadron passkeys with Axion (`flux_sync_passkeys` RPC when supported by `axiond`,
+/// plus an AES-256-GCM sealed mirror at `~/.axion/hadron-passkeys.enc` using the vault's
+/// 32-byte key whenever the Axion directory exists on disk).
+pub(crate) fn sync_passkeys(
+    passkeys: &[flux_vault::Passkey],
+    seal_key: Option<[u8; 32]>,
+) -> Result<AxionPasskeySyncResult, String> {
+    let mut out = AxionPasskeySyncResult {
+        merged_passkeys: passkeys.to_vec(),
+        ..Default::default()
+    };
+
+    let sock_parent = link::socket_path().parent().map(|p| p.to_path_buf());
+    let mirror_file = sock_parent
+        .as_ref()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dir.join("hadron-passkeys.enc"));
+
+    // 1. If a sealed mirror already exists and we have the key, merge any passkeys from it first.
+    if let (Some(key), Some(path)) = (seal_key, mirror_file.as_ref()) {
+        if let Ok(blob) = std::fs::read(path) {
+            if !blob.is_empty() {
+                if let Ok(mirrored) = flux_vault::Vault::decrypt(&key, &blob) {
+                    let mut scratch = flux_vault::Vault {
+                        entries: Vec::new(),
+                        passkeys: out.merged_passkeys.clone(),
+                    };
+                    for pk in mirrored.passkeys {
+                        scratch.upsert_passkey(pk);
+                    }
+                    out.merged_passkeys = scratch.passkeys;
+                }
+            }
+        }
+    }
+
+    // 2. Try live Axion daemon passkey RPC when running & unlocked.
+    let st = query_status();
+    if st.running && !st.locked {
+        if let Ok(val) = link::rpc(
+            "flux_sync_passkeys",
+            Some(serde_json::json!({ "passkeys": &out.merged_passkeys })),
+        ) {
+            out.rpc_supported = true;
+            if let Some(arr) = val.get("passkeys").and_then(|v| v.as_array()) {
+                let mut scratch = flux_vault::Vault {
+                    entries: Vec::new(),
+                    passkeys: out.merged_passkeys.clone(),
+                };
+                for item in arr {
+                    if let Ok(pk) = serde_json::from_value::<flux_vault::Passkey>(item.clone()) {
+                        scratch.upsert_passkey(pk);
+                    }
+                }
+                out.merged_passkeys = scratch.passkeys;
+            }
+            out.synced = val
+                .get("synced")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(out.merged_passkeys.len());
+        }
+    }
+
+    // 3. Always update the encrypted mirror on disk when `~/.axion` exists and we have the key,
+    //    so passkeys survive daemon restarts and older axiond builds that lack `flux_sync_passkeys`.
+    if let (Some(key), Some(path)) = (seal_key, mirror_file.as_ref()) {
+        let scratch = flux_vault::Vault {
+            entries: Vec::new(),
+            passkeys: out.merged_passkeys.clone(),
+        };
+        if let Ok(blob) = scratch.encrypt(&key) {
+            if crate::persist::write_atomic_with(path, &blob, crate::persist::Durability::Full)
+                .is_ok()
+            {
+                out.mirror_written = true;
+                out.mirror_path = Some(path.display().to_string());
+                if out.synced == 0 {
+                    out.synced = out.merged_passkeys.len();
+                }
+            }
+        }
+    }
+
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn axion_sync(state: State<'_, VaultState>) -> Result<AxionSyncReport, String> {
-    state.sync_with_axion()
+    let report = state.sync_with_axion()?;
+    let _ = state.sync_passkeys_with_axion();
+    Ok(report)
 }

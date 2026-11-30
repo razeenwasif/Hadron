@@ -13,6 +13,8 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+pub mod webauthn;
+
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
     #[error("vault crypto error (bad key or corrupt data)")]
@@ -206,11 +208,94 @@ fn host_of(url: &str) -> String {
     strip_www(&s.to_ascii_lowercase()).to_string()
 }
 
-/// The decrypted vault: a flat list of credentials.
+/// One stored WebAuthn / FIDO2 passkey. `Debug` redacts the private key.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: String,
+    pub credential_id: String,
+    pub rp_id: String,
+    #[serde(default)]
+    pub rp_name: String,
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub user_display_name: String,
+    pub private_key_pkcs8: String,
+    #[serde(default = "default_passkey_alg")]
+    pub alg: i32,
+    #[serde(default)]
+    pub sign_count: u32,
+    #[serde(default)]
+    pub created_ms: u64,
+    #[serde(default = "default_passkey_source")]
+    pub source: String,
+}
+
+fn default_passkey_alg() -> i32 {
+    webauthn::ALG_ES256
+}
+
+fn default_passkey_source() -> String {
+    "hadron".into()
+}
+
+impl std::fmt::Debug for Passkey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Passkey")
+            .field("id", &self.id)
+            .field("credential_id", &self.credential_id)
+            .field("rp_id", &self.rp_id)
+            .field("user_name", &self.user_name)
+            .field("alg", &self.alg)
+            .field("sign_count", &self.sign_count)
+            .field("source", &self.source)
+            .field("private_key_pkcs8", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Passkey {
+    pub fn stable_id(rp_id: &str, credential_id: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        rp_id.trim().to_ascii_lowercase().hash(&mut h);
+        credential_id.trim().hash(&mut h);
+        format!("pk-{:016x}", h.finish())
+    }
+
+    pub fn matches_rp(&self, page_host: &str, requested_rp_id: Option<&str>) -> bool {
+        let stored_rp = self.rp_id.trim().trim_end_matches('.').to_ascii_lowercase();
+        let req_rp = requested_rp_id
+            .map(|r| r.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| page_host.trim().trim_end_matches('.').to_ascii_lowercase());
+        !stored_rp.is_empty()
+            && stored_rp == req_rp
+            && webauthn::is_valid_rp_id(page_host, &req_rp)
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportCounts {
+    pub logins: usize,
+    pub passkeys: usize,
+}
+
+impl ImportCounts {
+    pub fn total(self) -> usize {
+        self.logins + self.passkeys
+    }
+}
+
+/// The decrypted vault: logins + passkeys.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Vault {
     #[serde(default)]
     pub entries: Vec<Credential>,
+    #[serde(default)]
+    pub passkeys: Vec<Passkey>,
 }
 
 impl Vault {
@@ -251,6 +336,82 @@ impl Vault {
             .collect()
     }
 
+    /// Insert or replace a passkey, deduplicating by `(rp_id, credential_id)` or `id`.
+    pub fn upsert_passkey(&mut self, pk: Passkey) {
+        if let Some(slot) = self.passkeys.iter_mut().find(|existing| {
+            existing.id == pk.id
+                || (existing.rp_id.eq_ignore_ascii_case(&pk.rp_id)
+                    && existing.credential_id == pk.credential_id)
+        }) {
+            let keep_count = slot.sign_count.max(pk.sign_count);
+            *slot = pk;
+            slot.sign_count = keep_count;
+        } else {
+            self.passkeys.push(pk);
+        }
+    }
+
+    pub fn remove_passkey(&mut self, id: &str) -> bool {
+        let before = self.passkeys.len();
+        self.passkeys.retain(|p| p.id != id);
+        self.passkeys.len() < before
+    }
+
+    /// Passkeys authorized for `page_host` + `requested_rp_id`.
+    pub fn passkeys_for_rp(
+        &self,
+        page_host: &str,
+        requested_rp_id: Option<&str>,
+    ) -> Vec<&Passkey> {
+        self.passkeys
+            .iter()
+            .filter(|p| p.matches_rp(page_host, requested_rp_id))
+            .collect()
+    }
+
+    /// Import an export and return separate counts of imported logins and passkeys.
+    pub fn import_detailed(
+        &mut self,
+        data: &[u8],
+        filename: &str,
+        passphrase: Option<&str>,
+    ) -> Result<ImportCounts, VaultError> {
+        let lower = filename.to_ascii_lowercase();
+
+        // Flux's own encrypted export — passphrase-sealed, device-independent.
+        if data.starts_with(EXPORT_MAGIC) {
+            let plain = open_export(data, passphrase.unwrap_or(""))?;
+            return self.import_json_detailed(
+                std::str::from_utf8(&plain).map_err(|_| VaultError::Crypto)?,
+            );
+        }
+        // ZIP (PK\x03\x04) — Proton's full export or Apple Passwords CXF ZIP.
+        if data.starts_with(b"PK\x03\x04") || lower.ends_with(".zip") {
+            return self.import_zip_detailed(data);
+        }
+        // PGP-encrypted export (ASCII-armored or binary).
+        if lower.ends_with(".pgp") || lower.ends_with(".gpg") || data.starts_with(b"-----BEGIN PGP")
+        {
+            let plain = Zeroizing::new(decrypt_pgp(data, passphrase.unwrap_or(""))?);
+            return self.import_detailed(&plain, "decrypted", None);
+        }
+        // Text: JSON / CXF vs CSV.
+        let text = std::str::from_utf8(data).map_err(|_| {
+            VaultError::Import(
+                "file isn't text — if it's a PGP export, provide the passphrase".into(),
+            )
+        })?;
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            self.import_json_detailed(text)
+        } else {
+            Ok(ImportCounts {
+                logins: self.import_csv(text)?,
+                passkeys: 0,
+            })
+        }
+    }
+
     /// Import an export in whatever format it actually arrives as — a **Flux
     /// encrypted export** (opened with `passphrase`), **CSV**, a **ZIP**
     /// (JSON/CSV inside), a **PGP-encrypted** Proton blob (also `passphrase`),
@@ -261,68 +422,47 @@ impl Vault {
         filename: &str,
         passphrase: Option<&str>,
     ) -> Result<usize, VaultError> {
-        let lower = filename.to_ascii_lowercase();
+        Ok(self.import_detailed(data, filename, passphrase)?.total())
+    }
 
-        // Flux's own encrypted export — passphrase-sealed, device-independent.
-        if data.starts_with(EXPORT_MAGIC) {
-            let plain = open_export(data, passphrase.unwrap_or(""))?;
-            return self.import_json(std::str::from_utf8(&plain).map_err(|_| VaultError::Crypto)?);
-        }
-        // ZIP (PK\x03\x04) — Proton's full export.
-        if data.starts_with(b"PK\x03\x04") || lower.ends_with(".zip") {
-            return self.import_zip(data);
-        }
-        // PGP-encrypted export (ASCII-armored or binary).
-        if lower.ends_with(".pgp") || lower.ends_with(".gpg") || data.starts_with(b"-----BEGIN PGP")
+    pub fn import_json_detailed(&mut self, json: &str) -> Result<ImportCounts, VaultError> {
+        let probe: serde_json::Value = serde_json::from_str(json)?;
+        if probe.get("entries").is_some() || probe.get("passkeys").is_some() && probe.get("vaults").is_none() && probe.get("accounts").is_none() {
+            self.import_flux_detailed(json)
+        } else if probe.get("accounts").is_some()
+            || probe.get("credentials").is_some()
+            || (probe.get("items").is_some()
+                && probe
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .is_some_and(|first| first.get("credentials").is_some()))
         {
-            let plain = Zeroizing::new(decrypt_pgp(data, passphrase.unwrap_or(""))?);
-            return self.import(&plain, "decrypted", None);
-        }
-        // Text: JSON vs CSV.
-        let text = std::str::from_utf8(data).map_err(|_| {
-            VaultError::Import(
-                "file isn't text — if it's a PGP export, provide the passphrase".into(),
-            )
-        })?;
-        let trimmed = text.trim_start();
-        if trimmed.starts_with('{') || trimmed.starts_with('[') {
-            self.import_json(text)
+            self.import_cxf_json(json)
+        } else if probe.get("vaults").is_some() {
+            self.import_proton_detailed(json)
+        } else if probe.get("items").is_some() {
+            self.import_bitwarden_detailed(json)
         } else {
-            self.import_csv(text)
+            self.import_proton_detailed(json)
         }
     }
 
     /// Dispatch a JSON export to the right vendor parser by peeking at its
     /// shape: Flux's own export is a flat `entries` array, Proton nests logins
-    /// under `vaults`, Bitwarden under a flat `items` array. Unknown shapes fall
-    /// through to the Proton parser (a
-    /// no-op that returns 0 rather than erroring on an empty/foreign file).
+    /// under `vaults`, Bitwarden under a flat `items` array.
     pub fn import_json(&mut self, json: &str) -> Result<usize, VaultError> {
-        let probe: serde_json::Value = serde_json::from_str(json)?;
-        if probe.get("entries").is_some() {
-            self.import_flux(json)
-        } else if probe.get("vaults").is_some() {
-            self.import_proton(json)
-        } else if probe.get("items").is_some() {
-            self.import_bitwarden(json)
-        } else {
-            self.import_proton(json)
-        }
+        Ok(self.import_json_detailed(json)?.total())
     }
 
-    /// Import a **Bitwarden** JSON export (unencrypted account or org export).
-    /// Keeps only login items (`type == 1`), skips items in the trash, and is
-    /// tolerant of the `login.uris[].uri` vs older `login.uri` shapes. Returns
-    /// a clear error for an *encrypted* export (needs the Bitwarden account
-    /// key, which we don't have).
-    pub fn import_bitwarden(&mut self, json: &str) -> Result<usize, VaultError> {
+    pub fn import_bitwarden_detailed(&mut self, json: &str) -> Result<ImportCounts, VaultError> {
         let export: bitwarden::Export = serde_json::from_str(json)?;
         if export.encrypted {
             return Err(VaultError::Import(
                 "this Bitwarden export is encrypted — re-export as an *unencrypted* .json".into(),
             ));
         }
-        let mut n = 0;
+        let mut counts = ImportCounts::default();
         for item in &export.items {
             // type 1 = login; skip trashed items (deletedDate set).
             if item.item_type != 1 || item.deleted_date.is_some() {
@@ -337,6 +477,23 @@ impl Vault {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            for fido in &login.fido2_credentials {
+                if let Some(pk) = build_imported_passkey(
+                    &fido.key_value,
+                    &fido.credential_id,
+                    &fido.rp_id,
+                    &fido.rp_name,
+                    &fido.user_handle,
+                    &fido.user_name,
+                    &fido.user_display_name,
+                    fido.counter.unwrap_or(0),
+                    0,
+                    "bitwarden",
+                ) {
+                    self.upsert_passkey(pk);
+                    counts.passkeys += 1;
+                }
+            }
             if login.password.trim().is_empty() && login.username.trim().is_empty() {
                 continue; // not a real login
             }
@@ -356,9 +513,14 @@ impl Vault {
                 notes: item.notes.clone().unwrap_or_default(),
                 created_ms: 0,
             });
-            n += 1;
+            counts.logins += 1;
         }
-        Ok(n)
+        Ok(counts)
+    }
+
+    /// Import a **Bitwarden** JSON export (unencrypted account or org export).
+    pub fn import_bitwarden(&mut self, json: &str) -> Result<usize, VaultError> {
+        Ok(self.import_bitwarden_detailed(json)?.total())
     }
 
     /// Import a Proton Pass **CSV** export. Maps columns by header name (so order
@@ -453,100 +615,263 @@ impl Vault {
         Ok(n)
     }
 
-    /// Import from a **ZIP** archive — finds the first `.json` (preferred) or
-    /// `.csv` entry and imports it.
-    pub fn import_zip(&mut self, data: &[u8]) -> Result<usize, VaultError> {
+    pub fn import_zip_detailed(&mut self, data: &[u8]) -> Result<ImportCounts, VaultError> {
         use std::io::Read;
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data))
             .map_err(|e| VaultError::Import(e.to_string()))?;
-        let (mut json_idx, mut csv_idx) = (None, None);
+        let mut counts = ImportCounts::default();
+        let mut json_indices = Vec::new();
+        let mut csv_indices = Vec::new();
         for i in 0..zip.len() {
             let entry = zip
                 .by_index(i)
                 .map_err(|e| VaultError::Import(e.to_string()))?;
-            // An entry whose name can't be read isn't the export: skip it.
             let Ok(name) = entry.name().map(|n| n.to_ascii_lowercase()) else {
                 continue;
             };
             drop(entry);
-            if name.ends_with(".json") && json_idx.is_none() {
-                json_idx = Some(i);
-            } else if name.ends_with(".csv") && csv_idx.is_none() {
-                csv_idx = Some(i);
+            if name.ends_with(".json") || name.ends_with(".cxf") {
+                json_indices.push(i);
+            } else if name.ends_with(".csv") {
+                csv_indices.push(i);
             }
         }
-        let pick = json_idx
-            .or(csv_idx)
-            .ok_or_else(|| VaultError::Import("no .json or .csv in the archive".into()))?;
-        let is_json = Some(pick) == json_idx;
-        let mut s = String::new();
-        // Read at most MAX_IMPORT_BYTES of the entry, whatever its header claims
-        // (audit S46): a small archive could inflate to fill the memory.
-        let read = zip
-            .by_index(pick)
-            .map_err(|e| VaultError::Import(e.to_string()))?
-            .take(MAX_IMPORT_BYTES + 1)
-            .read_to_string(&mut s)
-            .map_err(|e| VaultError::Import(e.to_string()))?;
-        if read as u64 > MAX_IMPORT_BYTES {
+        if json_indices.is_empty() && csv_indices.is_empty() {
             return Err(VaultError::Import(
-                "that export is too large to import".into(),
+                "no .json, .cxf, or .csv in the archive".into(),
             ));
         }
-        if is_json {
-            self.import_json(&s)
-        } else {
-            self.import_csv(&s)
+        for idx in json_indices {
+            let mut s = String::new();
+            let read = zip
+                .by_index(idx)
+                .map_err(|e| VaultError::Import(e.to_string()))?
+                .take(MAX_IMPORT_BYTES + 1)
+                .read_to_string(&mut s)
+                .map_err(|e| VaultError::Import(e.to_string()))?;
+            if read as u64 > MAX_IMPORT_BYTES {
+                return Err(VaultError::Import("that export is too large to import".into()));
+            }
+            let sub = self.import_json_detailed(&s)?;
+            counts.logins += sub.logins;
+            counts.passkeys += sub.passkeys;
         }
+        if counts.logins == 0 {
+            for idx in csv_indices {
+                let mut s = String::new();
+                let read = zip
+                    .by_index(idx)
+                    .map_err(|e| VaultError::Import(e.to_string()))?
+                    .take(MAX_IMPORT_BYTES + 1)
+                    .read_to_string(&mut s)
+                    .map_err(|e| VaultError::Import(e.to_string()))?;
+                if read as u64 > MAX_IMPORT_BYTES {
+                    return Err(VaultError::Import("that export is too large to import".into()));
+                }
+                counts.logins += self.import_csv(&s)?;
+            }
+        }
+        Ok(counts)
     }
 
-    /// Import a Proton Pass JSON export, upserting login items. Returns the
-    /// number imported. Skips trashed + non-login items; tolerant of the
-    /// `username` vs `itemUsername`/`itemEmail` schema split.
-    pub fn import_proton(&mut self, json: &str) -> Result<usize, VaultError> {
+    /// Import from a **ZIP** archive — finds `.json`/`.cxf` (preferred) or
+    /// `.csv` entries and imports them.
+    pub fn import_zip(&mut self, data: &[u8]) -> Result<usize, VaultError> {
+        Ok(self.import_zip_detailed(data)?.total())
+    }
+
+    /// Import a Proton Pass JSON export, upserting both login items and passkeys.
+    pub fn import_proton_detailed(&mut self, json: &str) -> Result<ImportCounts, VaultError> {
         let export: proton::Export = serde_json::from_str(json)?;
-        let mut n = 0;
+        let mut counts = ImportCounts::default();
         for vault in export.vaults.values() {
             for item in &vault.items {
-                // state 2 = trashed (skip); only login items carry passwords.
+                // state 2 = trashed (skip); only login items carry passwords/passkeys.
                 if item.state == 2 || item.data.item_type != "login" {
                     continue;
                 }
                 let c = &item.data.content;
                 let username = first_nonempty(&[&c.item_username, &c.username, &c.item_email]);
                 let first_url = c.urls.first().map(String::as_str).unwrap_or("");
-                let cred = Credential {
-                    id: Credential::stable_id(&item.data.metadata.name, username, first_url),
-                    name: item.data.metadata.name.clone(),
-                    urls: c
-                        .urls
-                        .iter()
-                        .filter(|u| !u.trim().is_empty())
-                        .cloned()
-                        .collect(),
-                    username: username.to_string(),
-                    password: c.password.clone(),
-                    totp: c.totp_uri.clone(),
-                    notes: item.data.metadata.note.clone(),
-                    created_ms: 0,
-                };
-                self.upsert(cred);
-                n += 1;
+                if !username.trim().is_empty() || !c.password.trim().is_empty() {
+                    let cred = Credential {
+                        id: Credential::stable_id(&item.data.metadata.name, username, first_url),
+                        name: item.data.metadata.name.clone(),
+                        urls: c
+                            .urls
+                            .iter()
+                            .filter(|u| !u.trim().is_empty())
+                            .cloned()
+                            .collect(),
+                        username: username.to_string(),
+                        password: c.password.clone(),
+                        totp: c.totp_uri.clone(),
+                        notes: item.data.metadata.note.clone(),
+                        created_ms: 0,
+                    };
+                    self.upsert(cred);
+                    counts.logins += 1;
+                }
+                for p in &c.passkeys {
+                    let rp_fallback = if !p.rp_id.trim().is_empty() {
+                        p.rp_id.clone()
+                    } else if !p.domain.trim().is_empty() {
+                        p.domain.clone()
+                    } else {
+                        host_of(first_url)
+                    };
+                    let rp_name = if !p.rp_name.trim().is_empty() {
+                        p.rp_name.as_str()
+                    } else {
+                        item.data.metadata.name.as_str()
+                    };
+                    let uname = first_nonempty(&[&p.user_name, username]);
+                    let dname = first_nonempty(&[&p.user_display_name, uname]);
+                    let uid = first_nonempty(&[&p.user_handle, &p.user_id, uname]);
+                    if let Some(pk) = build_imported_passkey(
+                        &p.key,
+                        &p.credential_id,
+                        &rp_fallback,
+                        rp_name,
+                        uid,
+                        uname,
+                        dname,
+                        p.sign_count.unwrap_or(0),
+                        p.creation_time.unwrap_or(0),
+                        "proton-pass",
+                    ) {
+                        self.upsert_passkey(pk);
+                        counts.passkeys += 1;
+                    }
+                }
             }
         }
-        Ok(n)
+        Ok(counts)
     }
 
-    // ─── Export (BACKLOG #61 follow-up) ──────────────────────────────────────
+    /// Import a Proton Pass JSON export, upserting login items (and passkeys).
+    pub fn import_proton(&mut self, json: &str) -> Result<usize, VaultError> {
+        Ok(self.import_proton_detailed(json)?.total())
+    }
 
-    /// Import a **Flux** export — the `{"entries":[…]}` shape `export_csv`'s
-    /// encrypted sibling carries. Ids are content-stable already, but a foreign
-    /// or hand-edited file may omit them, so a missing id is re-derived rather
-    /// than trusted; that also means a round-trip through another vault dedupes
-    /// against what is already here instead of duplicating it.
-    pub fn import_flux(&mut self, json: &str) -> Result<usize, VaultError> {
+    /// Import a FIDO Credential Exchange Format (`.cxf` / JSON) export used by
+    /// macOS Passwords (macOS Sequoia+) and Apple Passwords migrations.
+    pub fn import_cxf_json(&mut self, json: &str) -> Result<ImportCounts, VaultError> {
+        let export: cxf::Export = serde_json::from_str(json)?;
+        let mut counts = ImportCounts::default();
+
+        for pk in &export.passkeys {
+            if let Some(built) = build_imported_passkey(
+                &pk.key,
+                &pk.credential_id,
+                &pk.rp_id,
+                &pk.rp_name,
+                &pk.user_handle,
+                &pk.user_name,
+                &pk.user_display_name,
+                pk.sign_count.unwrap_or(0),
+                0,
+                "apple-passwords",
+            ) {
+                self.upsert_passkey(built);
+                counts.passkeys += 1;
+            }
+        }
+
+        let mut all_items: Vec<&cxf::Item> = Vec::new();
+        for acct in &export.accounts {
+            all_items.extend(acct.items.iter());
+        }
+        all_items.extend(export.items.iter());
+
+        for item in all_items {
+            let scope_urls: Vec<String> = item
+                .scope
+                .urls
+                .iter()
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty())
+                .collect();
+            let first_url = scope_urls.first().map(String::as_str).unwrap_or("");
+            let title = if !item.title.trim().is_empty() {
+                item.title.clone()
+            } else {
+                host_of(first_url)
+            };
+            for cred in &item.credentials {
+                self.consume_cxf_cred(cred, &title, &scope_urls, first_url, &mut counts);
+            }
+        }
+        for cred in &export.credentials {
+            self.consume_cxf_cred(cred, "", &[], "", &mut counts);
+        }
+        Ok(counts)
+    }
+
+    fn consume_cxf_cred(
+        &mut self,
+        cred: &cxf::CredentialEntry,
+        title: &str,
+        scope_urls: &[String],
+        first_url: &str,
+        counts: &mut ImportCounts,
+    ) {
+        let kind = cred.cred_type.trim().to_ascii_lowercase();
+        if kind == "passkey" || !cred.credential_id.trim().is_empty() || !cred.key.trim().is_empty() {
+            let rp = first_nonempty(&[&cred.rp_id, &cred.domain]);
+            let rp_fallback = if !rp.is_empty() {
+                rp.to_string()
+            } else {
+                host_of(first_url)
+            };
+            let uname = first_nonempty(&[&cred.user_name, &cred.username]);
+            let dname = first_nonempty(&[&cred.user_display_name, uname]);
+            let uid = first_nonempty(&[&cred.user_handle, &cred.user_id, uname]);
+            let rp_name = first_nonempty(&[&cred.rp_name, title, &rp_fallback]);
+            if let Some(pk) = build_imported_passkey(
+                &cred.key,
+                &cred.credential_id,
+                &rp_fallback,
+                rp_name,
+                uid,
+                uname,
+                dname,
+                cred.sign_count.unwrap_or(0),
+                0,
+                "apple-passwords",
+            ) {
+                self.upsert_passkey(pk);
+                counts.passkeys += 1;
+            }
+            return;
+        }
+        if kind == "basic-auth" || kind == "password" || !cred.password.is_empty() {
+            let username = first_nonempty(&[&cred.username, &cred.user_name]);
+            if username.trim().is_empty() && cred.password.trim().is_empty() {
+                return;
+            }
+            let item_name = if !title.trim().is_empty() {
+                title.to_string()
+            } else {
+                host_of(first_url)
+            };
+            self.upsert(Credential {
+                id: Credential::stable_id(&item_name, username, first_url),
+                name: item_name,
+                urls: scope_urls.to_vec(),
+                username: username.to_string(),
+                password: cred.password.clone(),
+                totp: cred.totp.clone(),
+                notes: String::new(),
+                created_ms: 0,
+            });
+            counts.logins += 1;
+        }
+    }
+
+    pub fn import_flux_detailed(&mut self, json: &str) -> Result<ImportCounts, VaultError> {
         let incoming: Vault = serde_json::from_str(json)?;
-        let mut n = 0;
+        let mut counts = ImportCounts::default();
         for mut c in incoming.entries {
             if c.password.trim().is_empty() && c.username.trim().is_empty() {
                 continue; // not a real login
@@ -556,9 +881,32 @@ impl Vault {
                 c.id = Credential::stable_id(&c.name, &c.username, &first);
             }
             self.upsert(c);
-            n += 1;
+            counts.logins += 1;
         }
-        Ok(n)
+        for mut pk in incoming.passkeys {
+            if pk.credential_id.trim().is_empty()
+                || pk.rp_id.trim().is_empty()
+                || pk.private_key_pkcs8.trim().is_empty()
+            {
+                continue;
+            }
+            if let Ok((alg, der_b64)) = webauthn::detect_and_normalize_pkcs8(&pk.private_key_pkcs8)
+            {
+                pk.alg = alg;
+                pk.private_key_pkcs8 = der_b64;
+                if pk.id.trim().is_empty() {
+                    pk.id = Passkey::stable_id(&pk.rp_id, &pk.credential_id);
+                }
+                self.upsert_passkey(pk);
+                counts.passkeys += 1;
+            }
+        }
+        Ok(counts)
+    }
+
+    /// Import a **Flux** export — the `{"entries":[…],"passkeys":[…]}` shape.
+    pub fn import_flux(&mut self, json: &str) -> Result<usize, VaultError> {
+        Ok(self.import_flux_detailed(json)?.total())
     }
 
     /// Serialize every login to **plaintext CSV**, in the column shape
@@ -653,10 +1001,10 @@ fn open_export(data: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>, Vaul
     Ok(Zeroizing::new(open(&ek, body)?))
 }
 
-fn first_nonempty<'a>(candidates: &[&'a String]) -> &'a str {
+fn first_nonempty<'a>(candidates: &[&'a str]) -> &'a str {
     candidates
         .iter()
-        .map(|s| s.as_str())
+        .copied()
         .find(|s| !s.trim().is_empty())
         .unwrap_or("")
 }
@@ -910,6 +1258,33 @@ mod proton {
         pub urls: Vec<String>,
         #[serde(default, rename = "totpUri")]
         pub totp_uri: String,
+        #[serde(default)]
+        pub passkeys: Vec<PasskeyItem>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct PasskeyItem {
+        #[serde(default)]
+        pub key: String,
+        #[serde(default, rename = "credentialId")]
+        pub credential_id: String,
+        #[serde(default)]
+        pub domain: String,
+        #[serde(default, rename = "rpId")]
+        pub rp_id: String,
+        #[serde(default, rename = "rpName")]
+        pub rp_name: String,
+        #[serde(default, rename = "userName")]
+        pub user_name: String,
+        #[serde(default, rename = "userDisplayName")]
+        pub user_display_name: String,
+        #[serde(default, rename = "userHandle")]
+        pub user_handle: String,
+        #[serde(default, rename = "userId")]
+        pub user_id: String,
+        #[serde(default, rename = "signCount")]
+        pub sign_count: Option<u32>,
+        #[serde(default, rename = "creationTime")]
+        pub creation_time: Option<u64>,
     }
 }
 
@@ -952,12 +1327,166 @@ mod bitwarden {
         /// Older exports carried a single `uri`.
         #[serde(default)]
         pub uri: Option<String>,
+        #[serde(default, rename = "fido2Credentials")]
+        pub fido2_credentials: Vec<Fido2Credential>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct Fido2Credential {
+        #[serde(default, rename = "credentialId")]
+        pub credential_id: String,
+        #[serde(default, rename = "keyValue")]
+        pub key_value: String,
+        #[serde(default, rename = "rpId")]
+        pub rp_id: String,
+        #[serde(default, rename = "rpName")]
+        pub rp_name: String,
+        #[serde(default, rename = "userHandle")]
+        pub user_handle: String,
+        #[serde(default, rename = "userName")]
+        pub user_name: String,
+        #[serde(default, rename = "userDisplayName")]
+        pub user_display_name: String,
+        #[serde(default)]
+        pub counter: Option<u32>,
     }
     #[derive(Deserialize)]
     pub struct Uri {
         #[serde(default)]
         pub uri: Option<String>,
     }
+}
+
+// ─── Apple Passwords / FIDO Credential Exchange Format (CXF) ─────────────────
+
+mod cxf {
+    use serde::Deserialize;
+
+    #[derive(Deserialize, Default)]
+    pub struct Export {
+        #[serde(default)]
+        pub accounts: Vec<Account>,
+        #[serde(default)]
+        pub items: Vec<Item>,
+        #[serde(default)]
+        pub credentials: Vec<CredentialEntry>,
+        #[serde(default)]
+        pub passkeys: Vec<PasskeyObj>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct Account {
+        #[serde(default)]
+        pub items: Vec<Item>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct Item {
+        #[serde(default)]
+        pub title: String,
+        #[serde(default)]
+        pub scope: Scope,
+        #[serde(default)]
+        pub credentials: Vec<CredentialEntry>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct Scope {
+        #[serde(default)]
+        pub urls: Vec<String>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct CredentialEntry {
+        #[serde(default, rename = "type")]
+        pub cred_type: String,
+        #[serde(default)]
+        pub username: String,
+        #[serde(default)]
+        pub password: String,
+        #[serde(default)]
+        pub totp: String,
+        #[serde(default, rename = "credentialId")]
+        pub credential_id: String,
+        #[serde(default, rename = "rpId")]
+        pub rp_id: String,
+        #[serde(default)]
+        pub domain: String,
+        #[serde(default, rename = "rpName")]
+        pub rp_name: String,
+        #[serde(default, rename = "userName")]
+        pub user_name: String,
+        #[serde(default, rename = "userDisplayName")]
+        pub user_display_name: String,
+        #[serde(default, rename = "userHandle")]
+        pub user_handle: String,
+        #[serde(default, rename = "userId")]
+        pub user_id: String,
+        #[serde(default)]
+        pub key: String,
+        #[serde(default, rename = "signCount")]
+        pub sign_count: Option<u32>,
+    }
+    #[derive(Deserialize, Default)]
+    pub struct PasskeyObj {
+        #[serde(default, rename = "credentialId")]
+        pub credential_id: String,
+        #[serde(default, rename = "rpId")]
+        pub rp_id: String,
+        #[serde(default, rename = "rpName")]
+        pub rp_name: String,
+        #[serde(default, rename = "userHandle")]
+        pub user_handle: String,
+        #[serde(default, rename = "userName")]
+        pub user_name: String,
+        #[serde(default, rename = "userDisplayName")]
+        pub user_display_name: String,
+        #[serde(default)]
+        pub key: String,
+        #[serde(default, rename = "signCount")]
+        pub sign_count: Option<u32>,
+    }
+}
+
+fn build_imported_passkey(
+    raw_key: &str,
+    credential_id: &str,
+    rp_id: &str,
+    rp_name: &str,
+    user_handle: &str,
+    user_name: &str,
+    user_display_name: &str,
+    sign_count: u32,
+    created_ms: u64,
+    source: &str,
+) -> Option<Passkey> {
+    let rp = host_of(rp_id);
+    if rp.is_empty() || credential_id.trim().is_empty() {
+        return None;
+    }
+    let (alg, der_b64) = webauthn::detect_and_normalize_pkcs8(raw_key).ok()?;
+    let cred_norm = webauthn::encode_b64url(&webauthn::normalize_b64url(credential_id));
+    if cred_norm.is_empty() {
+        return None;
+    }
+    let uid_norm = webauthn::encode_b64url(&webauthn::normalize_b64url(user_handle));
+    Some(Passkey {
+        id: Passkey::stable_id(&rp, &cred_norm),
+        credential_id: cred_norm,
+        rp_id: rp.clone(),
+        rp_name: if rp_name.trim().is_empty() {
+            rp
+        } else {
+            rp_name.trim().to_string()
+        },
+        user_id: uid_norm,
+        user_name: user_name.trim().to_string(),
+        user_display_name: if user_display_name.trim().is_empty() {
+            user_name.trim().to_string()
+        } else {
+            user_display_name.trim().to_string()
+        },
+        private_key_pkcs8: der_b64,
+        alg,
+        sign_count,
+        created_ms,
+        source: source.to_string(),
+    })
 }
 
 /// The most of one exported file a vault import reads (audit S46).
@@ -1621,5 +2150,175 @@ mod hostile_input {
                 let _ = Vault::new().import(text.as_bytes(), name, None);
             }
         });
+    }
+
+    #[test]
+    fn webauthn_es256_and_ed25519_create_and_verify() {
+        use p256::ecdsa::signature::Verifier as _;
+        use p256::pkcs8::DecodePrivateKey as _;
+        use sha2::{Digest, Sha256};
+
+        let reg_cdj = br#"{"type":"webauthn.create","challenge":"abc","origin":"https://github.com"}"#;
+        let (pk_es256, created) = webauthn::create_passkey(
+            "github.com",
+            "GitHub",
+            "dXNlci0x",
+            "octocat",
+            "The Octocat",
+            webauthn::ALG_ES256,
+            reg_cdj,
+            1_700_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(pk_es256.alg, -7);
+        assert_eq!(created.alg, -7);
+
+        let auth_cdj = br#"{"type":"webauthn.get","challenge":"xyz","origin":"https://github.com"}"#;
+        let assertion = webauthn::sign_assertion(&pk_es256, 2, auth_cdj).unwrap();
+        let auth_data = webauthn::normalize_b64url(&assertion.authenticator_data);
+        let sig_der = webauthn::normalize_b64url(&assertion.signature);
+        let mut msg = Vec::new();
+        msg.extend_from_slice(&auth_data);
+        msg.extend_from_slice(&Sha256::digest(auth_cdj));
+
+        let key_der = webauthn::normalize_b64url(&pk_es256.private_key_pkcs8);
+        let secret = p256::SecretKey::from_pkcs8_der(&key_der).unwrap();
+        let vk = p256::ecdsa::VerifyingKey::from(secret.public_key());
+        let parsed_sig = p256::ecdsa::DerSignature::from_bytes(&sig_der).unwrap();
+        vk.verify(&msg, &parsed_sig).unwrap();
+
+        // Ed25519 path
+        let (pk_ed, _) = webauthn::create_passkey(
+            "github.com",
+            "GitHub",
+            "dXNlci0y",
+            "eduser",
+            "Ed User",
+            webauthn::ALG_EDDSA,
+            reg_cdj,
+            1_700_000_000_001,
+        )
+        .unwrap();
+        assert_eq!(pk_ed.alg, -8);
+        let ed_assert = webauthn::sign_assertion(&pk_ed, 2, auth_cdj).unwrap();
+        let ed_key_der = webauthn::normalize_b64url(&pk_ed.private_key_pkcs8);
+        let ed_sk = ed25519_dalek::SigningKey::from_pkcs8_der(&ed_key_der).unwrap();
+        let mut ed_msg = webauthn::normalize_b64url(&ed_assert.authenticator_data);
+        ed_msg.extend_from_slice(&Sha256::digest(auth_cdj));
+        let ed_sig = ed25519_dalek::Signature::from_slice(&webauthn::normalize_b64url(&ed_assert.signature)).unwrap();
+        ed_sk.verifying_key().verify(&ed_msg, &ed_sig).unwrap();
+
+        // RP ID security boundary
+        assert!(pk_es256.matches_rp("github.com", Some("github.com")));
+        assert!(pk_es256.matches_rp("gist.github.com", Some("github.com")));
+        assert!(!pk_es256.matches_rp("evilgithub.com", Some("github.com")));
+        assert!(!pk_es256.matches_rp("example.com", Some("github.com")));
+    }
+
+    #[test]
+    fn imports_passkeys_from_proton_pass_and_apple_cxf() {
+        let (pk, _) = webauthn::create_passkey(
+            "github.com",
+            "GitHub",
+            "dXNlci0x",
+            "octocat",
+            "Octocat",
+            webauthn::ALG_ES256,
+            b"{}",
+            1,
+        )
+        .unwrap();
+
+        // Proton Pass export with both password login and passkey
+        let proton_json = serde_json::json!({
+            "vaults": {
+                "v1": {
+                    "items": [
+                        {
+                            "state": 1,
+                            "data": {
+                                "type": "login",
+                                "metadata": { "name": "GitHub", "note": "" },
+                                "content": {
+                                    "itemUsername": "octocat",
+                                    "password": "pw",
+                                    "urls": ["https://github.com"],
+                                    "passkeys": [
+                                        {
+                                            "key": pk.private_key_pkcs8,
+                                            "credentialId": pk.credential_id,
+                                            "domain": "github.com",
+                                            "rpId": "github.com",
+                                            "rpName": "GitHub",
+                                            "userName": "octocat",
+                                            "userDisplayName": "Octocat",
+                                            "userHandle": "dXNlci0x"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string();
+
+        let mut v1 = Vault::new();
+        let c1 = v1.import_detailed(proton_json.as_bytes(), "ProtonPass.json", None).unwrap();
+        assert_eq!(c1.logins, 1);
+        assert_eq!(c1.passkeys, 1);
+        assert_eq!(v1.passkeys[0].source, "proton-pass");
+        assert_eq!(v1.passkeys[0].rp_id, "github.com");
+
+        // Apple Passwords / FIDO CXF export
+        let (pk2, _) = webauthn::create_passkey(
+            "google.com",
+            "Google",
+            "Z3VzZXI",
+            "user@gmail.com",
+            "User",
+            webauthn::ALG_ES256,
+            b"{}",
+            2,
+        )
+        .unwrap();
+        let cxf_json = serde_json::json!({
+            "accounts": [
+                {
+                    "items": [
+                        {
+                            "title": "Google",
+                            "scope": { "urls": ["https://accounts.google.com"] },
+                            "credentials": [
+                                {
+                                    "type": "passkey",
+                                    "credentialId": pk2.credential_id,
+                                    "rpId": "google.com",
+                                    "rpName": "Google",
+                                    "userName": "user@gmail.com",
+                                    "userDisplayName": "User",
+                                    "userHandle": "Z3VzZXI",
+                                    "key": pk2.private_key_pkcs8
+                                },
+                                {
+                                    "type": "basic-auth",
+                                    "username": "user@gmail.com",
+                                    "password": "app-password"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        })
+        .to_string();
+
+        let mut v2 = Vault::new();
+        let c2 = v2.import_detailed(cxf_json.as_bytes(), "Passwords.cxf", None).unwrap();
+        assert_eq!(c2.logins, 1);
+        assert_eq!(c2.passkeys, 1);
+        assert_eq!(v2.passkeys[0].source, "apple-passwords");
+        assert_eq!(v2.passkeys[0].rp_id, "google.com");
     }
 }

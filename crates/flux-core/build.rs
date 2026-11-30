@@ -32,6 +32,8 @@ fn main() {
                     "vault_save_from_page",
                     "vault_offer_save",
                     "vault_probe_report",
+                    "passkey_begin_get",
+                    "passkey_begin_create",
                     "sentinel_input_focus",
                     "trace_drafts_enabled",
                     "draft_publish",

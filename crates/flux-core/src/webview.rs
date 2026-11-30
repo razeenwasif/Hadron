@@ -100,6 +100,9 @@ mod real {
     /// vs login forms, offers a vault-generated strong password (saved on submit)
     /// or one-click autofill via the fluxtab vault_* page commands.
     const PASSWORDS_JS: &str = include_str!("../assets/passwords.js");
+    /// passkeys.js: bridges `navigator.credentials.get`/`create` and
+    /// `PublicKeyCredential` capability checks to Hadron's trusted chrome passkey prompt.
+    const PASSKEYS_JS: &str = include_str!("../assets/passkeys.js");
 
     /// JS-surface Lockdown hardening script injected when a tab opens under
     /// `HardeningLevel::Lockdown` (`engine-adaptive-jit`): disables WebAssembly,
@@ -287,7 +290,7 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
     }
 
     /// The scripts every tab's pages get.
-    const ALWAYS: [(&str, &str); 7] = [
+    const ALWAYS: [(&str, &str); 8] = [
         ("capture", CAPTURE_JS),
         ("shortcuts", SHORTCUTS_JS),
         ("hibernate", HIBERNATE_JS),
@@ -295,6 +298,7 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
         ("newtab", NEWTAB_JS),
         ("pip", PIP_JS),
         ("passwords", PASSWORDS_JS),
+        ("passkeys", PASSKEYS_JS),
     ];
 
     /// The features whose scripts a page gets only while they're on: link
@@ -2631,7 +2635,7 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
         use super::{filter_scripts, join_page_scripts, live_flags_js};
         use super::{
             CAPTURE_JS, DARKMODE_JS, DRAFTS_JS, FORMHELP_JS, HIBERNATE_JS, MACRO_REC_JS, NAV_JS,
-            NEWTAB_JS, PANEL_BADGE_JS, PASSWORDS_JS, PIP_JS, SHORTCUTS_JS,
+            NEWTAB_JS, PANEL_BADGE_JS, PASSKEYS_JS, PASSWORDS_JS, PIP_JS, SHORTCUTS_JS,
         };
 
         use super::{optional_scripts, top_frame_only, Optional, ALWAYS};
@@ -2802,6 +2806,7 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
                 ("pip", PIP_JS),
                 ("macro-record", MACRO_REC_JS),
                 ("passwords", PASSWORDS_JS),
+                ("passkeys", PASSKEYS_JS),
                 ("drafts", DRAFTS_JS),
                 ("formhelp", FORMHELP_JS),
                 ("panel-badge", PANEL_BADGE_JS),
