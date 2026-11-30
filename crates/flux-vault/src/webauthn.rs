@@ -312,6 +312,473 @@ pub fn secret_to_pem(der_b64: &str) -> Result<String, VaultError> {
         .map_err(|e| VaultError::Import(e.to_string()))
 }
 
+// ─── Proton Pass `content` MessagePack passkey decoder ──────────────────────
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedProtonPasskey {
+    pub alg: i32,
+    pub private_key_pkcs8_b64: String,
+    pub credential_id_b64u: String,
+    pub rp_id: String,
+    pub user_handle_b64u: String,
+    pub user_name: String,
+    pub user_display_name: String,
+    pub sign_count: u32,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+enum MsgPackValue {
+    Nil,
+    Bool(bool),
+    Int(i128),
+    Float(f64),
+    Str(String),
+    Bin(Vec<u8>),
+    Array(Vec<MsgPackValue>),
+    Map(Vec<(MsgPackValue, MsgPackValue)>),
+}
+
+impl MsgPackValue {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn as_i128(&self) -> Option<i128> {
+        match self {
+            Self::Int(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn as_array(&self) -> Option<&[MsgPackValue]> {
+        match self {
+            Self::Array(a) => Some(a.as_slice()),
+            _ => None,
+        }
+    }
+
+    fn as_bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Bin(b) => Some(b.clone()),
+            Self::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let n = item.as_i128()?;
+                    if !(0..=255).contains(&n) {
+                        return None;
+                    }
+                    out.push(n as u8);
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+
+    fn map_get(&self, key: &str) -> Option<&MsgPackValue> {
+        match self {
+            Self::Map(pairs) => pairs
+                .iter()
+                .find(|(k, _)| k.as_str() == Some(key))
+                .map(|(_, v)| v),
+            _ => None,
+        }
+    }
+}
+
+struct MsgPackReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> MsgPackReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8], VaultError> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| VaultError::Import("msgpack overflow".into()))?;
+        let slice = self
+            .data
+            .get(self.pos..end)
+            .ok_or_else(|| VaultError::Import("truncated msgpack passkey".into()))?;
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, VaultError> {
+        self.take(1)?
+            .first()
+            .copied()
+            .ok_or_else(|| VaultError::Import("truncated msgpack".into()))
+    }
+
+    fn read_u16(&mut self) -> Result<u16, VaultError> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, VaultError> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, VaultError> {
+        let b = self.take(8)?;
+        Ok(u64::from_be_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    fn read_value(&mut self, depth: usize) -> Result<MsgPackValue, VaultError> {
+        if depth > 32 {
+            return Err(VaultError::Import("msgpack nesting limit exceeded".into()));
+        }
+        let marker = self.read_u8()?;
+        match marker {
+            0x00..=0x7f => Ok(MsgPackValue::Int(marker as i128)),
+            0xe0..=0xff => Ok(MsgPackValue::Int((marker as i8) as i128)),
+            0x80..=0x8f => self.read_map((marker & 0x0f) as usize, depth),
+            0x90..=0x9f => self.read_array((marker & 0x0f) as usize, depth),
+            0xa0..=0xbf => self.read_str((marker & 0x1f) as usize),
+            0xc0 => Ok(MsgPackValue::Nil),
+            0xc2 => Ok(MsgPackValue::Bool(false)),
+            0xc3 => Ok(MsgPackValue::Bool(true)),
+            0xc4 => {
+                let len = self.read_u8()? as usize;
+                Ok(MsgPackValue::Bin(self.take(len)?.to_vec()))
+            }
+            0xc5 => {
+                let len = self.read_u16()? as usize;
+                Ok(MsgPackValue::Bin(self.take(len)?.to_vec()))
+            }
+            0xc6 => {
+                let len = self.read_u32()? as usize;
+                if len > 1024 * 1024 {
+                    return Err(VaultError::Import("oversized msgpack binary".into()));
+                }
+                Ok(MsgPackValue::Bin(self.take(len)?.to_vec()))
+            }
+            0xca => {
+                let b = self.take(4)?;
+                Ok(MsgPackValue::Float(
+                    f32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64,
+                ))
+            }
+            0xcb => {
+                let b = self.take(8)?;
+                Ok(MsgPackValue::Float(f64::from_be_bytes([
+                    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                ])))
+            }
+            0xcc => Ok(MsgPackValue::Int(self.read_u8()? as i128)),
+            0xcd => Ok(MsgPackValue::Int(self.read_u16()? as i128)),
+            0xce => Ok(MsgPackValue::Int(self.read_u32()? as i128)),
+            0xcf => Ok(MsgPackValue::Int(self.read_u64()? as i128)),
+            0xd0 => Ok(MsgPackValue::Int((self.read_u8()? as i8) as i128)),
+            0xd1 => {
+                let b = self.take(2)?;
+                Ok(MsgPackValue::Int(i16::from_be_bytes([b[0], b[1]]) as i128))
+            }
+            0xd2 => {
+                let b = self.take(4)?;
+                Ok(MsgPackValue::Int(
+                    i32::from_be_bytes([b[0], b[1], b[2], b[3]]) as i128,
+                ))
+            }
+            0xd3 => {
+                let b = self.take(8)?;
+                Ok(MsgPackValue::Int(i64::from_be_bytes([
+                    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                ]) as i128))
+            }
+            // fixext / ext: skip payload cleanly if encountered
+            0xd4 => {
+                let _ = self.take(2)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xd5 => {
+                let _ = self.take(3)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xd6 => {
+                let _ = self.take(5)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xd7 => {
+                let _ = self.take(9)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xd8 => {
+                let _ = self.take(17)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xc7 => {
+                let len = self.read_u8()? as usize;
+                let _ = self.read_u8()?;
+                let _ = self.take(len)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xc8 => {
+                let len = self.read_u16()? as usize;
+                let _ = self.read_u8()?;
+                let _ = self.take(len)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xc9 => {
+                let len = self.read_u32()? as usize;
+                let _ = self.read_u8()?;
+                if len > 1024 * 1024 {
+                    return Err(VaultError::Import("oversized msgpack ext".into()));
+                }
+                let _ = self.take(len)?;
+                Ok(MsgPackValue::Nil)
+            }
+            0xd9 => {
+                let len = self.read_u8()? as usize;
+                self.read_str(len)
+            }
+            0xda => {
+                let len = self.read_u16()? as usize;
+                self.read_str(len)
+            }
+            0xdb => {
+                let len = self.read_u32()? as usize;
+                self.read_str(len)
+            }
+            0xdc => {
+                let len = self.read_u16()? as usize;
+                self.read_array(len, depth)
+            }
+            0xdd => {
+                let len = self.read_u32()? as usize;
+                self.read_array(len, depth)
+            }
+            0xde => {
+                let len = self.read_u16()? as usize;
+                self.read_map(len, depth)
+            }
+            0xdf => {
+                let len = self.read_u32()? as usize;
+                self.read_map(len, depth)
+            }
+            other => Err(VaultError::Import(format!(
+                "unsupported msgpack marker 0x{other:02x}"
+            ))),
+        }
+    }
+
+    fn read_str(&mut self, len: usize) -> Result<MsgPackValue, VaultError> {
+        if len > 1024 * 1024 {
+            return Err(VaultError::Import("oversized msgpack string".into()));
+        }
+        let b = self.take(len)?;
+        let s = String::from_utf8(b.to_vec())
+            .map_err(|_| VaultError::Import("invalid utf-8 in msgpack passkey".into()))?;
+        Ok(MsgPackValue::Str(s))
+    }
+
+    fn read_array(&mut self, len: usize, depth: usize) -> Result<MsgPackValue, VaultError> {
+        if len > 65536 {
+            return Err(VaultError::Import("oversized msgpack array".into()));
+        }
+        let mut out = Vec::with_capacity(len.min(256));
+        for _ in 0..len {
+            out.push(self.read_value(depth + 1)?);
+        }
+        Ok(MsgPackValue::Array(out))
+    }
+
+    fn read_map(&mut self, len: usize, depth: usize) -> Result<MsgPackValue, VaultError> {
+        if len > 4096 {
+            return Err(VaultError::Import("oversized msgpack map".into()));
+        }
+        let mut out = Vec::with_capacity(len.min(64));
+        for _ in 0..len {
+            let k = self.read_value(depth + 1)?;
+            let v = self.read_value(depth + 1)?;
+            out.push((k, v));
+        }
+        Ok(MsgPackValue::Map(out))
+    }
+}
+
+fn decode_msgpack(bytes: &[u8]) -> Result<MsgPackValue, VaultError> {
+    MsgPackReader::new(bytes).read_value(0)
+}
+
+fn proton_key_to_pkcs8(key_map: &MsgPackValue) -> Result<(i32, String), VaultError> {
+    let kty_variant = key_map
+        .map_get("kty")
+        .and_then(|v| v.map_get("c"))
+        .and_then(|v| v.as_str().map(str::to_ascii_uppercase));
+    let kty_int = key_map
+        .map_get("kty")
+        .and_then(|v| v.map_get("c"))
+        .and_then(|v| v.as_i128());
+
+    let alg_variant = key_map
+        .map_get("alg")
+        .and_then(|v| v.map_get("c"))
+        .and_then(|v| v.as_str().map(str::to_ascii_uppercase));
+
+    // Locate private scalar / seed under COSE label -4 (`{"t":"int","c":-4}` -> `{"t":"bytes","c": ...}`)
+    let params = key_map
+        .map_get("par")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| VaultError::Import("proton passkey missing key params".into()))?;
+
+    let mut priv_bytes: Option<Vec<u8>> = None;
+    for entry in params {
+        let Some(pair) = entry.as_array() else {
+            continue;
+        };
+        if pair.len() != 2 {
+            continue;
+        }
+        let label_is_priv = pair[0].as_i128() == Some(-4)
+            || pair[0]
+                .map_get("c")
+                .and_then(|v| v.as_i128())
+                .map(|n| n == -4)
+                .unwrap_or(false);
+        if !label_is_priv {
+            continue;
+        }
+        priv_bytes = pair[1]
+            .map_get("c")
+            .and_then(|v| v.as_bytes())
+            .or_else(|| pair[1].as_bytes());
+        if priv_bytes.is_some() {
+            break;
+        }
+    }
+
+    let raw_d = priv_bytes
+        .ok_or_else(|| VaultError::Import("proton passkey missing private key scalar".into()))?;
+
+    let is_okp = matches!(kty_variant.as_deref(), Some("OKP"))
+        || kty_int == Some(1)
+        || matches!(alg_variant.as_deref(), Some("EDDSA" | "ED25519"));
+    let is_ec2 = matches!(kty_variant.as_deref(), Some("EC2"))
+        || kty_int == Some(2)
+        || matches!(alg_variant.as_deref(), Some("ES256" | "ESP256"));
+
+    if is_okp {
+        if raw_d.len() != 32 {
+            return Err(VaultError::Import(
+                "proton OKP passkey private key must be 32 bytes".into(),
+            ));
+        }
+        let mut seed = [0u8; 32];
+        seed.copy_from_slice(&raw_d);
+        let sk = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let der = sk
+            .to_pkcs8_der()
+            .map_err(|e| VaultError::Import(format!("ed25519 pkcs8 encode: {e}")))?;
+        return Ok((ALG_EDDSA, B64.encode(der.as_bytes())));
+    }
+
+    if is_ec2 || raw_d.len() <= 32 {
+        if raw_d.len() > 32 {
+            return Err(VaultError::Import(
+                "proton EC2 passkey scalar exceeds P-256 32 bytes".into(),
+            ));
+        }
+        let mut padded = [0u8; 32];
+        let offset = 32 - raw_d.len();
+        padded[offset..].copy_from_slice(&raw_d);
+        let sk = p256::SecretKey::from_slice(&padded)
+            .map_err(|_| VaultError::Import("invalid P-256 scalar in proton passkey".into()))?;
+        let der = sk
+            .to_pkcs8_der()
+            .map_err(|e| VaultError::Import(format!("p256 pkcs8 encode: {e}")))?;
+        return Ok((ALG_ES256, B64.encode(der.as_bytes())));
+    }
+
+    Err(VaultError::Import(
+        "unsupported passkey key type inside Proton Pass export".into(),
+    ))
+}
+
+/// Decodes Proton Pass's `item.data.content.passkeys[].content` base64 MessagePack blob
+/// (`SerializedPassKey { c, v: 1 }` wrapping `ProtonPassKey { key, cid, rid, uhd, cnt, udn, un }`).
+pub fn decode_proton_passkey_content(content_b64: &str) -> Result<DecodedProtonPasskey, VaultError> {
+    let raw = normalize_b64url(content_b64);
+    if raw.is_empty() {
+        return Err(VaultError::Import("empty proton passkey content".into()));
+    }
+    let outer = decode_msgpack(&raw)?;
+    let inner = if let Some(inner_bytes) = outer.map_get("c").and_then(|v| v.as_bytes()) {
+        if let Some(version) = outer.map_get("v").and_then(|v| v.as_i128()) {
+            if version != 1 {
+                return Err(VaultError::Import(format!(
+                    "unsupported Proton Pass passkey format version {version}"
+                )));
+            }
+        }
+        decode_msgpack(&inner_bytes)?
+    } else if outer.map_get("key").is_some() && outer.map_get("cid").is_some() {
+        outer
+    } else {
+        return Err(VaultError::Import(
+            "unrecognized Proton Pass passkey MessagePack wrapper".into(),
+        ));
+    };
+
+    let key_map = inner
+        .map_get("key")
+        .ok_or_else(|| VaultError::Import("proton passkey missing key map".into()))?;
+    let (alg, private_key_pkcs8_b64) = proton_key_to_pkcs8(key_map)?;
+
+    let cid = inner
+        .map_get("cid")
+        .and_then(|v| v.as_bytes())
+        .ok_or_else(|| VaultError::Import("proton passkey missing credential_id".into()))?;
+    let rp_id = inner
+        .map_get("rid")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let user_handle = inner
+        .map_get("uhd")
+        .and_then(|v| v.as_bytes())
+        .unwrap_or_default();
+    let sign_count = inner
+        .map_get("cnt")
+        .and_then(|v| v.as_i128())
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0);
+    let user_display_name = inner
+        .map_get("udn")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let user_name = inner
+        .map_get("un")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    Ok(DecodedProtonPasskey {
+        alg,
+        private_key_pkcs8_b64,
+        credential_id_b64u: B64U.encode(cid),
+        rp_id,
+        user_handle_b64u: B64U.encode(user_handle),
+        user_name,
+        user_display_name,
+        sign_count,
+    })
+}
+
 // ─── Minimal Deterministic CBOR Encoders (CTAP2 Canonical) ──────────────────
 
 fn cbor_uint(out: &mut Vec<u8>, major: u8, n: u64) {

@@ -713,31 +713,109 @@ impl Vault {
                     counts.logins += 1;
                 }
                 for p in &c.passkeys {
-                    let rp_fallback = if !p.rp_id.trim().is_empty() {
-                        p.rp_id.clone()
-                    } else if !p.domain.trim().is_empty() {
-                        p.domain.clone()
+                    let decoded_content = if !p.content.trim().is_empty() {
+                        webauthn::decode_proton_passkey_content(&p.content).ok()
                     } else {
+                        None
+                    };
+
+                    let rp_fallback = first_nonempty(&[
+                        &p.rp_id,
+                        &p.domain,
+                        decoded_content
+                            .as_ref()
+                            .map(|d| d.rp_id.as_str())
+                            .unwrap_or(""),
+                    ]);
+                    let rp_final = if rp_fallback.is_empty() {
                         host_of(first_url)
+                    } else {
+                        rp_fallback.to_string()
                     };
                     let rp_name = if !p.rp_name.trim().is_empty() {
                         p.rp_name.as_str()
                     } else {
                         item.data.metadata.name.as_str()
                     };
-                    let uname = first_nonempty(&[&p.user_name, username]);
-                    let dname = first_nonempty(&[&p.user_display_name, uname]);
-                    let uid = first_nonempty(&[&p.user_handle, &p.user_id, uname]);
-                    if let Some(pk) = build_imported_passkey(
-                        &p.key,
+                    let uname = first_nonempty(&[
+                        &p.user_name,
+                        decoded_content
+                            .as_ref()
+                            .map(|d| d.user_name.as_str())
+                            .unwrap_or(""),
+                        username,
+                    ])
+                    .to_string();
+                    let dname = first_nonempty(&[
+                        &p.user_display_name,
+                        decoded_content
+                            .as_ref()
+                            .map(|d| d.user_display_name.as_str())
+                            .unwrap_or(""),
+                        &uname,
+                    ])
+                    .to_string();
+                    let uid = first_nonempty(&[
+                        &p.user_handle,
+                        &p.user_id,
+                        decoded_content
+                            .as_ref()
+                            .map(|d| d.user_handle_b64u.as_str())
+                            .unwrap_or(""),
+                        &uname,
+                    ])
+                    .to_string();
+                    let cred_id = first_nonempty(&[
                         &p.credential_id,
-                        &rp_fallback,
+                        decoded_content
+                            .as_ref()
+                            .map(|d| d.credential_id_b64u.as_str())
+                            .unwrap_or(""),
+                    ])
+                    .to_string();
+                    let created_ms = p
+                        .creation_time
+                        .or(p.create_time)
+                        .unwrap_or(0);
+
+                    if let Some(d) = decoded_content {
+                        let rp = host_of(&rp_final);
+                        let cred_norm =
+                            webauthn::encode_b64url(&webauthn::normalize_b64url(&cred_id));
+                        if !rp.is_empty() && !cred_norm.is_empty() {
+                            let uid_norm =
+                                webauthn::encode_b64url(&webauthn::normalize_b64url(&uid));
+                            let pk = Passkey {
+                                id: Passkey::stable_id(&rp, &cred_norm),
+                                credential_id: cred_norm,
+                                rp_id: rp.clone(),
+                                rp_name: if rp_name.trim().is_empty() {
+                                    rp
+                                } else {
+                                    rp_name.trim().to_string()
+                                },
+                                user_id: uid_norm,
+                                user_name: uname.trim().to_string(),
+                                user_display_name: dname.trim().to_string(),
+                                private_key_pkcs8: d.private_key_pkcs8_b64,
+                                alg: d.alg,
+                                sign_count: p.sign_count.unwrap_or(d.sign_count),
+                                created_ms,
+                                source: "proton-pass".into(),
+                            };
+                            self.upsert_passkey(pk);
+                            counts.passkeys += 1;
+                        }
+                    } else if let Some(pk) = build_imported_passkey(
+                        &p.key,
+                        &cred_id,
+                        &rp_final,
                         rp_name,
-                        uid,
-                        uname,
-                        dname,
+                        &uid,
+                        &uname,
+                        &dname,
                         p.sign_count.unwrap_or(0),
-                        p.creation_time.unwrap_or(0),
+                        created_ms,
                         "proton-pass",
                     ) {
                         self.upsert_passkey(pk);
@@ -1265,6 +1343,11 @@ mod proton {
     pub struct PasskeyItem {
         #[serde(default)]
         pub key: String,
+        #[serde(default)]
+        pub content: String,
+        #[serde(default, rename = "keyId")]
+        #[allow(dead_code)]
+        pub key_id: String,
         #[serde(default, rename = "credentialId")]
         pub credential_id: String,
         #[serde(default)]
@@ -1285,6 +1368,8 @@ mod proton {
         pub sign_count: Option<u32>,
         #[serde(default, rename = "creationTime")]
         pub creation_time: Option<u64>,
+        #[serde(default, rename = "createTime")]
+        pub create_time: Option<u64>,
     }
 }
 
@@ -2320,5 +2405,210 @@ mod hostile_input {
         assert_eq!(c2.passkeys, 1);
         assert_eq!(v2.passkeys[0].source, "apple-passwords");
         assert_eq!(v2.passkeys[0].rp_id, "google.com");
+    }
+
+    fn mp_str(out: &mut Vec<u8>, s: &str) {
+        let b = s.as_bytes();
+        if b.len() < 32 {
+            out.push(0xa0 | (b.len() as u8));
+        } else {
+            out.push(0xd9);
+            out.push(b.len() as u8);
+        }
+        out.extend_from_slice(b);
+    }
+
+    fn mp_int(out: &mut Vec<u8>, v: i64) {
+        if (0..=127).contains(&v) {
+            out.push(v as u8);
+        } else if (-32..0).contains(&v) {
+            out.push((v as i8) as u8);
+        } else if v >= 0 {
+            out.push(0xce);
+            out.extend_from_slice(&(v as u32).to_be_bytes());
+        } else {
+            out.push(0xd2);
+            out.extend_from_slice(&(v as i32).to_be_bytes());
+        }
+    }
+
+    fn mp_byte_array(out: &mut Vec<u8>, bytes: &[u8]) {
+        if bytes.len() < 16 {
+            out.push(0x90 | (bytes.len() as u8));
+        } else {
+            out.push(0xdc);
+            out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+        }
+        for &b in bytes {
+            if b <= 127 {
+                out.push(b);
+            } else {
+                out.push(0xcc);
+                out.push(b);
+            }
+        }
+    }
+
+    fn mp_kv_str(out: &mut Vec<u8>, k: &str, v: &str) {
+        mp_str(out, k);
+        mp_str(out, v);
+    }
+
+    fn encode_proton_msgpack_passkey(
+        kty_name: &str,
+        alg_name: &str,
+        priv_scalar: &[u8],
+        cid: &[u8],
+        rp_id: &str,
+        user_handle: &[u8],
+        user_name: &str,
+        counter: u32,
+    ) -> String {
+        use base64::Engine as _;
+        let mut inner = Vec::new();
+        inner.push(0x87); // map(7)
+        // key
+        mp_str(&mut inner, "key");
+        inner.push(0x86); // map(6)
+        mp_str(&mut inner, "kty");
+        inner.push(0x82);
+        mp_kv_str(&mut inner, "t", "assign");
+        mp_kv_str(&mut inner, "c", kty_name);
+        mp_str(&mut inner, "kid");
+        mp_byte_array(&mut inner, &[]);
+        mp_str(&mut inner, "alg");
+        inner.push(0x82);
+        mp_kv_str(&mut inner, "t", "assign");
+        mp_kv_str(&mut inner, "c", alg_name);
+        mp_str(&mut inner, "kops");
+        inner.push(0x90);
+        mp_str(&mut inner, "biv");
+        mp_byte_array(&mut inner, &[]);
+        mp_str(&mut inner, "par");
+        inner.push(0x91); // 1 param pair: (-4, priv_scalar)
+        inner.push(0x92);
+        inner.push(0x82);
+        mp_kv_str(&mut inner, "t", "int");
+        mp_str(&mut inner, "c");
+        mp_int(&mut inner, -4);
+        inner.push(0x82);
+        mp_kv_str(&mut inner, "t", "bytes");
+        mp_str(&mut inner, "c");
+        mp_byte_array(&mut inner, priv_scalar);
+
+        mp_str(&mut inner, "cid");
+        mp_byte_array(&mut inner, cid);
+        mp_kv_str(&mut inner, "rid", rp_id);
+        mp_str(&mut inner, "uhd");
+        mp_byte_array(&mut inner, user_handle);
+        mp_str(&mut inner, "cnt");
+        mp_int(&mut inner, counter as i64);
+        mp_kv_str(&mut inner, "udn", user_name);
+        mp_kv_str(&mut inner, "un", user_name);
+
+        let mut outer = Vec::new();
+        outer.push(0x82);
+        mp_str(&mut outer, "c");
+        mp_byte_array(&mut outer, &inner);
+        mp_str(&mut outer, "v");
+        mp_int(&mut outer, 1);
+        base64::engine::general_purpose::STANDARD.encode(outer)
+    }
+
+    #[test]
+    fn imports_real_proton_pass_msgpack_passkeys() {
+        use p256::ecdsa::{signature::Verifier as _, Signature, VerifyingKey};
+
+        let sk_p256 = p256::SecretKey::from_slice(&[7u8; 32]).unwrap();
+        let pk_p256 = sk_p256.public_key();
+        let content_ec2 = encode_proton_msgpack_passkey(
+            "EC2",
+            "ES256",
+            &[7u8; 32],
+            b"cred-ec2-123",
+            "github.com",
+            b"user-ec2",
+            "octocat",
+            5,
+        );
+
+        let ed_seed = [9u8; 32];
+        let content_okp = encode_proton_msgpack_passkey(
+            "OKP",
+            "EdDSA",
+            &ed_seed,
+            b"cred-okp-456",
+            "example.org",
+            b"user-okp",
+            "eduser",
+            2,
+        );
+
+        let json = serde_json::json!({
+            "vaults": {
+                "v1": {
+                    "items": [
+                        {
+                            "data": {
+                                "type": "login",
+                                "metadata": { "name": "GitHub" },
+                                "content": {
+                                    "itemUsername": "octocat",
+                                    "urls": ["https://github.com/login"],
+                                    "passkeys": [
+                                        {
+                                            "keyId": "k1",
+                                            "content": content_ec2,
+                                            "domain": "github.com",
+                                            "rpId": "github.com",
+                                            "rpName": "GitHub",
+                                            "userName": "octocat",
+                                            "userDisplayName": "The Octocat",
+                                            "userHandle": "dXNlci1lYzI",
+                                            "credentialId": "Y3JlZC1lYzItMTIz",
+                                            "createTime": 1711041025u64
+                                        },
+                                        {
+                                            "keyId": "k2",
+                                            "content": content_okp,
+                                            "rpId": "example.org",
+                                            "rpName": "Example",
+                                            "userName": "eduser",
+                                            "credentialId": "Y3JlZC1va3AtNDU2"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string();
+
+        let mut vault = Vault::new();
+        let counts = vault.import_detailed(json.as_bytes(), "Proton Pass_export.json", None).unwrap();
+        assert_eq!(counts.passkeys, 2);
+        assert_eq!(vault.passkeys.len(), 2);
+
+        let gh = vault.passkeys.iter().find(|p| p.rp_id == "github.com").unwrap();
+        assert_eq!(gh.alg, webauthn::ALG_ES256);
+        assert_eq!(gh.sign_count, 5);
+        assert_eq!(gh.created_ms, 1711041025);
+        let assertion = webauthn::sign_assertion(gh, 6, b"client-json").unwrap();
+        let auth_bytes = webauthn::normalize_b64url(&assertion.authenticator_data);
+        let sig_bytes = webauthn::normalize_b64url(&assertion.signature);
+        let client_hash = <sha2::Sha256 as sha2::Digest>::digest(b"client-json");
+        let mut signed_msg = Vec::new();
+        signed_msg.extend_from_slice(&auth_bytes);
+        signed_msg.extend_from_slice(&client_hash);
+        let vk = VerifyingKey::from(&pk_p256);
+        let sig = Signature::from_der(&sig_bytes).unwrap();
+        assert!(vk.verify(&signed_msg, &sig).is_ok());
+
+        let ex = vault.passkeys.iter().find(|p| p.rp_id == "example.org").unwrap();
+        assert_eq!(ex.alg, webauthn::ALG_EDDSA);
+        let ed_assertion = webauthn::sign_assertion(ex, 3, b"client-json-2").unwrap();
+        assert!(!ed_assertion.signature.is_empty());
     }
 }

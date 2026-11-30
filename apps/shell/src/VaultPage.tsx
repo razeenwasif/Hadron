@@ -7,7 +7,7 @@
  * on the right, plus import + security. Passwords are fetched on demand
  * (`vault_reveal`), never listed in bulk to the chrome.
  */
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { VaultImportReport } from "./bindings.gen";
@@ -104,6 +104,15 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
   const [totp, setTotp] = createSignal<AxionTotp | null>(null);
   const [showPw, setShowPw] = createSignal(false);
   const [msg, setMsg] = createSignal<string | null>(null);
+  let msgTimer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const cur = msg();
+    clearTimeout(msgTimer);
+    if (cur) {
+      msgTimer = setTimeout(() => setMsg(null), 6000);
+    }
+  });
+  onCleanup(() => clearTimeout(msgTimer));
   // forms
   const [unlockPw, setUnlockPw] = createSignal("");
   const [form, setForm] = createSignal({ name: "", url: "", username: "", password: "" });
@@ -1149,7 +1158,21 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
         </div>
 
         <Show when={msg()}>
-          <div class="vault-toast glass">{msg()}</div>
+          <div class="vault-toast glass" role="status" onClick={() => setMsg(null)}>
+            <span>{msg()}</span>
+            <button
+              type="button"
+              class="vault-btn"
+              aria-label="Dismiss notification"
+              style={{ "margin-left": "10px", padding: "2px 6px" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMsg(null);
+              }}
+            >
+              ×
+            </button>
+          </div>
         </Show>
       </Show>
     </div>
