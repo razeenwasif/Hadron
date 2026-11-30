@@ -7,6 +7,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  onMount,
   type Component,
   type JSX,
 } from "solid-js";
@@ -31,27 +32,36 @@ import {
   activeTab,
   backlinks,
   closeElectronTab,
+  consumeExplicitScribeCanvas,
+  createNote,
   dirtyPaths,
   docs,
   editorMode,
   flushSave,
   inspectorOpen,
   noteByPath,
+  openDailyNote,
   openGraph,
   openHomeTab,
   openNote,
   openScribeCanvas,
   openScribeHome,
+  openScribePageInStudio,
   openTabs,
   openWikilink,
   refreshScribe,
   refreshVault,
+  runUnifiedSearch,
+  scribeHits,
   scribeStat,
   scribeViewMode,
+  searchHits,
+  searchQuery,
   setActiveTabId,
   setEditorMode,
   setInspectorOpen,
   setScribeViewMode,
+  setSelectedTag,
   setSplitPath,
   splitPath,
   type StudioTab,
@@ -72,9 +82,10 @@ function stripFrontmatter(src: string): string {
   return s.slice(end + 4).replace(/^\r?\n/, "");
 }
 
-function headingsOf(src: string): { level: number; text: string }[] {
-  const out: { level: number; text: string }[] = [];
+function headingsOf(src: string): { level: number; text: string; idx: number }[] {
+  const out: { level: number; text: string; idx: number }[] = [];
   let inFence = false;
+  let idx = 0;
   for (const line of stripFrontmatter(src).split("\n")) {
     const t = line.trim();
     if (t.startsWith("```")) {
@@ -83,14 +94,25 @@ function headingsOf(src: string): { level: number; text: string }[] {
     }
     if (inFence) continue;
     const m = t.match(/^(#{1,4})\s+(.+)/);
-    if (m) out.push({ level: m[1]!.length, text: m[2]!.trim() });
+    if (m) {
+      out.push({ level: m[1]!.length, text: m[2]!.trim(), idx });
+      idx++;
+    }
   }
   return out;
 }
 
 const InlineMd: Component<{ text: string }> = (props) => {
   const parts = createMemo(() => {
-    const out: ({ k: "text"; v: string } | { k: "wiki"; target: string; label: string } | { k: "code"; v: string } | { k: "strong"; v: string } | { k: "em"; v: string } | { k: "mark"; v: string } | { k: "math"; v: string })[] = [];
+    const out: (
+      | { k: "text"; v: string }
+      | { k: "wiki"; target: string; label: string }
+      | { k: "code"; v: string }
+      | { k: "strong"; v: string }
+      | { k: "em"; v: string }
+      | { k: "mark"; v: string }
+      | { k: "math"; v: string }
+    )[] = [];
     let rest = props.text;
     const tokenRe = /(\[\[[^\]]+\]\]|`[^`]+`|\*\*[^*]+\*\*|==[^=]+==|\$[^$\n]+\$|\*[^*\n]+\*)/;
     while (rest.length > 0) {
@@ -146,7 +168,14 @@ const InlineMd: Component<{ text: string }> = (props) => {
             return <em>{p.v}</em>;
           case "mark":
             return (
-              <mark style={{ background: "rgba(var(--accent-teal-rgb, 61, 214, 198), 0.25)", color: "inherit", "border-radius": "3px", padding: "0 3px" }}>
+              <mark
+                style={{
+                  background: "rgba(var(--accent-teal-rgb, 61, 214, 198), 0.24)",
+                  color: "inherit",
+                  "border-radius": "3px",
+                  padding: "0 3px",
+                }}
+              >
                 {p.v}
               </mark>
             );
@@ -180,6 +209,7 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
     const lines = body.split("\n");
     const out: JSX.Element[] = [];
     let i = 0;
+    let headingIdx = 0;
     while (i < lines.length) {
       const line = lines[i]!;
       const lineNo = bodyOffset + i + 1;
@@ -265,9 +295,10 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
       if (h) {
         const lvl = h[1]!.length;
         const txt = h[2]!;
-        if (lvl === 1) out.push(<h1><InlineMd text={txt} /></h1>);
-        else if (lvl === 2) out.push(<h2><InlineMd text={txt} /></h2>);
-        else out.push(<h3><InlineMd text={txt} /></h3>);
+        const idx = headingIdx++;
+        if (lvl === 1) out.push(<h1 data-heading-idx={idx}><InlineMd text={txt} /></h1>);
+        else if (lvl === 2) out.push(<h2 data-heading-idx={idx}><InlineMd text={txt} /></h2>);
+        else out.push(<h3 data-heading-idx={idx}><InlineMd text={txt} /></h3>);
         i++;
         continue;
       }
@@ -282,7 +313,7 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
               checked={checked}
               onChange={() => void toggleVaultTask(props.path, lineNo)}
             />
-            <span style={{ "text-decoration": checked ? "line-through" : "none", opacity: checked ? 0.6 : 1 }}>
+            <span style={{ "text-decoration": checked ? "line-through" : "none", opacity: checked ? 0.58 : 1 }}>
               <InlineMd text={task[2]!} />
             </span>
           </label>,
@@ -294,7 +325,7 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
       if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
         out.push(
           <div style={{ display: "flex", gap: "8px", "padding-left": "8px", margin: "2px 0" }}>
-            <span>•</span>
+            <span style={{ color: "var(--el-text-mute)" }}>•</span>
             <span><InlineMd text={trimmed.slice(2)} /></span>
           </div>,
         );
@@ -303,7 +334,7 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
       }
 
       if (trimmed === "---" || trimmed === "***") {
-        out.push(<hr style={{ border: "none", "border-top": "1px solid var(--glass-rim-soft)", margin: "14px 0" }} />);
+        out.push(<hr style={{ border: "none", "border-top": "1px solid var(--el-border)", margin: "16px 0" }} />);
         i++;
         continue;
       }
@@ -316,7 +347,7 @@ const MarkdownPreview: Component<{ path: string; content: string }> = (props) =>
     return out;
   });
 
-  return <div class="el-render-pane">{blocks()}</div>;
+  return <div class="el-render-pane"><div class="el-render-col">{blocks()}</div></div>;
 };
 
 const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
@@ -324,6 +355,11 @@ const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
   const meta = () => noteByPath(props.path);
   const [ac, setAc] = createSignal<{ kind: "wiki" | "tag"; query: string; x: number; y: number } | null>(null);
   let taRef!: HTMLTextAreaElement;
+
+  const folderCrumb = createMemo(() => {
+    if (!props.path.includes("/")) return "";
+    return props.path.slice(0, props.path.lastIndexOf("/")).toUpperCase();
+  });
 
   const suggestions = createMemo(() => {
     const a = ac();
@@ -379,32 +415,91 @@ const NotePane: Component<{ path: string; primary?: boolean }> = (props) => {
 
   return (
     <div class="el-editor-pane">
-      <div class="el-note-head">
-        <span class="el-note-title">{titleForPath(props.path)}</span>
-        <For each={meta()?.properties ?? []}>
-          {([k, vals]) => (
-            <span class="el-meta-pill">
-              {k}: {vals.join(", ")}
-            </span>
-          )}
-        </For>
-        <For each={meta()?.tags ?? []}>
-          {(t) => <span class="el-meta-pill">#{t}</span>}
-        </For>
-        <span class="el-meta-pill">{meta()?.word_count ?? 0} words</span>
-        <button
-          type="button"
-          class="el-mini-btn"
-          title="Bookmark note"
-          onClick={() => void toggleVaultBookmark(props.path)}
-        >
-          {(vault()?.bookmarks ?? []).includes(props.path) ? "★" : "☆"}
-        </button>
-        <Show when={!props.primary}>
-          <button type="button" class="el-mini-btn" onClick={() => setSplitPath(null)}>
-            Close split
-          </button>
-        </Show>
+      <div class="el-note-scroll-head">
+        <div class="el-note-col">
+          <div class="el-note-crumb-row">
+            <Show when={folderCrumb()}>
+              <span class="el-note-crumb">📁 {folderCrumb()}</span>
+            </Show>
+            <div style={{ display: "flex", "align-items": "center", gap: "4px", "margin-left": "auto" }}>
+              <div class="el-mode-seg">
+                <button
+                  type="button"
+                  classList={{ on: editorMode() === "live" }}
+                  onClick={() => setEditorMode("live")}
+                >
+                  Live
+                </button>
+                <button
+                  type="button"
+                  classList={{ on: editorMode() === "source" }}
+                  onClick={() => setEditorMode("source")}
+                >
+                  Source
+                </button>
+                <button
+                  type="button"
+                  classList={{ on: editorMode() === "reading" }}
+                  onClick={() => setEditorMode("reading")}
+                >
+                  Read
+                </button>
+              </div>
+              <button
+                type="button"
+                class="el-mini-btn"
+                title="Bookmark note"
+                onClick={() => void toggleVaultBookmark(props.path)}
+              >
+                {(vault()?.bookmarks ?? []).includes(props.path) ? "★" : "☆"}
+              </button>
+              <Show when={!props.primary}>
+                <button type="button" class="el-mini-btn" onClick={() => setSplitPath(null)}>
+                  Close split
+                </button>
+              </Show>
+            </div>
+          </div>
+
+          <h1 class="el-note-hero-title">{titleForPath(props.path)}</h1>
+
+          <Show when={(meta()?.tags.length ?? 0) > 0}>
+            <div class="el-note-tags-row">
+              <For each={meta()?.tags ?? []}>
+                {(t) => (
+                  <button
+                    type="button"
+                    class="el-note-tag"
+                    onClick={() => setSelectedTag(t)}
+                    title={`Filter #${t} in sidebar`}
+                  >
+                    #{t}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+
+          <Show when={(meta()?.properties.length ?? 0) > 0}>
+            <div class="el-props-card" aria-label="Note properties">
+              <For each={meta()?.properties ?? []}>
+                {([k, vals]) => (
+                  <div class="el-prop-row">
+                    <span class="el-prop-key">{k}</span>
+                    <div class="el-prop-val">
+                      <Show
+                        when={vals.length > 1 || k.toLowerCase() === "tags"}
+                        fallback={<span class="el-prop-text">{vals[0] ?? ""}</span>}
+                      >
+                        <For each={vals}>{(v) => <span class="el-prop-chip">{v}</span>}</For>
+                      </Show>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
       </div>
 
       <div class="el-editor-split">
@@ -523,7 +618,7 @@ const ScribeView: Component = () => {
           <strong style={{ "font-size": "13px" }}>Scribe Pen Studio</strong>
           <span class="el-meta-pill">
             {scribeViewMode() === "home"
-              ? "Home"
+              ? "Library"
               : scribeStat()?.available
                 ? "Native SwiftUI Canvas"
                 : "Notebook Reader"}
@@ -532,7 +627,7 @@ const ScribeView: Component = () => {
         <div class="el-top-controls">
           <Show when={scribeViewMode() === "canvas"}>
             <button type="button" class="el-mini-btn" onClick={() => openScribeHome()}>
-              ← Scribe Home
+              ← Library
             </button>
           </Show>
           <Show when={scribeViewMode() === "home" && scribeStat()?.available}>
@@ -574,7 +669,7 @@ const ScribeView: Component = () => {
                 fallback={
                   <div class="el-empty-state">
                     <Icon name="scribe" size={28} />
-                    <div>Select a Scribe page from the sidebar to preview its notes, handwriting stats, and links.</div>
+                    <div>Select a Scribe page from the Library or sidebar to view its notes and links.</div>
                   </div>
                 }
               >
@@ -598,7 +693,7 @@ const ScribeView: Component = () => {
                       )}
                     </For>
                     <Show when={pg().links.length > 0}>
-                      <div style={{ "margin-top": "20px", "padding-top": "12px", "border-top": "1px solid var(--glass-rim-soft)" }}>
+                      <div style={{ "margin-top": "20px", "padding-top": "12px", "border-top": "1px solid var(--el-border)" }}>
                         <div class="el-insp-title">Links on this Scribe page</div>
                         <div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px" }}>
                           <For each={pg().links}>
@@ -622,8 +717,45 @@ const ScribeView: Component = () => {
   );
 };
 
+type InspTab = "linked" | "outline" | "graph";
+
 const ElectronStudio: Component = () => {
   const [vaultInput, setVaultInput] = createSignal("~/OnyxVault");
+  const [inspTab, setInspTab] = createSignal<InspTab>("outline");
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  const [searchFocused, setSearchFocused] = createSignal(false);
+  let topSearchEl: HTMLInputElement | undefined;
+
+  // Always land on Scribe's Library home when opening Scribe unless an explicit
+  // ink page/canvas action triggered it.
+  let wasScribeActive = false;
+  createEffect(() => {
+    const isScribe = electronOpen() && electronApp() === "scribe";
+    if (isScribe && !wasScribeActive) {
+      if (!consumeExplicitScribeCanvas()) {
+        setScribeViewMode("home");
+      }
+    }
+    wasScribeActive = isScribe;
+  });
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!electronOpen() || electronApp() !== "electron") return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        topSearchEl?.focus();
+        topSearchEl?.select();
+      }
+    };
+    const closeMore = () => setMoreOpen(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("click", closeMore);
+    onCleanup(() => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", closeMore);
+    });
+  });
 
   const activeHeadings = createMemo(() => {
     const t = activeTab();
@@ -631,10 +763,32 @@ const ElectronStudio: Component = () => {
     return headingsOf(docs()[t.path] ?? "");
   });
 
+  const activeMeta = createMemo(() => {
+    const t = activeTab();
+    if (!t || t.kind !== "note") return null;
+    return noteByPath(t.path) ?? null;
+  });
+
+  const activeCounts = createMemo(() => {
+    const t = activeTab();
+    if (!t || t.kind !== "note") return null;
+    const text = docs()[t.path] ?? "";
+    const chars = text.length;
+    const words = activeMeta()?.word_count ?? (text.trim() ? text.trim().split(/\s+/).length : 0);
+    const dirty = !!dirtyPaths()[t.path];
+    return { words, chars, dirty };
+  });
+
+  const scrollToHeading = (idx: number) => {
+    const target = document.querySelector(`.el-render-pane [data-heading-idx="${idx}"]`);
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <section class="el-studio" aria-label="Electron and Scribe Studio">
       <Show when={electronApp() === "electron"} fallback={<ScribeView />}>
-        <div class="el-topbar">
+        {/* Obsidian Unified Topbar */}
+        <div class="el-topbar" data-tauri-drag-region="deep">
           <div class="el-tabs">
             <For each={openTabs()}>
               {(tab) => (
@@ -643,10 +797,10 @@ const ElectronStudio: Component = () => {
                   classList={{ "el-tab": true, active: activeTab()?.id === tab.id }}
                   onClick={() => setActiveTabId(tab.id)}
                 >
-                  <span class="el-tab-title">
-                    {tab.kind === "home" ? "⌂ " : tab.kind === "graph" ? "◎ " : tab.kind === "canvas" ? "❖ " : ""}
-                    {tab.title}
+                  <span class="el-tab-icon">
+                    {tab.kind === "home" ? "📅" : tab.kind === "graph" ? "❖" : tab.kind === "canvas" ? "▢" : "📄"}
                   </span>
+                  <span class="el-tab-title">{tab.kind === "home" ? "Today" : tab.title}</span>
                   <Show when={(tab.kind === "note" || tab.kind === "canvas") && dirtyPaths()[tab.path]}>
                     <span class="el-tab-dirty" title="Saving…" />
                   </Show>
@@ -662,36 +816,149 @@ const ElectronStudio: Component = () => {
                 </button>
               )}
             </For>
+            <button
+              type="button"
+              class="el-mini-btn"
+              title="New note tab"
+              onClick={() => void createNote()}
+            >
+              +
+            </button>
           </div>
 
-          <div class="el-top-controls">
-            <Show when={activeTab()?.kind === "note"}>
-              <div class="el-mode-seg">
-                <button
-                  type="button"
-                  classList={{ on: editorMode() === "live" }}
-                  onClick={() => setEditorMode("live")}
-                >
-                  Live
-                </button>
-                <button
-                  type="button"
-                  classList={{ on: editorMode() === "source" }}
-                  onClick={() => setEditorMode("source")}
-                >
-                  Source
-                </button>
-                <button
-                  type="button"
-                  classList={{ on: editorMode() === "reading" }}
-                  onClick={() => setEditorMode("reading")}
-                >
-                  Reading
-                </button>
+          <div class="el-top-search-wrap">
+            <span class="el-top-search-ico">⌕</span>
+            <input
+              ref={topSearchEl}
+              class="el-top-search"
+              placeholder="Search notes and handwriting, run a command…"
+              value={searchQuery()}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
+              onInput={(e) => void runUnifiedSearch(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                  void runUnifiedSearch("");
+                }
+              }}
+            />
+            <Show when={searchQuery()} fallback={<kbd class="el-kbd">⌘K</kbd>}>
+              <button
+                type="button"
+                class="el-search-clear"
+                onClick={() => void runUnifiedSearch("")}
+              >
+                ✕
+              </button>
+            </Show>
+
+            <Show when={searchFocused() && searchQuery().trim().length > 0}>
+              <div class="el-top-results">
+                <For each={searchHits().slice(0, 8)}>
+                  {(h) => (
+                    <button
+                      type="button"
+                      class="el-top-hit"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        void openNote(h.path);
+                        setSearchFocused(false);
+                      }}
+                    >
+                      <strong>{h.title}</strong>
+                      <span>{h.snippet || h.path}</span>
+                    </button>
+                  )}
+                </For>
+                <For each={scribeHits().slice(0, 5)}>
+                  {(s) => (
+                    <button
+                      type="button"
+                      class="el-top-hit"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        void openScribePageInStudio(s.path);
+                        setSearchFocused(false);
+                      }}
+                    >
+                      <strong style={{ color: "var(--el-coral)" }}>✎ {s.title}</strong>
+                      <span>Scribe ink page</span>
+                    </button>
+                  )}
+                </For>
+                <Show when={searchHits().length === 0 && scribeHits().length === 0}>
+                  <div class="el-home-dim" style={{ padding: "8px 10px" }}>
+                    No matches for "{searchQuery()}"
+                  </div>
+                </Show>
               </div>
+            </Show>
+          </div>
+
+          <div class="el-top-controls" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              classList={{ "el-mini-btn": true, active: activeTab()?.kind === "graph" }}
+              onClick={() => openGraph()}
+              title="Knowledge Graph"
+            >
+              ❖
+            </button>
+            <div style={{ position: "relative" }}>
               <button
                 type="button"
                 class="el-mini-btn"
+                title="Studio actions"
+                onClick={() => setMoreOpen((v) => !v)}
+              >
+                •••
+              </button>
+              <Show when={moreOpen()}>
+                <div class="el-ctx-menu" style={{ top: "30px", right: "0", position: "absolute" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void openDailyNote();
+                    }}
+                  >
+                    📅 Daily note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void createNote("", ".canvas");
+                    }}
+                  >
+                    ▢ New canvas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      openHomeTab();
+                    }}
+                  >
+                    ⌂ Today dashboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      openScribeHome();
+                    }}
+                  >
+                    ✎ Scribe Library
+                  </button>
+                </div>
+              </Show>
+            </div>
+            <Show when={activeTab()?.kind === "note"}>
+              <button
+                type="button"
+                classList={{ "el-mini-btn": true, active: !!splitPath() }}
                 title="Toggle split pane"
                 onClick={() => {
                   const t = activeTab();
@@ -701,28 +968,21 @@ const ElectronStudio: Component = () => {
               >
                 ◫
               </button>
-              <button
-                type="button"
-                class="el-mini-btn"
-                title="Toggle inspector"
-                onClick={() => setInspectorOpen((v) => !v)}
-              >
-                ☰
-              </button>
             </Show>
-            <button type="button" class="el-mini-btn" onClick={() => openHomeTab()} title="Home">
-              ⌂ Home
-            </button>
-            <button type="button" class="el-mini-btn" onClick={() => openGraph()}>
-              Graph
+            <button
+              type="button"
+              classList={{ "el-mini-btn": true, active: inspectorOpen() }}
+              title="Toggle inspector sidebar"
+              onClick={() => setInspectorOpen((v) => !v)}
+            >
+              ▤
             </button>
             <button
               type="button"
-              class="el-mini-btn"
-              onClick={() => openScribeHome()}
-              title="Switch to Scribe Pen Studio"
+              class="el-btn-indigo"
+              onClick={() => void createNote()}
             >
-              Scribe
+              + New note
             </button>
           </div>
         </div>
@@ -732,7 +992,7 @@ const ElectronStudio: Component = () => {
           fallback={
             <div class="el-empty-state">
               <Icon name="electron" size={32} />
-              <h2 style={{ margin: 0, color: "var(--flux-text)" }}>Open or Create an Electron Vault</h2>
+              <h2 style={{ margin: 0, color: "var(--el-text)" }}>Open or Create an Electron Vault</h2>
               <p style={{ margin: 0, "max-width": "420px" }}>
                 Hadron shares your plain-Markdown vault with Electron Desktop, TUI, and Scribe links.
               </p>
@@ -744,7 +1004,7 @@ const ElectronStudio: Component = () => {
                 />
                 <button
                   type="button"
-                  class="el-btn-primary"
+                  class="el-btn-indigo"
                   onClick={() => void switchVault(vaultInput(), true)}
                 >
                   Create / Open
@@ -753,10 +1013,7 @@ const ElectronStudio: Component = () => {
             </div>
           }
         >
-          <Show
-            when={activeTab()}
-            fallback={<ElectronHome />}
-          >
+          <Show when={activeTab()} fallback={<ElectronHome />}>
             {(tab) => (
               <div class="el-work-row">
                 <div class="el-panes">
@@ -768,7 +1025,9 @@ const ElectronStudio: Component = () => {
                       <ElectronGraph />
                     </Match>
                     <Match when={tab().kind === "canvas" && tab()}>
-                      {(c) => <ElectronCanvas path={(c() as Extract<StudioTab, { kind: "canvas" }>).path} />}
+                      {(c) => (
+                        <ElectronCanvas path={(c() as Extract<StudioTab, { kind: "canvas" }>).path} />
+                      )}
                     </Match>
                     <Match when={tab().kind === "note" && tab()}>
                       {(n) => {
@@ -782,36 +1041,151 @@ const ElectronStudio: Component = () => {
                   </Show>
                 </div>
 
-                <Show when={inspectorOpen() && tab().kind === "note"}>
-                  <aside class="el-inspector">
-                    <div>
-                      <div class="el-insp-title">Backlinks ({backlinks().length})</div>
-                      <Show
-                        when={backlinks().length > 0}
-                        fallback={<div style={{ "font-size": "11.5px", color: "var(--flux-text-mute)" }}>No backlinks yet.</div>}
+                <Show when={inspectorOpen()}>
+                  <aside class="el-inspector" aria-label="Note Inspector">
+                    <div class="el-insp-tabs" role="tablist">
+                      <button
+                        type="button"
+                        classList={{ on: inspTab() === "linked" }}
+                        onClick={() => setInspTab("linked")}
                       >
-                        <For each={backlinks()}>
-                          {(b) => (
-                            <button type="button" class="el-insp-item" onClick={() => void openNote(b.path)}>
-                              <span>{b.title}</span>
-                              <span class="el-insp-sub">{b.text}</span>
-                            </button>
-                          )}
-                        </For>
-                      </Show>
+                        Linked
+                      </button>
+                      <button
+                        type="button"
+                        classList={{ on: inspTab() === "outline" }}
+                        onClick={() => setInspTab("outline")}
+                      >
+                        Outline
+                      </button>
+                      <button
+                        type="button"
+                        classList={{ on: inspTab() === "graph" }}
+                        onClick={() => setInspTab("graph")}
+                      >
+                        Graph
+                      </button>
                     </div>
-                    <div>
-                      <div class="el-insp-title">Outline ({activeHeadings().length})</div>
-                      <For each={activeHeadings()}>
-                        {(h) => (
-                          <div
-                            class="el-insp-item"
-                            style={{ "padding-left": `${6 + (h.level - 1) * 10}px`, cursor: "default" }}
+
+                    <div class="el-insp-body">
+                      <Switch>
+                        <Match when={inspTab() === "linked"}>
+                          <Show
+                            when={tab().kind === "note"}
+                            fallback={
+                              <div class="el-home-dim">Open a note to inspect its backlinks.</div>
+                            }
                           >
-                            {h.text}
-                          </div>
-                        )}
-                      </For>
+                            <div class="el-insp-title">Backlinks ({backlinks().length})</div>
+                            <Show
+                              when={backlinks().length > 0}
+                              fallback={<div class="el-home-dim">No backlinks to this note yet.</div>}
+                            >
+                              <For each={backlinks()}>
+                                {(b) => (
+                                  <button
+                                    type="button"
+                                    class="el-insp-item"
+                                    onClick={() => void openNote(b.path)}
+                                  >
+                                    <span>{b.title}</span>
+                                    <span class="el-insp-sub">{b.text}</span>
+                                  </button>
+                                )}
+                              </For>
+                            </Show>
+                          </Show>
+                        </Match>
+
+                        <Match when={inspTab() === "outline"}>
+                          <Show
+                            when={tab().kind === "note"}
+                            fallback={<div class="el-home-dim">Open a note to see its outline.</div>}
+                          >
+                            <Show
+                              when={activeHeadings().length > 0}
+                              fallback={<div class="el-home-dim">No headings in this note.</div>}
+                            >
+                              <div class="el-insp-title" style={{ "margin-bottom": "4px" }}>
+                                {titleForPath((tab() as Extract<StudioTab, { kind: "note" }>).path)}
+                              </div>
+                              <For each={activeHeadings()}>
+                                {(h) => (
+                                  <button
+                                    type="button"
+                                    class="el-insp-item el-insp-heading"
+                                    style={{ "padding-left": `${6 + (h.level - 1) * 11}px` }}
+                                    onClick={() => scrollToHeading(h.idx)}
+                                  >
+                                    {h.text}
+                                  </button>
+                                )}
+                              </For>
+                            </Show>
+                          </Show>
+                        </Match>
+
+                        <Match when={inspTab() === "graph"}>
+                          <Show
+                            when={activeMeta()}
+                            fallback={
+                              <div style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+                                <div class="el-home-dim">
+                                  {vault()?.graph.nodes.length ?? 0} nodes ·{" "}
+                                  {vault()?.graph.links.length ?? 0} links in vault
+                                </div>
+                                <button
+                                  type="button"
+                                  class="el-mini-btn"
+                                  onClick={() => openGraph()}
+                                >
+                                  Open Full Knowledge Graph
+                                </button>
+                              </div>
+                            }
+                          >
+                            {(m) => (
+                              <div style={{ display: "flex", "flex-direction": "column", gap: "10px" }}>
+                                <div>
+                                  <div class="el-insp-title">
+                                    Outgoing ({m().outgoing.length + m().unresolved.length})
+                                  </div>
+                                  <For each={m().outgoing}>
+                                    {(lnk) => (
+                                      <button
+                                        type="button"
+                                        class="el-insp-item"
+                                        onClick={() => void openWikilink(lnk)}
+                                      >
+                                        <span>[[{lnk}]]</span>
+                                      </button>
+                                    )}
+                                  </For>
+                                  <For each={m().unresolved}>
+                                    {(u) => (
+                                      <button
+                                        type="button"
+                                        class="el-insp-item"
+                                        style={{ opacity: 0.7 }}
+                                        onClick={() => void openWikilink(u)}
+                                      >
+                                        <span>+ [[{u}]]</span>
+                                      </button>
+                                    )}
+                                  </For>
+                                </div>
+                                <button
+                                  type="button"
+                                  class="el-mini-btn"
+                                  onClick={() => openGraph()}
+                                >
+                                  Open Full Knowledge Graph
+                                </button>
+                              </div>
+                            )}
+                          </Show>
+                        </Match>
+                      </Switch>
                     </div>
                   </aside>
                 </Show>
@@ -819,6 +1193,28 @@ const ElectronStudio: Component = () => {
             )}
           </Show>
         </Show>
+
+        {/* Bottom Obsidian Status Bar */}
+        <footer class="el-statusbar">
+          <span>
+            {vault()?.name ?? "Electron"} · {vault()?.notes.length ?? 0} notes
+          </span>
+          <div class="el-statusbar-right">
+            <Show when={activeCounts()}>
+              {(c) => (
+                <>
+                  <span>{c().words} words</span>
+                  <span>{c().chars} characters</span>
+                  <Show when={activeMeta()?.mtime}>
+                    <span>{new Date(activeMeta()!.mtime * 1000).toLocaleDateString()}</span>
+                  </Show>
+                  <span>{c().dirty ? "Saving…" : "Saved"}</span>
+                </>
+              )}
+            </Show>
+            <span>Electron</span>
+          </div>
+        </footer>
       </Show>
     </section>
   );

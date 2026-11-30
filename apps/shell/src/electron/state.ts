@@ -62,7 +62,14 @@ const [activeScribePreview, setActiveScribePreview] = createSignal<ScribePagePre
 const [scribeViewMode, setScribeViewMode] = createSignal<"home" | "canvas">("home");
 
 let initialized = false;
+let explicitScribeCanvas = false;
 const saveTimers = new Map<string, number>();
+
+export function consumeExplicitScribeCanvas(): boolean {
+  const v = explicitScribeCanvas;
+  explicitScribeCanvas = false;
+  return v;
+}
 
 export {
   vault,
@@ -399,11 +406,13 @@ export async function switchVault(path: string, createIfMissing = false): Promis
 }
 
 export function openScribeHome(): void {
+  explicitScribeCanvas = false;
   setElectronApp("scribe");
   setScribeViewMode("home");
 }
 
 export function openScribeCanvas(createNewPage = false): void {
+  explicitScribeCanvas = true;
   setElectronApp("scribe");
   setScribeViewMode("canvas");
   if (createNewPage) {
@@ -414,6 +423,7 @@ export function openScribeCanvas(createNewPage = false): void {
 }
 
 export async function openScribePageInStudio(path: string): Promise<void> {
+  explicitScribeCanvas = true;
   setElectronApp("scribe");
   setScribeViewMode("canvas");
   setActiveScribePath(path);
@@ -423,6 +433,7 @@ export async function openScribePageInStudio(path: string): Promise<void> {
 }
 
 export async function openScribeLinkedPage(pageId: string): Promise<void> {
+  explicitScribeCanvas = true;
   setElectronApp("scribe");
   setScribeViewMode("canvas");
   void scribeOpenLink(pageId).catch(() => {});

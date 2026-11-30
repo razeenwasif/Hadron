@@ -20,8 +20,6 @@ import {
   deleteVaultItem,
   flushSave,
   initElectron,
-  openDailyNote,
-  openGraph,
   openHomeTab,
   openNote,
   openScribeCanvas,
@@ -39,19 +37,34 @@ import {
   setSplitPath,
   switchVault,
   toggleVaultBookmark,
-  toggleVaultTask,
   vault,
 } from "./state";
 import "./Electron.css";
 
 const stemName = (name: string) => name.replace(/\.(?:md|markdown|mdx)$/i, "");
+const INK_SWATCHES = ["#ea8558", "#f2aec4", "#a3cdf5", "#ade0cc", "#ccb0f2", "#f0db94"];
+
+const DAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_LONG = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
   const [filesOpen, setFilesOpen] = createSignal(true);
   const [bmOpen, setBmOpen] = createSignal(true);
-  const [tasksOpen, setTasksOpen] = createSignal(false);
+  const [inkOpen, setInkOpen] = createSignal(true);
   const [tagsOpen, setTagsOpen] = createSignal(false);
-  const [scribeOpen, setScribeOpen] = createSignal(true);
   const [collapsedDirs, setCollapsedDirs] = createSignal<Record<string, boolean>>({});
   const [collapsedNbs, setCollapsedNbs] = createSignal<Record<string, boolean>>({});
   const [renaming, setRenaming] = createSignal<string | null>(null);
@@ -75,6 +88,15 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
     const t = activeTab();
     return t && (t.kind === "note" || t.kind === "canvas") ? t.path : null;
   };
+
+  const todaySummary = createMemo(() => {
+    const d = new Date();
+    return {
+      dayName: DAYS_LONG[d.getDay()]!,
+      dayNum: d.getDate(),
+      month: MONTHS_LONG[d.getMonth()]!,
+    };
+  });
 
   const toggleDir = (p: string) =>
     setCollapsedDirs((prev) => ({ ...prev, [p]: !prev[p] }));
@@ -124,7 +146,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             active: isActive(),
             "drag-over": dragOverDir() === p.node.path,
           }}
-          style={{ "padding-left": `${6 + p.depth * 12}px` }}
+          style={{ "padding-left": `${6 + p.depth * 11}px` }}
           draggable={renaming() !== p.node.path}
           onDragStart={(e) => {
             e.dataTransfer?.setData("text/electron-path", p.node.path);
@@ -153,12 +175,18 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             setCtx({ x: e.clientX, y: e.clientY, node: p.node });
           }}
         >
-          <span class="el-twisty">{p.node.is_dir ? (isCollapsed() ? "▸" : "▾") : "·"}</span>
+          <Show when={p.node.is_dir}>
+            <span class="el-twisty">{isCollapsed() ? "▸" : "▾"}</span>
+          </Show>
           <Show
             when={renaming() === p.node.path}
             fallback={
               <span class="el-tree-label" title={p.node.path}>
-                {p.node.is_dir ? p.node.name : p.node.ext === "canvas" ? `❖ ${stemName(p.node.name)}` : stemName(p.node.name)}
+                {p.node.is_dir
+                  ? p.node.name
+                  : p.node.ext === "canvas"
+                    ? `❖ ${stemName(p.node.name)}`
+                    : stemName(p.node.name)}
               </span>
             }
           >
@@ -175,7 +203,10 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             />
           </Show>
           <Show when={isStarred()}>
-            <span style={{ "font-size": "10px", color: "var(--flux-teal)" }}>★</span>
+            <span style={{ "font-size": "10px", color: "var(--el-indigo)" }}>★</span>
+          </Show>
+          <Show when={isActive()}>
+            <span class="el-row-dot" />
           </Show>
         </div>
         <Show when={p.node.is_dir && !isCollapsed()}>
@@ -197,7 +228,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
             props.onExit();
           }}
         >
-          ← Browser
+          ←
         </button>
         <div class="el-app-seg" role="tablist" aria-label="Studio mode">
           <button
@@ -225,10 +256,10 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           <>
             <div class="el-vault-bar">
               <span class="el-vault-name" style={{ cursor: "default" }} title={scribeStat()?.root ?? ""}>
-                Scribe
+                Scribe Library
               </span>
               <div class="el-vault-actions">
-                <button type="button" class="el-mini-btn" title="Scribe Home" onClick={() => openScribeHome()}>
+                <button type="button" class="el-mini-btn" title="Library home" onClick={() => openScribeHome()}>
                   ⌂
                 </button>
                 <Show when={scribeStat()?.available}>
@@ -289,25 +320,28 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               </Show>
 
               <div class="el-sec-head" style={{ cursor: "default" }}>
-                <span>Notebooks</span>
+                <span>Folders</span>
                 <span class="el-sec-count">{scribeNotebooks().length}</span>
               </div>
               <Show
                 when={scribeNotebooks().length > 0}
                 fallback={
-                  <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--flux-text-mute)" }}>
+                  <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--el-text-mute)" }}>
                     No Scribe notebooks found yet.
                   </div>
                 }
               >
                 <For each={scribeNotebooks()}>
-                  {(nb) => {
+                  {(nb, i) => {
                     const nbPageCount = () => nb.sections.reduce((acc, s) => acc + s.pages.length, 0);
                     return (
                       <>
                         <button type="button" class="el-tree-row" onClick={() => toggleNb(nb.path)}>
                           <span class="el-twisty">{collapsedNbs()[nb.path] ? "▸" : "▾"}</span>
-                          <Icon name="scribe" size={11} />
+                          <span
+                            class="el-ink-swatch"
+                            style={{ background: INK_SWATCHES[i() % INK_SWATCHES.length] }}
+                          />
                           <span class="el-tree-label">{nb.name}</span>
                           <span class="el-sec-count">{nbPageCount()}</span>
                         </button>
@@ -315,7 +349,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                           <For each={nb.sections}>
                             {(sec) => (
                               <>
-                                <div class="el-tree-row" style={{ "padding-left": "18px", opacity: 0.78, cursor: "default" }}>
+                                <div class="el-tree-row" style={{ "padding-left": "20px", opacity: 0.72, cursor: "default" }}>
                                   <span class="el-twisty">·</span>
                                   <span class="el-tree-label">{sec.name}</span>
                                   <span class="el-sec-count">{sec.pages.length}</span>
@@ -325,7 +359,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                                     <button
                                       type="button"
                                       classList={{ "el-tree-row": true, active: activeScribePath() === pg.path }}
-                                      style={{ "padding-left": "30px" }}
+                                      style={{ "padding-left": "32px" }}
                                       onClick={() => void openScribePageInStudio(pg.path)}
                                     >
                                       <span class="el-twisty">✎</span>
@@ -346,7 +380,7 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
 
             <div class="el-side-foot">
               <span>
-                {scribeNotebooks().length} notebooks ·{" "}
+                {scribeNotebooks().length} folders ·{" "}
                 {scribeNotebooks().reduce(
                   (sum, nb) => sum + nb.sections.reduce((s, sec) => s + sec.pages.length, 0),
                   0,
@@ -362,274 +396,237 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
           </>
         }
       >
-
-      <div class="el-vault-bar">
-        <span
-          class="el-vault-name"
-          title={`${vault()?.root ?? "OnyxVault"} — click to switch vault`}
-          onClick={() => {
-            setVaultDraft(vault()?.root ?? "~/OnyxVault");
-            setVaultPickerOpen((v) => !v);
-          }}
+        {/* Obsidian-style Today Summary Card */}
+        <button
+          type="button"
+          classList={{ "el-today-card": true, active: activeTab()?.kind === "home" }}
+          onClick={() => openHomeTab()}
+          title="Open Today dashboard"
         >
-          {vault()?.name ?? "Electron"}
-        </span>
-        <div class="el-vault-actions">
-          <button type="button" class="el-mini-btn" title="Home (Today view)" onClick={() => openHomeTab()}>
-            ⌂
-          </button>
-          <button type="button" class="el-mini-btn" title="New note" onClick={() => void createNote()}>
-            +Note
-          </button>
-          <button type="button" class="el-mini-btn" title="New canvas" onClick={() => void createNote("", ".canvas")}>
-            ❖
-          </button>
-          <button type="button" class="el-mini-btn" title="Daily note" onClick={() => void openDailyNote()}>
-            Today
-          </button>
-          <button type="button" class="el-mini-btn" title="Knowledge Graph" onClick={() => openGraph()}>
-            ◎
-          </button>
-        </div>
-      </div>
-
-      <Show when={vaultPickerOpen()}>
-        <div class="el-vault-popover">
-          <input
-            value={vaultDraft()}
-            placeholder="~/OnyxVault"
-            onInput={(e) => setVaultDraft(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                void switchVault(vaultDraft(), true).then(() => setVaultPickerOpen(false));
-              }
-            }}
-          />
-          <div style={{ display: "flex", gap: "6px" }}>
-            <button
-              type="button"
-              class="el-btn-primary"
-              style={{ flex: 1 }}
-              onClick={() => void switchVault(vaultDraft(), true).then(() => setVaultPickerOpen(false))}
-            >
-              Open / Create
-            </button>
-            <button type="button" class="el-mini-btn" onClick={() => setVaultPickerOpen(false)}>
-              Cancel
-            </button>
+          <span class="el-today-icon">📅</span>
+          <div class="el-today-date">
+            <span>{todaySummary().dayName}</span>
+            <span>{todaySummary().dayNum} {todaySummary().month}</span>
           </div>
-        </div>
-      </Show>
-
-      <div class="el-search-wrap">
-        <input
-          class="el-search"
-          placeholder="Search notes & Scribe…"
-          value={searchQuery()}
-          onInput={(e) => void runUnifiedSearch(e.currentTarget.value)}
-        />
-        <Show when={searchQuery()}>
-          <button type="button" class="el-search-clear" onClick={() => void runUnifiedSearch("")}>
-            ✕
-          </button>
-        </Show>
-      </div>
-
-      <div class="el-side-scroll">
-        <Show when={searchQuery().trim().length > 0}>
-          <div style={{ "margin-bottom": "6px" }}>
-            <div class="el-sec-head" style={{ cursor: "default" }}>
-              <span>Search Results</span>
-              <span class="el-sec-count">{searchHits().length + scribeHits().length}</span>
-            </div>
-            <For each={searchHits()}>
-              {(h) => (
-                <button type="button" class="el-tree-row" onClick={() => void openNote(h.path)}>
-                  <span class="el-twisty">·</span>
-                  <span class="el-tree-label">{h.title}</span>
-                </button>
-              )}
-            </For>
-            <For each={scribeHits()}>
-              {(s) => (
-                <button
-                  type="button"
-                  class="el-tree-row"
-                  onClick={() => void openScribePageInStudio(s.path)}
-                >
-                  <Icon name="scribe" size={11} />
-                  <span class="el-tree-label">{s.title}</span>
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-
-        {/* Files Section */}
-        <button type="button" class="el-sec-head" onClick={() => setFilesOpen((v) => !v)}>
-          <span>{filesOpen() ? "▾" : "▸"} Files</span>
-          <span class="el-sec-count">{vault()?.notes.length ?? 0}</span>
+          <span class="el-today-open">
+            {vault()?.todos.length ?? 0} open <span class="el-today-dot" />
+          </span>
         </button>
-        <Show when={filesOpen()}>
-          <Show when={vault()?.exists} fallback={<div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--flux-text-mute)" }}>No vault opened yet.</div>}>
-            <For each={vault()?.tree.children ?? []}>
-              {(node) => <TreeNode node={node} depth={0} />}
-            </For>
-          </Show>
-        </Show>
 
-        {/* Bookmarks Section */}
-        <Show when={(vault()?.bookmarks.length ?? 0) > 0}>
+        <div class="el-side-scroll">
+          {/* PINNED Section */}
           <button type="button" class="el-sec-head" onClick={() => setBmOpen((v) => !v)}>
-            <span>{bmOpen() ? "▾" : "▸"} Bookmarks</span>
-            <span class="el-sec-count">{vault()?.bookmarks.length ?? 0}</span>
+            <span>{bmOpen() ? "▾" : "▸"} PINNED</span>
+            <Show when={(vault()?.bookmarks.length ?? 0) > 0}>
+              <span class="el-sec-count">{vault()?.bookmarks.length ?? 0}</span>
+            </Show>
           </button>
           <Show when={bmOpen()}>
-            <For each={vault()?.bookmarks ?? []}>
-              {(bp) => (
-                <button
-                  type="button"
-                  classList={{ "el-tree-row": true, active: bp === activePath() }}
-                  onClick={() => void openNote(bp)}
-                >
-                  <span class="el-twisty">★</span>
-                  <span class="el-tree-label">{stemName(bp.split("/").pop() ?? bp)}</span>
-                </button>
-              )}
-            </For>
-          </Show>
-        </Show>
-
-        {/* Open Tasks Section */}
-        <Show when={(vault()?.todos.length ?? 0) > 0}>
-          <button type="button" class="el-sec-head" onClick={() => setTasksOpen((v) => !v)}>
-            <span>{tasksOpen() ? "▾" : "▸"} Open Tasks</span>
-            <span class="el-sec-count">{vault()?.todos.length ?? 0}</span>
-          </button>
-          <Show when={tasksOpen()}>
-            <For each={(vault()?.todos ?? []).slice(0, 40)}>
-              {(t) => (
-                <div class="el-task-row">
-                  <input
-                    type="checkbox"
-                    checked={false}
-                    onChange={() => void toggleVaultTask(t.path, t.line)}
-                  />
-                  <span
-                    class="el-task-text"
-                    title={`${t.title}:${t.line}`}
-                    onClick={() => void openNote(t.path)}
-                  >
-                    {t.text}
-                  </span>
+            <Show
+              when={(vault()?.bookmarks.length ?? 0) > 0}
+              fallback={
+                <div class="el-pinned-hint">
+                  Bookmark a note with ★ or right-click in Notes to pin it here.
                 </div>
-              )}
-            </For>
-          </Show>
-        </Show>
-
-        {/* Tags Section */}
-        <Show when={tagCounts().length > 0}>
-          <button type="button" class="el-sec-head" onClick={() => setTagsOpen((v) => !v)}>
-            <span>{tagsOpen() ? "▾" : "▸"} Tags</span>
-            <span class="el-sec-count">{tagCounts().length}</span>
-          </button>
-          <Show when={tagsOpen()}>
-            <div class="el-tags-wrap">
-              <For each={tagCounts()}>
-                {([tag, count]) => (
+              }
+            >
+              <For each={vault()?.bookmarks ?? []}>
+                {(bp) => (
                   <button
                     type="button"
-                    classList={{ "el-tag-chip": true, on: selectedTag() === tag }}
-                    onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
+                    classList={{ "el-tree-row": true, active: bp === activePath() }}
+                    onClick={() => void openNote(bp)}
                   >
-                    #{tag} · {count}
-                  </button>
-                )}
-              </For>
-            </div>
-            <Show when={selectedTag()}>
-              <For each={taggedNotes()}>
-                {(n) => (
-                  <button type="button" class="el-tree-row" onClick={() => void openNote(n.path)}>
-                    <span class="el-twisty">·</span>
-                    <span class="el-tree-label">{n.title}</span>
+                    <span class="el-twisty" style={{ color: "var(--el-indigo)" }}>★</span>
+                    <span class="el-tree-label">{stemName(bp.split("/").pop() ?? bp)}</span>
                   </button>
                 )}
               </For>
             </Show>
           </Show>
-        </Show>
 
-        {/* Scribe Notebooks Section */}
-        <button type="button" class="el-sec-head" onClick={() => setScribeOpen((v) => !v)}>
-          <span>{scribeOpen() ? "▾" : "▸"} Scribe Notebooks</span>
-          <span class="el-sec-count">{scribeNotebooks().length}</span>
-        </button>
-        <Show when={scribeOpen()}>
-          <Show
-            when={scribeNotebooks().length > 0}
-            fallback={
-              <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--flux-text-mute)" }}>
-                No notebooks in ~/Documents/Scribe Notebooks
-              </div>
-            }
-          >
-            <For each={scribeNotebooks()}>
-              {(nb) => (
-                <>
-                  <button type="button" class="el-tree-row" onClick={() => toggleNb(nb.path)}>
-                    <span class="el-twisty">{collapsedNbs()[nb.path] ? "▸" : "▾"}</span>
-                    <Icon name="scribe" size={11} />
-                    <span class="el-tree-label">{nb.name}</span>
-                  </button>
-                  <Show when={!collapsedNbs()[nb.path]}>
-                    <For each={nb.sections}>
-                      {(sec) => (
-                        <>
-                          <div class="el-tree-row" style={{ "padding-left": "18px", opacity: 0.78, cursor: "default" }}>
-                            <span class="el-twisty">·</span>
-                            <span class="el-tree-label">{sec.name}</span>
-                          </div>
-                          <For each={sec.pages}>
-                            {(pg) => (
-                              <button
-                                type="button"
-                                class="el-tree-row"
-                                style={{ "padding-left": "30px" }}
-                                onClick={() => void openScribePageInStudio(pg.path)}
-                              >
-                                <span class="el-twisty">✎</span>
-                                <span class="el-tree-label">{pg.title}</span>
-                              </button>
-                            )}
-                          </For>
-                        </>
-                      )}
-                    </For>
-                  </Show>
-                </>
-              )}
-            </For>
+          {/* NOTES Section */}
+          <div class="el-sec-head-row">
+            <button type="button" class="el-sec-head" onClick={() => setFilesOpen((v) => !v)}>
+              <span>{filesOpen() ? "▾" : "▸"} NOTES</span>
+              <span class="el-sec-count">{vault()?.notes.length ?? 0}</span>
+            </button>
+            <div class="el-sec-actions">
+              <button type="button" class="el-mini-btn" title="New note" onClick={() => void createNote()}>
+                📝
+              </button>
+              <button
+                type="button"
+                class="el-mini-btn"
+                title="New folder"
+                onClick={() => {
+                  const folder = `Folder ${Date.now().toString().slice(-3)}`;
+                  void createFolder(folder);
+                }}
+              >
+                📁
+              </button>
+            </div>
+          </div>
+          <Show when={filesOpen()}>
+            <Show
+              when={vault()?.exists}
+              fallback={
+                <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--el-text-mute)" }}>
+                  No vault opened yet.
+                </div>
+              }
+            >
+              <For each={vault()?.tree.children ?? []}>
+                {(node) => <TreeNode node={node} depth={0} />}
+              </For>
+            </Show>
           </Show>
-        </Show>
-      </div>
 
-      <div class="el-side-foot">
-        <span>
-          {vault()?.notes.length ?? 0} notes · {tagCounts().length} tags
-        </span>
-        <button
-          type="button"
-          class="el-mini-btn"
-          onClick={() => {
-            const folder = `Folder ${Date.now().toString().slice(-3)}`;
-            void createFolder(folder);
-          }}
-        >
-          +Folder
-        </button>
-      </div>
+          {/* INK Section (Scribe Notebooks with colored swatches matching Image 5) */}
+          <button type="button" class="el-sec-head" onClick={() => setInkOpen((v) => !v)}>
+            <span>{inkOpen() ? "▾" : "▸"} INK</span>
+            <span class="el-sec-count">{scribeNotebooks().length}</span>
+          </button>
+          <Show when={inkOpen()}>
+            <Show
+              when={scribeNotebooks().length > 0}
+              fallback={
+                <div style={{ padding: "4px 8px", "font-size": "11.5px", color: "var(--el-text-mute)" }}>
+                  No notebooks in ~/Documents/Scribe Notebooks
+                </div>
+              }
+            >
+              <For each={scribeNotebooks()}>
+                {(nb, i) => {
+                  const nbPageCount = () => nb.sections.reduce((acc, s) => acc + s.pages.length, 0);
+                  return (
+                    <>
+                      <button type="button" class="el-tree-row" onClick={() => toggleNb(nb.path)}>
+                        <span
+                          class="el-ink-swatch"
+                          style={{ background: INK_SWATCHES[i() % INK_SWATCHES.length] }}
+                        />
+                        <span class="el-tree-label">{nb.name}</span>
+                        <span class="el-sec-count">{nbPageCount()}</span>
+                      </button>
+                      <Show when={!collapsedNbs()[nb.path]}>
+                        <For each={nb.sections}>
+                          {(sec) => (
+                            <For each={sec.pages}>
+                              {(pg) => (
+                                <button
+                                  type="button"
+                                  class="el-tree-row"
+                                  style={{ "padding-left": "24px" }}
+                                  onClick={() => void openScribePageInStudio(pg.path)}
+                                >
+                                  <span class="el-twisty">✎</span>
+                                  <span class="el-tree-label">{pg.title}</span>
+                                </button>
+                              )}
+                            </For>
+                          )}
+                        </For>
+                      </Show>
+                    </>
+                  );
+                }}
+              </For>
+            </Show>
+          </Show>
+
+          {/* TAGS Section */}
+          <Show when={tagCounts().length > 0}>
+            <button type="button" class="el-sec-head" onClick={() => setTagsOpen((v) => !v)}>
+              <span>{tagsOpen() ? "▾" : "▸"} TAGS</span>
+              <span class="el-sec-count">{tagCounts().length}</span>
+            </button>
+            <Show when={tagsOpen()}>
+              <div class="el-tags-wrap">
+                <For each={tagCounts()}>
+                  {([tag, count]) => (
+                    <button
+                      type="button"
+                      classList={{ "el-tag-chip": true, on: selectedTag() === tag }}
+                      onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
+                    >
+                      #{tag} · {count}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={selectedTag()}>
+                <For each={taggedNotes()}>
+                  {(n) => (
+                    <button type="button" class="el-tree-row" onClick={() => void openNote(n.path)}>
+                      <span class="el-twisty">·</span>
+                      <span class="el-tree-label">{n.title}</span>
+                    </button>
+                  )}
+                </For>
+              </Show>
+            </Show>
+          </Show>
+        </div>
+
+        {/* Vault Switcher Footer (Image 1 & 5) */}
+        <Show when={vaultPickerOpen()}>
+          <div class="el-vault-popover">
+            <input
+              value={vaultDraft()}
+              placeholder="~/OnyxVault"
+              onInput={(e) => setVaultDraft(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void switchVault(vaultDraft(), true).then(() => setVaultPickerOpen(false));
+                }
+              }}
+            />
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                type="button"
+                class="el-btn-indigo"
+                style={{ flex: 1 }}
+                onClick={() =>
+                  void switchVault(vaultDraft(), true).then(() => setVaultPickerOpen(false))
+                }
+              >
+                Open / Create
+              </button>
+              <button type="button" class="el-mini-btn" onClick={() => setVaultPickerOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Show>
+
+        <div class="el-side-foot">
+          <button
+            type="button"
+            class="el-vault-switcher"
+            title={`${vault()?.root ?? "OnyxVault"} — click to switch vault`}
+            onClick={() => {
+              setVaultDraft(vault()?.root ?? "~/OnyxVault");
+              setVaultPickerOpen((v) => !v);
+            }}
+          >
+            <span class="el-vault-badge">◉</span>
+            <span class="el-tree-label">{vault()?.name ?? "OnyxVault"}</span>
+            <span style={{ opacity: 0.6 }}>▾</span>
+          </button>
+          <button
+            type="button"
+            class="el-mini-btn"
+            title="Switch / Configure Vault"
+            onClick={() => {
+              setVaultDraft(vault()?.root ?? "~/OnyxVault");
+              setVaultPickerOpen((v) => !v);
+            }}
+          >
+            ⚙
+          </button>
+        </div>
       </Show>
 
       <Show when={ctx()}>
@@ -639,20 +636,21 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
               <Show when={!c().node.is_dir}>
                 <button
                   onClick={() => {
+                    void openNote(c().node.path);
+                    setCtx(null);
+                  }}
+                >
+                  Open in new tab
+                </button>
+                <button
+                  onClick={() => {
                     setSplitPath(c().node.path);
                     setCtx(null);
                   }}
                 >
-                  Open in split pane
+                  Open to the right
                 </button>
-                <button
-                  onClick={() => {
-                    void toggleVaultBookmark(c().node.path);
-                    setCtx(null);
-                  }}
-                >
-                  {(vault()?.bookmarks ?? []).includes(c().node.path) ? "Remove bookmark" : "Bookmark note"}
-                </button>
+                <div class="el-ctx-sep" />
               </Show>
               <Show when={c().node.is_dir}>
                 <button
@@ -670,16 +668,27 @@ const ElectronSidebar: Component<{ onExit: () => void }> = (props) => {
                   setCtx(null);
                 }}
               >
-                Rename
+                Rename…
               </button>
+              <Show when={!c().node.is_dir}>
+                <button
+                  onClick={() => {
+                    void toggleVaultBookmark(c().node.path);
+                    setCtx(null);
+                  }}
+                >
+                  {(vault()?.bookmarks ?? []).includes(c().node.path) ? "Unbookmark" : "Bookmark"}
+                </button>
+              </Show>
+              <div class="el-ctx-sep" />
               <button
-                style={{ color: "var(--flux-warn)" }}
+                style={{ color: "var(--el-coral)" }}
                 onClick={() => {
                   void deleteVaultItem(c().node.path);
                   setCtx(null);
                 }}
               >
-                Move to Trash
+                Delete
               </button>
             </div>
           </Portal>

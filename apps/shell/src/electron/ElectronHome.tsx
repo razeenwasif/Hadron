@@ -1,18 +1,13 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js";
 import { electronDailyNote } from "./ipc";
 import {
-  createNote,
   docs,
   ensureDocLoaded,
-  lastNotePath,
   openDailyForDate,
-  openGraph,
   openNote,
-  openScribeHome,
   openScribePageInStudio,
   refreshVault,
   scribeNotebooks,
-  titleForPath,
   toggleVaultTask,
   updateDocContent,
   vault,
@@ -62,7 +57,11 @@ function weekOf(d: Date): Date[] {
 }
 
 function sameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
 }
 
 function relativeTime(epochSecs: number): string {
@@ -82,6 +81,7 @@ type RecentFilter = "all" | "notes" | "ink";
 const ElectronHome: Component = () => {
   const [now, setNow] = createSignal(new Date());
   const [capture, setCapture] = createSignal("");
+  const [quickTodo, setQuickTodo] = createSignal("");
   const [creatingDaily, setCreatingDaily] = createSignal(false);
   const [filter, setFilter] = createSignal<RecentFilter>("all");
 
@@ -121,24 +121,56 @@ const ElectronHome: Component = () => {
     updateDocContent(rel, head + nextBody);
   };
 
-  const addCapture = () => {
-    const line = capture().trim();
-    if (!line) return;
-    setCapture("");
-    const entry = /^\[ ?\]\s*/.test(line) ? `- [ ] ${line.replace(/^\[ ?\]\s*/, "")}` : `- ${line}`;
+  const appendDailyLine = (entry: string) => {
     const cur = dailyBody();
     const sep = cur && !cur.endsWith("\n") ? "\n" : "";
     void writeDailyBody(`${cur}${sep}${entry}\n`);
   };
 
+  const addCapture = () => {
+    const line = capture().trim();
+    if (!line) return;
+    setCapture("");
+    const entry = /^\[ ?\]\s*/.test(line)
+      ? `- [ ] ${line.replace(/^\[ ?\]\s*/, "")}`
+      : `- ${line}`;
+    appendDailyLine(entry);
+  };
+
+  const addQuickTodo = () => {
+    const line = quickTodo().trim();
+    if (!line) return;
+    setQuickTodo("");
+    appendDailyLine(`- [ ] ${line}`);
+  };
+
+  const todayTasks = createMemo(() => {
+    const p = dailyPath();
+    return (vault()?.todos ?? []).filter((t) => t.path === p).slice(0, 5);
+  });
+
   const weekDays = createMemo(() => weekOf(now()));
 
   const scribePages = createMemo(() => {
-    const pages: Array<{ id: string; title: string; path: string; section: string; modified: number }> = [];
+    const pages: Array<{
+      id: string;
+      title: string;
+      path: string;
+      notebook: string;
+      section: string;
+      modified: number;
+    }> = [];
     for (const nb of scribeNotebooks()) {
       for (const sec of nb.sections) {
         for (const p of sec.pages) {
-          pages.push({ id: p.id, title: p.title, path: p.path, section: sec.name, modified: p.modified });
+          pages.push({
+            id: p.id,
+            title: p.title,
+            path: p.path,
+            notebook: nb.name,
+            section: sec.name,
+            modified: p.modified,
+          });
         }
       }
     }
@@ -148,7 +180,7 @@ const ElectronHome: Component = () => {
   const recentItems = createMemo(() => {
     const recentNotes = (vault()?.notes ?? [])
       .filter((m) => !m.path.startsWith(".onyx/"))
-      .slice(0, 10)
+      .slice(0, 12)
       .map((m) => ({
         kind: "note" as const,
         at: m.mtime,
@@ -159,12 +191,12 @@ const ElectronHome: Component = () => {
       }));
     const recentInk = [...scribePages()]
       .sort((a, b) => b.modified - a.modified)
-      .slice(0, 10)
+      .slice(0, 12)
       .map((p) => ({
         kind: "ink" as const,
         at: p.modified,
         key: `ink:${p.id}`,
-        folder: p.section,
+        folder: p.notebook || p.section,
         title: p.title,
         path: p.path,
       }));
@@ -173,12 +205,7 @@ const ElectronHome: Component = () => {
     return pool.sort((a, b) => b.at - a.at).slice(0, 8);
   });
 
-  const openTasks = createMemo(() => (vault()?.todos ?? []).slice(0, 8));
-  const continuePath = createMemo(() => {
-    const p = lastNotePath();
-    if (!p) return null;
-    return vault()?.notes.some((n) => n.path === p) ? p : null;
-  });
+  const openTasks = createMemo(() => (vault()?.todos ?? []).slice(0, 6));
 
   return (
     <div class="el-home">
@@ -187,28 +214,6 @@ const ElectronHome: Component = () => {
           <div>
             <div class="el-home-date">{longDate(now())}</div>
             <h1 class="el-home-title">{greetingFor(now())}</h1>
-            <div class="el-home-sub">
-              {vault()?.notes.length ?? 0} notes · {scribePages().length} ink pages · {vault()?.todos.length ?? 0} open tasks
-            </div>
-          </div>
-          <div class="el-home-actions">
-            <Show when={continuePath()}>
-              {(p) => (
-                <button type="button" class="el-home-continue" onClick={() => void openNote(p())}>
-                  <span>Continue {titleForPath(p())}</span>
-                  <span>›</span>
-                </button>
-              )}
-            </Show>
-            <button type="button" class="el-mini-btn" onClick={() => void createNote()}>
-              + New Note
-            </button>
-            <button type="button" class="el-mini-btn" onClick={() => openGraph()}>
-              Graph
-            </button>
-            <button type="button" class="el-mini-btn" onClick={() => openScribeHome()}>
-              Open Scribe
-            </button>
           </div>
         </header>
 
@@ -228,7 +233,7 @@ const ElectronHome: Component = () => {
               <textarea
                 class="el-home-textarea"
                 aria-label="Today's note"
-                placeholder="Write here… your thoughts sync directly to Today's daily note."
+                placeholder="Write here…"
                 value={dailyBody()}
                 onInput={(e) => void writeDailyBody(e.currentTarget.value)}
               />
@@ -278,7 +283,11 @@ const ElectronHome: Component = () => {
                       }}
                     >
                       <span class="el-home-tile-kind">
-                        {item.kind === "ink" ? `Ink · ${item.folder}` : item.folder ? `Note · ${item.folder}` : "Note"}
+                        {item.kind === "ink"
+                          ? `Ink · ${item.folder}`
+                          : item.folder
+                            ? `Note · ${item.folder}`
+                            : "Note"}
                       </span>
                       <span class="el-home-tile-title">{item.title}</span>
                       <span class="el-home-tile-when">
@@ -298,7 +307,11 @@ const ElectronHome: Component = () => {
             <section class="el-home-card" aria-label="This week">
               <div class="el-home-card-head">
                 <h2>This week</h2>
-                <button type="button" class="el-home-link" onClick={() => void openDailyForDate(todayIso())}>
+                <button
+                  type="button"
+                  class="el-home-link"
+                  onClick={() => void openDailyForDate(todayIso())}
+                >
                   Daily
                 </button>
               </div>
@@ -306,7 +319,8 @@ const ElectronHome: Component = () => {
                 <For each={weekDays()}>
                   {(d) => {
                     const ymd = isoDay(d);
-                    const hasNote = vault()?.notes.some((n) => n.path === `Daily/${ymd}.md`) ?? false;
+                    const hasNote =
+                      vault()?.notes.some((n) => n.path === `Daily/${ymd}.md`) ?? false;
                     return (
                       <button
                         type="button"
@@ -317,7 +331,7 @@ const ElectronHome: Component = () => {
                         <span class="el-home-day-name">{DAYS_SHORT[d.getDay()]}</span>
                         <span class="el-home-day-num">{d.getDate()}</span>
                         <span class="el-home-day-dots">
-                          <Show when={hasNote}>
+                          <Show when={hasNote || sameDay(d, now())}>
                             <span class="el-home-dot" />
                           </Show>
                         </span>
@@ -328,7 +342,51 @@ const ElectronHome: Component = () => {
               </div>
             </section>
 
-            <section class="el-home-card" aria-label="Open tasks">
+            <section class="el-home-card" aria-label="To do">
+              <div class="el-home-card-head">
+                <h2>To do</h2>
+                <span class="el-home-dim">
+                  {todayTasks().length} today
+                </span>
+              </div>
+              <div class="el-home-capture" style={{ padding: "6px 10px" }}>
+                <input
+                  placeholder="Add a todo…"
+                  value={quickTodo()}
+                  onInput={(e) => setQuickTodo(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addQuickTodo();
+                    }
+                  }}
+                />
+                <kbd>↵</kbd>
+              </div>
+              <Show
+                when={todayTasks().length > 0}
+                fallback={<div class="el-home-dim">No tasks in Today's note yet.</div>}
+              >
+                <ul class="el-home-tasks">
+                  <For each={todayTasks()}>
+                    {(t) => (
+                      <li>
+                        <input
+                          type="checkbox"
+                          aria-label={`Done: ${t.text}`}
+                          onChange={() => void toggleVaultTask(t.path, t.line)}
+                        />
+                        <span class="el-home-task-text" onClick={() => void openNote(t.path)}>
+                          {t.text}
+                        </span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </section>
+
+            <section class="el-home-card" aria-label="Tasks across the vault">
               <div class="el-home-card-head">
                 <h2>Tasks across the vault</h2>
                 <span class="el-home-dim">{vault()?.todos.length ?? 0} open</span>
@@ -349,7 +407,11 @@ const ElectronHome: Component = () => {
                         <span class="el-home-task-text" onClick={() => void openNote(t.path)}>
                           {t.text}
                         </span>
-                        <button type="button" class="el-home-task-note" onClick={() => void openNote(t.path)}>
+                        <button
+                          type="button"
+                          class="el-home-task-note"
+                          onClick={() => void openNote(t.path)}
+                        >
                           {t.title}
                         </button>
                       </li>

@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, type Component } from "solid-js";
 import Icon from "../Icon";
+import { setElectronApp } from "../electronOpen";
 import type { ScribePageSummary } from "./ipc";
 import {
   activeScribePath,
@@ -7,16 +8,22 @@ import {
   openScribePageInStudio,
   scribeNotebooks,
   scribeStat,
+  setScribeViewMode,
 } from "./state";
 
-const NB_ACCENTS = [
-  "#3dd6c6",
-  "#e88255",
-  "#9d8df1",
-  "#5bc0eb",
-  "#7cf5b0",
-  "#ffcc66",
+const FOLDER_PASTELS = [
+  "#f2bfa0", // peach
+  "#f2aec4", // rose
+  "#a3cdf5", // sky
+  "#ade0cc", // mint
+  "#f0db94", // butter
+  "#b8bec9", // slate
+  "#ccb0f2", // lavender
+  "#bdcca8", // sage
+  "#9c7bf2", // violet
 ];
+
+type FolderSort = "recent" | "az";
 
 function relativeTime(epochSecs: number): string {
   if (!epochSecs) return "recently";
@@ -30,15 +37,10 @@ function relativeTime(epochSecs: number): string {
   return `${Math.floor(days / 30)}mo ago`;
 }
 
-type PageFilter = "all" | "linked";
-type PageSort = "recent" | "az";
-
 const ScribeHome: Component = () => {
-  const [query, setQuery] = createSignal("");
-  const [selectedNotebook, setSelectedNotebook] = createSignal<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = createSignal<string | null>(null);
   const [selectedSection, setSelectedSection] = createSignal<string | null>(null);
-  const [pageFilter, setPageFilter] = createSignal<PageFilter>("all");
-  const [pageSort, setPageSort] = createSignal<PageSort>("recent");
+  const [folderSort, setFolderSort] = createSignal<FolderSort>("recent");
 
   const allPages = createMemo<ScribePageSummary[]>(() => {
     const out: ScribePageSummary[] = [];
@@ -50,12 +52,12 @@ const ScribeHome: Component = () => {
     return out;
   });
 
-  const totalSections = createMemo(() =>
-    scribeNotebooks().reduce((sum, nb) => sum + nb.sections.length, 0),
+  const recentPages = createMemo(() =>
+    [...allPages()].sort((a, b) => b.modified - a.modified).slice(0, 14),
   );
 
-  const notebookCards = createMemo(() =>
-    scribeNotebooks().map((nb, idx) => {
+  const folderCards = createMemo(() => {
+    const mapped = scribeNotebooks().map((nb, idx) => {
       let pageCount = 0;
       let latest = 0;
       for (const sec of nb.sections) {
@@ -70,299 +72,245 @@ const ScribeHome: Component = () => {
         sectionCount: nb.sections.length,
         pageCount,
         latest,
-        accent: NB_ACCENTS[idx % NB_ACCENTS.length]!,
+        color: FOLDER_PASTELS[idx % FOLDER_PASTELS.length]!,
       };
-    }),
-  );
-
-  const activeNbObj = createMemo(() =>
-    selectedNotebook() ? scribeNotebooks().find((n) => n.name === selectedNotebook()) ?? null : null,
-  );
-
-  const spotlightPage = createMemo<ScribePageSummary | null>(() => {
-    const pages = allPages();
-    if (pages.length === 0) return null;
-    const curPath = activeScribePath();
-    if (curPath) {
-      const hit = pages.find((p) => p.path === curPath);
-      if (hit) return hit;
-    }
-    return [...pages].sort((a, b) => b.modified - a.modified)[0] ?? null;
-  });
-
-  const filteredPages = createMemo(() => {
-    const q = query().trim().toLowerCase();
-    const nb = selectedNotebook();
-    const sec = selectedSection();
-    const pf = pageFilter();
-    const sort = pageSort();
-
-    let list = allPages().filter((p) => {
-      if (nb && p.notebook !== nb) return false;
-      if (sec && p.section !== sec) return false;
-      if (pf === "linked" && p.links.length === 0) return false;
-      if (q) {
-        const hay = `${p.title} ${p.notebook} ${p.section} ${p.preview}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
     });
-
-    if (sort === "az") {
-      list = [...list].sort((a, b) => a.title.localeCompare(b.title));
-    } else {
-      list = [...list].sort((a, b) => b.modified - a.modified);
+    if (folderSort() === "az") {
+      return [...mapped].sort((a, b) => a.name.localeCompare(b.name));
     }
-    return list;
+    return [...mapped].sort((a, b) => b.latest - a.latest || a.name.localeCompare(b.name));
   });
+
+  const activeFolderObj = createMemo(() =>
+    selectedFolder() ? scribeNotebooks().find((n) => n.name === selectedFolder()) ?? null : null,
+  );
+
+  const activeFolderPages = createMemo(() => {
+    const nb = activeFolderObj();
+    if (!nb) return [];
+    const secFilter = selectedSection();
+    const pages: ScribePageSummary[] = [];
+    for (const sec of nb.sections) {
+      if (secFilter && sec.name !== secFilter) continue;
+      for (const p of sec.pages) pages.push(p);
+    }
+    return pages.sort((a, b) => b.modified - a.modified);
+  });
+
+  const handleDone = () => {
+    if (activeScribePath() && scribeStat()?.available) {
+      setScribeViewMode("canvas");
+    } else {
+      setElectronApp("electron");
+    }
+  };
 
   return (
     <div class="sc-home">
       <div class="sc-home-inner">
         <header class="sc-hero">
           <div>
-            <div class="sc-eyebrow">SCRIBE PEN STUDIO</div>
-            <h1 class="sc-title">Scribe</h1>
-            <div class="sc-sub">
-              {scribeNotebooks().length} notebooks · {totalSections()} sections · {allPages().length} pages
-            </div>
+            <div class="sc-eyebrow">Scribe</div>
+            <h1 class="sc-title">Library</h1>
           </div>
           <div class="sc-hero-actions">
-            <div class="sc-search-box">
-              <input
-                class="el-search"
-                placeholder="Filter ink pages…"
-                value={query()}
-                onInput={(e) => setQuery(e.currentTarget.value)}
-              />
-              <Show when={query()}>
-                <button type="button" class="el-search-clear" onClick={() => setQuery("")}>
-                  ✕
-                </button>
-              </Show>
-            </div>
             <button
               type="button"
-              class="el-btn-primary"
+              class="sc-plus-btn"
+              title="New Scribe page"
+              aria-label="New Scribe page"
               onClick={() => openScribeCanvas(true)}
             >
-              + New Page
+              +
             </button>
-            <Show when={scribeStat()?.available}>
-              <button
-                type="button"
-                class="el-mini-btn"
-                onClick={() => openScribeCanvas(false)}
-              >
-                Open Canvas
-              </button>
-            </Show>
+            <button type="button" class="sc-done-btn" onClick={handleDone}>
+              Done
+            </button>
           </div>
         </header>
 
-        <Show when={!query().trim() && spotlightPage()}>
-          {(sp) => (
-            <section class="sc-continue" aria-label="Continue writing">
-              <div class="sc-continue-meta">
-                <div class="sc-continue-crumb">
-                  Continue writing · {sp().notebook} › {sp().section}
-                </div>
-                <h2 class="sc-continue-title">{sp().title}</h2>
-                <Show when={sp().preview}>
-                  <p class="sc-continue-preview">{sp().preview}</p>
-                </Show>
-                <div class="sc-continue-tags">
-                  <span class="el-meta-pill">Updated {relativeTime(sp().modified)}</span>
-                  <For each={sp().links.slice(0, 3)}>
-                    {(lnk) => <span class="el-meta-pill">[[{lnk}]]</span>}
-                  </For>
-                </div>
-              </div>
-              <button
-                type="button"
-                class="el-home-continue"
-                onClick={() => void openScribePageInStudio(sp().path)}
-              >
-                <span>Open in Canvas</span>
-                <span>›</span>
-              </button>
-            </section>
-          )}
-        </Show>
-
-        <Show when={notebookCards().length > 0}>
-          <section class="sc-section" aria-label="Notebooks">
-            <div class="el-home-card-head">
-              <h2>Notebooks</h2>
-              <Show when={selectedNotebook()}>
-                <button
-                  type="button"
-                  class="el-home-link"
-                  onClick={() => {
-                    setSelectedNotebook(null);
-                    setSelectedSection(null);
-                  }}
-                >
-                  All notebooks
-                </button>
-              </Show>
-            </div>
-            <div class="sc-nb-grid">
-              <For each={notebookCards()}>
-                {(nb) => {
-                  const isOn = () => selectedNotebook() === nb.name;
-                  return (
-                    <button
-                      type="button"
-                      classList={{ "sc-nb-card": true, active: isOn() }}
-                      style={{ "--nb-accent": nb.accent }}
-                      onClick={() => {
-                        if (isOn()) {
-                          setSelectedNotebook(null);
-                          setSelectedSection(null);
-                        } else {
-                          setSelectedNotebook(nb.name);
-                          setSelectedSection(null);
-                        }
-                      }}
-                    >
-                      <div class="sc-nb-head">
-                        <Icon name="scribe" size={14} />
-                        <span class="sc-nb-name">{nb.name}</span>
-                      </div>
-                      <div class="sc-nb-meta">
-                        <span>{nb.sectionCount} {nb.sectionCount === 1 ? "section" : "sections"}</span>
-                        <span>·</span>
-                        <span>{nb.pageCount} {nb.pageCount === 1 ? "page" : "pages"}</span>
-                      </div>
-                      <Show when={nb.latest > 0}>
-                        <div class="sc-nb-time">Updated {relativeTime(nb.latest)}</div>
-                      </Show>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-
-            <Show when={activeNbObj() && activeNbObj()!.sections.length > 1}>
-              <div class="sc-sec-strip">
-                <button
-                  type="button"
-                  classList={{ "sc-sec-pill": true, on: selectedSection() == null }}
-                  onClick={() => setSelectedSection(null)}
-                >
-                  All sections
-                </button>
-                <For each={activeNbObj()!.sections}>
-                  {(sec) => (
-                    <button
-                      type="button"
-                      classList={{ "sc-sec-pill": true, on: selectedSection() === sec.name }}
-                      onClick={() => setSelectedSection(selectedSection() === sec.name ? null : sec.name)}
-                    >
-                      <span>{sec.name}</span>
-                      <span class="sc-sec-count">{sec.pages.length}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </section>
-        </Show>
-
-        <section class="sc-section" aria-label="Ink pages">
-          <div class="el-home-card-head">
-            <h2>
-              {selectedNotebook() ? `${selectedNotebook()} Pages` : "Recent Ink Pages"}
-              <span class="el-home-dim" style={{ "margin-left": "8px" }}>
-                {filteredPages().length}
-              </span>
-            </h2>
-            <div class="sc-page-tools">
-              <div class="el-mode-seg" role="group" aria-label="Filter pages">
-                <button
-                  type="button"
-                  classList={{ on: pageFilter() === "all" }}
-                  onClick={() => setPageFilter("all")}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  classList={{ on: pageFilter() === "linked" }}
-                  onClick={() => setPageFilter("linked")}
-                >
-                  Linked
-                </button>
-              </div>
-              <div class="el-mode-seg" role="group" aria-label="Sort pages">
-                <button
-                  type="button"
-                  classList={{ on: pageSort() === "recent" }}
-                  onClick={() => setPageSort("recent")}
-                >
-                  Recent
-                </button>
-                <button
-                  type="button"
-                  classList={{ on: pageSort() === "az" }}
-                  onClick={() => setPageSort("az")}
-                >
-                  A–Z
-                </button>
-              </div>
-            </div>
+        <section class="sc-section" aria-label="Recent ink pages">
+          <div class="sc-row-head">
+            <h2 class="sc-sec-kicker">RECENT</h2>
           </div>
-
           <Show
-            when={filteredPages().length > 0}
+            when={recentPages().length > 0}
             fallback={
-              <div class="sc-empty">
-                <Icon name="scribe" size={26} />
-                <div>
-                  {allPages().length === 0
-                    ? "No Scribe notebooks found yet. Create a page to start sketching."
-                    : "No matching Scribe pages for this filter."}
-                </div>
-                <button type="button" class="el-btn-primary" onClick={() => openScribeCanvas(true)}>
-                  + Create Page
-                </button>
+              <div class="sc-empty-mini">
+                No recent ink pages yet — click <strong>+</strong> to start sketching on the canvas.
               </div>
             }
           >
-            <div class="sc-pages-grid">
-              <For each={filteredPages()}>
+            <div class="sc-recent-rail">
+              <For each={recentPages()}>
                 {(pg) => {
                   const isCloud = pg.preview.startsWith("In iCloud");
                   return (
                     <button
                       type="button"
-                      class="sc-page-card"
+                      class="sc-thumb-card"
                       onClick={() => void openScribePageInStudio(pg.path)}
                     >
-                      <div class="sc-page-top">
-                        <span class="sc-page-crumb">
-                          {pg.notebook} · {pg.section}
-                        </span>
-                        <Show when={isCloud}>
-                          <span class="sc-badge">iCloud</span>
+                      <div class="sc-paper">
+                        <div class="sc-paper-margin" />
+                        <div class="sc-paper-ink">
+                          <Show when={pg.preview && !isCloud} fallback={<span class="sc-paper-mark">{pg.title}</span>}>
+                            {pg.preview}
+                          </Show>
+                        </div>
+                        <Show when={pg.links.length > 0}>
+                          <span class="sc-paper-link-dot" title={`${pg.links.length} links`} />
                         </Show>
                       </div>
-                      <div class="sc-page-title">{pg.title}</div>
-                      <Show when={pg.preview && !isCloud}>
-                        <div class="sc-page-preview">{pg.preview}</div>
-                      </Show>
-                      <div class="sc-page-foot">
-                        <span>{relativeTime(pg.modified)}</span>
-                        <Show when={pg.links.length > 0}>
-                          <span class="sc-badge-link">{pg.links.length} links</span>
-                        </Show>
+                      <div class="sc-thumb-title" title={pg.title}>
+                        {pg.title}
+                      </div>
+                      <div class="sc-thumb-sub" title={`${pg.notebook} · ${pg.section}`}>
+                        {pg.section || pg.notebook}
                       </div>
                     </button>
                   );
                 }}
               </For>
             </div>
+          </Show>
+        </section>
+
+        <section class="sc-section" aria-label="Folders">
+          <div class="sc-row-head">
+            <h2 class="sc-sec-kicker">FOLDERS</h2>
+            <button
+              type="button"
+              class="sc-sort-pill"
+              onClick={() => setFolderSort((s) => (s === "recent" ? "az" : "recent"))}
+              title="Toggle folder sort"
+            >
+              <span>⇅</span>
+              <span>{folderSort() === "recent" ? "Recent" : "A–Z"}</span>
+              <span style={{ opacity: 0.65 }}>▾</span>
+            </button>
+          </div>
+
+          <div class="sc-folder-grid">
+            <For each={folderCards()}>
+              {(nb) => {
+                const isOn = () => selectedFolder() === nb.name;
+                return (
+                  <div class="sc-folder-slot">
+                    <button
+                      type="button"
+                      classList={{ "sc-folder-card": true, active: isOn() }}
+                      style={{ "--folder-bg": nb.color }}
+                      onClick={() => {
+                        if (isOn()) {
+                          setSelectedFolder(null);
+                          setSelectedSection(null);
+                        } else {
+                          setSelectedFolder(nb.name);
+                          setSelectedSection(null);
+                        }
+                      }}
+                    >
+                      <span class="sc-folder-title">{nb.name}</span>
+                    </button>
+                    <div class="sc-folder-cap">
+                      {nb.pageCount} {nb.pageCount === 1 ? "notebook" : "notebooks"}
+                    </div>
+                  </div>
+                );
+              }}
+            </For>
+
+            <div class="sc-folder-slot">
+              <button
+                type="button"
+                class="sc-folder-add"
+                title="Create new Scribe page"
+                onClick={() => openScribeCanvas(true)}
+              >
+                <span>+</span>
+              </button>
+              <div class="sc-folder-cap" style={{ opacity: 0.55 }}>
+                New page
+              </div>
+            </div>
+          </div>
+
+          <Show when={activeFolderObj()}>
+            {(nb) => (
+              <div class="sc-folder-drawer">
+                <div class="sc-drawer-head">
+                  <div style={{ display: "flex", "align-items": "center", gap: "8px", "flex-wrap": "wrap" }}>
+                    <Icon name="scribe" size={14} />
+                    <strong>{nb().name}</strong>
+                    <span class="sc-thumb-sub" style={{ "margin-top": 0 }}>
+                      {activeFolderPages().length} pages
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="el-mini-btn"
+                    onClick={() => {
+                      setSelectedFolder(null);
+                      setSelectedSection(null);
+                    }}
+                  >
+                    ✕ Close
+                  </button>
+                </div>
+
+                <Show when={nb().sections.length > 1}>
+                  <div class="sc-sec-strip">
+                    <button
+                      type="button"
+                      classList={{ "sc-sec-pill": true, on: selectedSection() == null }}
+                      onClick={() => setSelectedSection(null)}
+                    >
+                      All sections
+                    </button>
+                    <For each={nb().sections}>
+                      {(sec) => (
+                        <button
+                          type="button"
+                          classList={{ "sc-sec-pill": true, on: selectedSection() === sec.name }}
+                          onClick={() =>
+                            setSelectedSection(selectedSection() === sec.name ? null : sec.name)
+                          }
+                        >
+                          <span>{sec.name}</span>
+                          <span class="sc-sec-count">{sec.pages.length}</span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+
+                <div class="sc-recent-rail" style={{ "padding-top": "4px" }}>
+                  <For each={activeFolderPages()}>
+                    {(pg) => (
+                      <button
+                        type="button"
+                        class="sc-thumb-card"
+                        onClick={() => void openScribePageInStudio(pg.path)}
+                      >
+                        <div class="sc-paper">
+                          <div class="sc-paper-margin" />
+                          <div class="sc-paper-ink">
+                            {pg.preview && !pg.preview.startsWith("In iCloud")
+                              ? pg.preview
+                              : pg.title}
+                          </div>
+                        </div>
+                        <div class="sc-thumb-title">{pg.title}</div>
+                        <div class="sc-thumb-sub">
+                          {pg.section} · {relativeTime(pg.modified)}
+                        </div>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+            )}
           </Show>
         </section>
       </div>

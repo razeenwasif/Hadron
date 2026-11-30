@@ -6,10 +6,40 @@ interface SimNode {
   title: string;
   kind: string;
   degree: number;
+  folder: string;
+  color: string;
   x: number;
   y: number;
   vx: number;
   vy: number;
+}
+
+const PASTEL_CLUSTER_PALETTE = [
+  "#f4a7b9",
+  "#a6e3a1",
+  "#89b4fa",
+  "#cba6f7",
+  "#f9e2af",
+  "#fab387",
+  "#94e2d5",
+  "#f38ba8",
+] as const;
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function nodeColor(kind: string, folder: string): string {
+  if (kind === "scribe") return "#ea8558";
+  if (kind === "tag") return "#f9e2af";
+  if (kind === "unresolved") return "#5e6478";
+  const topFolder = folder.split("/")[0] || "root";
+  return PASTEL_CLUSTER_PALETTE[hashString(topFolder) % PASTEL_CLUSTER_PALETTE.length]!;
 }
 
 const ElectronGraph: Component = () => {
@@ -18,12 +48,14 @@ const ElectronGraph: Component = () => {
   const [hovered, setHovered] = createSignal<string | null>(null);
   const graphData = createMemo(() => vault()?.graph ?? { nodes: [], links: [] });
 
+  let applyZoom: (factor: number) => void = () => {};
+  let resetView: () => void = () => {};
+
   onMount(() => {
     const style = getComputedStyle(document.documentElement);
-    const teal = style.getPropertyValue("--flux-teal").trim() || "#3dd6c6";
-    const violet = style.getPropertyValue("--flux-violet").trim() || "#9d8df1";
-    const text = style.getPropertyValue("--flux-text").trim() || "#e8ecf2";
-    const mute = style.getPropertyValue("--flux-text-mute").trim() || "#8b95a7";
+    const indigo = style.getPropertyValue("--el-indigo").trim() || "#7c86ff";
+    const text = style.getPropertyValue("--el-text").trim() || "#eef0f6";
+    const mute = style.getPropertyValue("--el-text-mute").trim() || "#8a90a2";
 
     let simNodes: SimNode[] = [];
     let zoom = 1;
@@ -35,31 +67,55 @@ const ElectronGraph: Component = () => {
     let lastY = 0;
     let moved = false;
     let raf = 0;
+    let settled = false;
+    let frameTick = 0;
+
+    const wake = () => {
+      settled = false;
+    };
 
     const initNodes = () => {
       const data = graphData();
       const prev = new Map(simNodes.map((n) => [n.id, n]));
       simNodes = data.nodes.map((n, i) => {
+        const folder = n.folder || "";
+        const color = nodeColor(n.kind, folder);
         const old = prev.get(n.id);
         if (old) {
-          return { ...old, title: n.title, kind: n.kind, degree: n.degree };
+          return { ...old, title: n.title, kind: n.kind, degree: n.degree, folder, color };
         }
-        const a = (i / Math.max(1, data.nodes.length)) * Math.PI * 2;
-        const rad = 80 + (i % 5) * 35;
+        const topFolder = folder.split("/")[0] || "root";
+        const clusterAngle = ((hashString(topFolder) % 360) / 360) * Math.PI * 2;
+        const spreadAngle = ((i % 29) / 29) * Math.PI * 2;
+        const baseRad = folder ? 135 : 40;
+        const localRad = 22 + ((i * 17) % 68);
         return {
           id: n.id,
           title: n.title,
           kind: n.kind,
           degree: n.degree,
-          x: Math.cos(a) * rad,
-          y: Math.sin(a) * rad,
+          folder,
+          color,
+          x: Math.cos(clusterAngle) * baseRad + Math.cos(spreadAngle) * localRad,
+          y: Math.sin(clusterAngle) * baseRad + Math.sin(spreadAngle) * localRad,
           vx: 0,
           vy: 0,
         };
       });
+      wake();
     };
 
     initNodes();
+
+    applyZoom = (factor: number) => {
+      zoom = Math.max(0.2, Math.min(3.8, zoom * factor));
+    };
+
+    resetView = () => {
+      zoom = 1;
+      panX = 0;
+      panY = 0;
+    };
 
     const toWorld = (cx: number, cy: number) => {
       const r = canvas.getBoundingClientRect();
@@ -72,7 +128,7 @@ const ElectronGraph: Component = () => {
     const hitNode = (wx: number, wy: number): number | null => {
       for (let i = simNodes.length - 1; i >= 0; i--) {
         const n = simNodes[i]!;
-        const r = Math.min(12, 4 + n.degree * 0.8) + 4;
+        const r = Math.min(11, 3.6 + n.degree * 0.65) + 4;
         if ((n.x - wx) ** 2 + (n.y - wy) ** 2 <= r * r) return i;
       }
       return null;
@@ -82,57 +138,70 @@ const ElectronGraph: Component = () => {
       const data = graphData();
       if (simNodes.length !== data.nodes.length) initNodes();
 
-      // Simple spring + repulsion physics
-      for (let i = 0; i < simNodes.length; i++) {
-        const a = simNodes[i]!;
-        if (dragIdx === i) continue;
-        a.vx -= a.x * 0.0025;
-        a.vy -= a.y * 0.0025;
-        for (let j = i + 1; j < simNodes.length; j++) {
-          const b = simNodes[j]!;
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
-          const d2 = Math.max(36, dx * dx + dy * dy);
-          const f = 140 / d2;
-          const fx = (dx / Math.sqrt(d2)) * f;
-          const fy = (dy / Math.sqrt(d2)) * f;
-          a.vx += fx;
-          a.vy += fy;
-          if (dragIdx !== j) {
-            b.vx -= fx;
-            b.vy -= fy;
+      if (!settled || dragIdx != null) {
+        const nCount = simNodes.length;
+        const largeVault = nCount > 260;
+        const stride = largeVault ? Math.max(2, Math.floor(nCount / 140)) : 1;
+        const phase = frameTick++ % stride;
+
+        for (let i = 0; i < nCount; i++) {
+          const a = simNodes[i]!;
+          if (dragIdx === i) continue;
+          a.vx -= a.x * 0.0024;
+          a.vy -= a.y * 0.0024;
+          const jStart = largeVault ? i + 1 + ((phase + i) % stride) : i + 1;
+          for (let j = jStart; j < nCount; j += stride) {
+            const b = simNodes[j]!;
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            const d2 = Math.max(36, dx * dx + dy * dy);
+            const f = (135 * stride) / d2;
+            const dist = Math.sqrt(d2);
+            const fx = (dx / dist) * f;
+            const fy = (dy / dist) * f;
+            a.vx += fx;
+            a.vy += fy;
+            if (dragIdx !== j) {
+              b.vx -= fx;
+              b.vy -= fy;
+            }
           }
         }
-      }
 
-      for (const l of data.links) {
-        const s = simNodes[l.source];
-        const t = simNodes[l.target];
-        if (!s || !t) continue;
-        const dx = t.x - s.x;
-        const dy = t.y - s.y;
-        const d = Math.max(1, Math.hypot(dx, dy));
-        const targetLen = l.kind === "tag" ? 65 : 95;
-        const pull = (d - targetLen) * 0.015;
-        const px = (dx / d) * pull;
-        const py = (dy / d) * pull;
-        if (dragIdx !== l.source) {
-          s.vx += px;
-          s.vy += py;
+        for (const l of data.links) {
+          const s = simNodes[l.source];
+          const t = simNodes[l.target];
+          if (!s || !t) continue;
+          const dx = t.x - s.x;
+          const dy = t.y - s.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          const targetLen = l.kind === "tag" ? 62 : 90;
+          const pull = (d - targetLen) * 0.015;
+          const px = (dx / d) * pull;
+          const py = (dy / d) * pull;
+          if (dragIdx !== l.source) {
+            s.vx += px;
+            s.vy += py;
+          }
+          if (dragIdx !== l.target) {
+            t.vx -= px;
+            t.vy -= py;
+          }
         }
-        if (dragIdx !== l.target) {
-          t.vx -= px;
-          t.vy -= py;
-        }
-      }
 
-      for (let i = 0; i < simNodes.length; i++) {
-        const n = simNodes[i]!;
-        if (dragIdx === i) continue;
-        n.vx *= 0.84;
-        n.vy *= 0.84;
-        n.x += n.vx;
-        n.y += n.vy;
+        let energy = 0;
+        for (let i = 0; i < nCount; i++) {
+          const n = simNodes[i]!;
+          if (dragIdx === i) continue;
+          n.vx *= 0.84;
+          n.vy *= 0.84;
+          n.x += n.vx;
+          n.y += n.vy;
+          energy += Math.abs(n.vx) + Math.abs(n.vy);
+        }
+        if (nCount > 0 && energy / nCount < 0.02 && dragIdx == null) {
+          settled = true;
+        }
       }
 
       const rect = canvas.getBoundingClientRect();
@@ -147,7 +216,8 @@ const ElectronGraph: Component = () => {
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, rect.width, rect.height);
+        ctx.fillStyle = "#06060a";
+        ctx.fillRect(0, 0, rect.width, rect.height);
         ctx.translate(rect.width / 2 + panX, rect.height / 2 + panY);
         ctx.scale(zoom, zoom);
 
@@ -160,32 +230,26 @@ const ElectronGraph: Component = () => {
           const t = simNodes[l.target];
           if (!s || !t) continue;
           const activeEdge = hov != null && (s.id === hov || t.id === hov);
-          ctx.strokeStyle = activeEdge ? teal : "rgba(255,255,255,0.12)";
+          ctx.strokeStyle = activeEdge ? indigo : "rgba(255,255,255,0.085)";
           ctx.beginPath();
           ctx.moveTo(s.x, s.y);
           ctx.lineTo(t.x, t.y);
           ctx.stroke();
         }
 
-        ctx.font = `${11 / Math.max(0.65, zoom)}px system-ui, sans-serif`;
+        ctx.font = `${11 / Math.max(0.65, zoom)}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
         ctx.textAlign = "center";
         for (const n of simNodes) {
           const matched = !q || n.title.toLowerCase().includes(q);
-          const r = Math.min(11, 4.2 + n.degree * 0.7);
-          ctx.globalAlpha = matched ? 1 : 0.2;
-          ctx.fillStyle =
-            n.kind === "scribe"
-              ? violet
-              : n.kind === "tag"
-                ? "#ffcc66"
-                : n.kind === "unresolved"
-                  ? mute
-                  : teal;
+          const r = Math.min(10.5, 3.4 + n.degree * 0.62);
+          ctx.globalAlpha = matched ? (n.kind === "unresolved" ? 0.55 : 0.94) : 0.14;
+          ctx.fillStyle = n.color;
           ctx.beginPath();
           ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
           ctx.fill();
 
-          if (n.id === hov || zoom >= 0.85) {
+          if (n.id === hov || zoom >= 0.92) {
+            ctx.globalAlpha = matched ? 1 : 0.25;
             ctx.fillStyle = n.id === hov ? text : mute;
             ctx.fillText(n.title, n.x, n.y + r + 12 / Math.max(0.7, zoom));
           }
@@ -202,8 +266,12 @@ const ElectronGraph: Component = () => {
       moved = false;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (hit != null) dragIdx = hit;
-      else panning = true;
+      if (hit != null) {
+        dragIdx = hit;
+        wake();
+      } else {
+        panning = true;
+      }
     };
 
     const onMove = (e: PointerEvent) => {
@@ -216,6 +284,7 @@ const ElectronGraph: Component = () => {
           n.y = w.y;
           n.vx = 0;
           n.vy = 0;
+          wake();
         }
       } else if (panning) {
         panX += e.clientX - lastX;
@@ -244,7 +313,7 @@ const ElectronGraph: Component = () => {
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      zoom = Math.max(0.25, Math.min(3.5, zoom * (e.deltaY < 0 ? 1.08 : 0.92)));
+      zoom = Math.max(0.2, Math.min(3.8, zoom * (e.deltaY < 0 ? 1.08 : 0.92)));
     };
 
     canvas.addEventListener("pointerdown", onDown);
@@ -267,16 +336,30 @@ const ElectronGraph: Component = () => {
       <div class="el-graph-hud">
         <input
           class="el-search"
-          style={{ width: "170px", padding: "4px 8px" }}
+          style={{ width: "176px", padding: "5px 10px" }}
           placeholder="Filter graph…"
           value={filter()}
           onInput={(e) => setFilter(e.currentTarget.value)}
         />
-        <span class="el-meta-pill">
-          {graphData().nodes.length} nodes · {graphData().links.length} links
-        </span>
       </div>
-      <canvas ref={canvas} style={{ width: "100%", height: "100%", display: "block", cursor: hovered() ? "pointer" : "grab" }} />
+      <div class="el-graph-controls">
+        <button class="el-mini-btn" title="Zoom in" onClick={() => applyZoom(1.22)}>
+          +
+        </button>
+        <button class="el-mini-btn" title="Zoom out" onClick={() => applyZoom(0.82)}>
+          −
+        </button>
+        <button class="el-mini-btn" title="Reset view" onClick={() => resetView()}>
+          Reset
+        </button>
+      </div>
+      <canvas
+        ref={canvas}
+        style={{ width: "100%", height: "100%", display: "block", cursor: hovered() ? "pointer" : "grab" }}
+      />
+      <div class="el-graph-stats">
+        {graphData().nodes.length} nodes · {graphData().links.length} links
+      </div>
     </div>
   );
 };
