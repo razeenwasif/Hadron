@@ -22,6 +22,7 @@ pub mod cli;
 pub mod commands;
 pub mod committed;
 pub mod cookies;
+pub mod biometrics;
 pub mod crdt;
 #[cfg(feature = "crsync")]
 pub mod crsync;
@@ -1867,6 +1868,9 @@ pub fn run(intent: cli::LaunchIntent) {
             vault::vault_list,
             vault::vault_for_host,
             vault::vault_reveal,
+            vault::vault_totp,
+            vault::vault_biometric_status,
+            vault::vault_set_biometrics,
             vault::vault_add,
             vault::vault_remove,
             vault::vault_import_proton,

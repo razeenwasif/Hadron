@@ -13,6 +13,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+pub mod totp;
 pub mod webauthn;
 
 #[derive(Debug, thiserror::Error)]
@@ -2610,5 +2611,42 @@ mod hostile_input {
         assert_eq!(ex.alg, webauthn::ALG_EDDSA);
         let ed_assertion = webauthn::sign_assertion(ex, 3, b"client-json-2").unwrap();
         assert!(!ed_assertion.signature.is_empty());
+    }
+
+    #[test]
+    fn encrypted_export_preserves_logins_and_passkeys() {
+        let mut src = Vault::new();
+        src.upsert(Credential {
+            id: "c1".into(),
+            name: "GitHub".into(),
+            urls: vec!["https://github.com".into()],
+            username: "octocat".into(),
+            password: "pw".into(),
+            totp: "JBSWY3DPEHPK3PXP".into(),
+            notes: String::new(),
+            created_ms: 1,
+        });
+        let (pk, _) = webauthn::create_passkey(
+            "github.com",
+            "GitHub",
+            "dXNlcg",
+            "octocat",
+            "Octocat",
+            webauthn::ALG_ES256,
+            b"{}",
+            1,
+        )
+        .unwrap();
+        src.upsert_passkey(pk.clone());
+
+        let blob = src.export_encrypted("backup-passphrase").unwrap();
+        let mut dst = Vault::new();
+        let counts = dst
+            .import_detailed(&blob, "hadron.fluxvault", Some("backup-passphrase"))
+            .unwrap();
+        assert_eq!(counts.logins, 1);
+        assert_eq!(counts.passkeys, 1);
+        assert_eq!(dst.passkeys[0].credential_id, pk.credential_id);
+        assert!(totp::generate_now(&dst.entries[0].totp).is_ok());
     }
 }

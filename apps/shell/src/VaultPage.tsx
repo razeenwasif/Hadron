@@ -19,7 +19,6 @@ import {
   axionOpen,
   axionStatus,
   axionSync,
-  axionTotp,
   vaultAdd,
   vaultDisableMasterPassword,
   vaultExport,
@@ -80,6 +79,12 @@ interface PasskeyAxionSyncReport {
   mirror_path: string | null;
 }
 
+interface VaultBiometricStatus {
+  available: boolean;
+  kind: string;
+  enabled: boolean;
+}
+
 function avatarColor(name: string): string {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
@@ -131,9 +136,32 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
   const [pkQuery, setPkQuery] = createSignal("");
   const [pkPassphrase, setPkPassphrase] = createSignal("");
   const [pkBusy, setPkBusy] = createSignal(false);
+  const [bio, setBio] = createSignal<VaultBiometricStatus | null>(null);
+  const [bioBusy, setBioBusy] = createSignal(false);
 
   const locked = () => !!status()?.locked;
   const protection = () => status()?.protection ?? "keychain";
+
+  // Live 1s countdown & rollover refresh for 2FA TOTP codes.
+  let totpTimer: ReturnType<typeof setInterval> | undefined;
+  createEffect(() => {
+    clearInterval(totpTimer);
+    const cur = selected();
+    const isDetail = pane() === "detail";
+    if (!isDetail || !cur?.has_totp || locked()) return;
+    totpTimer = setInterval(() => {
+      const t = totp();
+      if (!t) return;
+      if (t.remaining <= 1) {
+        void invoke<AxionTotp | null>("vault_totp", { id: cur.id })
+          .then((next) => setTotp(next))
+          .catch(() => {});
+      } else {
+        setTotp({ ...t, remaining: t.remaining - 1 });
+      }
+    }, 1000);
+  });
+  onCleanup(() => clearInterval(totpTimer));
 
   const refresh = () => {
     void vaultStatus()
@@ -151,6 +179,9 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
     void invoke<PasskeyTransferStatus>("passkey_transfer_status")
       .then(setPkStatus)
       .catch(() => {});
+    void invoke<VaultBiometricStatus>("vault_biometric_status")
+      .then(setBio)
+      .catch(() => setBio(null));
   };
   onMount(() => {
     titleInternalTab(VAULT_URL, "Passwords");
@@ -287,9 +318,13 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
     setShowPw(false);
     setPw(null);
     setTotp(null);
-    setPw(await vaultReveal(c.id).catch(() => null));
-    if (c.has_totp && axion()?.running) {
-      setTotp(await axionTotp(c.id).catch(() => null));
+    try {
+      setPw(await vaultReveal(c.id));
+    } catch (e) {
+      setMsg(String(e));
+    }
+    if (c.has_totp) {
+      setTotp(await invoke<AxionTotp | null>("vault_totp", { id: c.id }).catch(() => null));
     }
   };
   const syncAxion = async () => {
@@ -879,29 +914,32 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
                 >
                   Open macOS Passwords ↗
                 </button>
-                <button
-                  type="button"
-                  class="vault-btn"
-                  disabled={pkBusy() || passkeys().length === 0}
-                  onClick={() => void syncPasskeysToAxion()}
-                >
-                  Sync to Axion
-                </button>
+                <Show when={axion()?.installed || axion()?.running || pkStatus()?.axion_mirror_present}>
+                  <button
+                    type="button"
+                    class="vault-btn"
+                    disabled={pkBusy() || passkeys().length === 0}
+                    onClick={() => void syncPasskeysToAxion()}
+                  >
+                    Sync to Axion
+                  </button>
+                </Show>
               </div>
 
               <Show when={pkStatus()}>
                 {(st) => (
                   <p class="vault-hint">
-                    Watched folder: <code>{st().inbox_dir}</code> · Axion:{" "}
-                    {st().axion_running
-                      ? st().axion_locked
-                        ? "running (locked)"
-                        : st().axion_mirror_present
-                          ? "connected + sealed mirror active"
-                          : "connected"
-                      : st().axion_mirror_present
-                        ? "sealed mirror present (~/.axion/hadron-passkeys.enc)"
-                        : "offline"}
+                    Watched folder: <code>{st().inbox_dir}</code>
+                    <Show when={axion()?.installed || st().axion_running || st().axion_mirror_present}>
+                      {" · Axion: "}
+                      {st().axion_running
+                        ? st().axion_locked
+                          ? "running (locked)"
+                          : st().axion_mirror_present
+                            ? "connected + sealed mirror active"
+                            : "connected"
+                        : "sealed mirror present (~/.axion/hadron-passkeys.enc)"}
+                    </Show>
                   </p>
                 )}
               </Show>
@@ -1024,6 +1062,35 @@ const VaultPage: Component<{ onNavigate: (url: string) => void }> = (props) => {
                 . A master password (Argon2id) seals the vault even from your logged-in account and removes
                 the key from the keychain.
               </p>
+              <Show when={bio()?.available}>
+                <label class="vault-check" style={{ "margin-bottom": "12px" }}>
+                  <input
+                    type="checkbox"
+                    disabled={bioBusy()}
+                    checked={!!bio()?.enabled}
+                    onChange={async (e) => {
+                      const next = e.currentTarget.checked;
+                      setBioBusy(true);
+                      setMsg(null);
+                      try {
+                        await invoke("vault_set_biometrics", { enabled: next });
+                        refresh();
+                        setMsg(
+                          next
+                            ? "Touch ID enabled for passkeys & password reveals."
+                            : "Touch ID requirement disabled.",
+                        );
+                      } catch (err) {
+                        e.currentTarget.checked = !next;
+                        setMsg(String(err));
+                      } finally {
+                        setBioBusy(false);
+                      }
+                    }}
+                  />
+                  <span>Require Touch ID for passkeys &amp; password reveals</span>
+                </label>
+              </Show>
               <Show when={protection() === "password"}>
                 <label class="vault-field">
                   <span>Auto-lock when idle</span>

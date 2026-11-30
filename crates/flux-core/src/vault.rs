@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,7 @@ pub struct VaultState {
     /// Where the key lives, for status: "keychain" | "file" | "password" | "none".
     source: RwLock<&'static str>,
     autolock_min: AtomicU64,
+    require_biometrics: AtomicBool,
     last_activity: AtomicU64,
     /// Credentials the sentinel captured on submit, awaiting the user's
     /// "Save"/"Never" answer in the chrome bar (#61 follow-up), one per tab: a
@@ -178,6 +179,8 @@ struct Meta {
     protection: String, // "keychain" | "password"
     #[serde(default)]
     autolock_minutes: u64,
+    #[serde(default)]
+    require_biometrics: bool,
 }
 
 impl VaultState {
@@ -211,6 +214,7 @@ impl VaultState {
             }),
             source: RwLock::new(if password_mode { "password" } else { "loading" }),
             autolock_min: AtomicU64::new(meta.autolock_minutes),
+            require_biometrics: AtomicBool::new(meta.require_biometrics),
             last_activity: AtomicU64::new(now_ms()),
             pending_save: RwLock::new(HashMap::new()),
             asks: AskLimiter::default(),
@@ -385,6 +389,30 @@ impl VaultState {
     /// True if the local vault is currently locked (key not in memory).
     pub(crate) fn is_locked(&self) -> bool {
         self.open.read().is_none()
+    }
+
+    /// True if Touch ID / OS biometric confirmation is enabled for sensitive actions.
+    pub(crate) fn require_biometrics(&self) -> bool {
+        self.require_biometrics.load(Ordering::Relaxed)
+    }
+
+    /// Prompts native biometric confirmation (macOS Touch ID) when enabled and available.
+    pub(crate) fn gate_biometrics(&self, reason: &str) -> Result<(), String> {
+        if !self.require_biometrics() {
+            return Ok(());
+        }
+        if !crate::biometrics::status().available {
+            return Ok(());
+        }
+        crate::biometrics::authenticate(reason)
+    }
+
+    fn meta_snapshot(&self, protection: impl Into<String>) -> Meta {
+        Meta {
+            protection: protection.into(),
+            autolock_minutes: self.autolock_min.load(Ordering::Relaxed),
+            require_biometrics: self.require_biometrics.load(Ordering::Relaxed),
+        }
     }
 
     /// True if password protection is active (`keywrap.json` mode).
@@ -956,13 +984,7 @@ fn set_master_password(state: &VaultState, password: String) -> Result<(), Strin
     )
     .map_err(|e| e.to_string())?;
     set_owner_only(&wrap_path);
-    write_meta(
-        &state.dir,
-        &Meta {
-            protection: "password".into(),
-            autolock_minutes: state.autolock_min.load(Ordering::Relaxed),
-        },
-    )?;
+    write_meta(&state.dir, &state.meta_snapshot("password"))?;
     purge_key(&state.dir); // DK now recoverable only via the password
     *state.protection.write() = Protection::Password;
     *state.source.write() = "password";
@@ -997,13 +1019,7 @@ fn disable_master_password(state: &VaultState, password: String) -> Result<(), S
                 .into(),
         );
     }
-    if let Err(e) = write_meta(
-        &state.dir,
-        &Meta {
-            protection: "keychain".into(),
-            autolock_minutes: state.autolock_min.load(Ordering::Relaxed),
-        },
-    ) {
+    if let Err(e) = write_meta(&state.dir, &state.meta_snapshot("keychain")) {
         // Still password mode on disk: don't leave the data key at rest beside it.
         purge_key(&state.dir);
         return Err(e);
@@ -1024,13 +1040,41 @@ pub fn vault_set_autolock(state: State<'_, VaultState>, minutes: u64) -> Result<
     } else {
         "keychain"
     };
-    write_meta(
-        &state.dir,
-        &Meta {
-            protection: protection.into(),
-            autolock_minutes: minutes,
-        },
-    )
+    write_meta(&state.dir, &state.meta_snapshot(protection))
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct VaultBiometricStatus {
+    pub available: bool,
+    pub kind: &'static str,
+    pub enabled: bool,
+}
+
+#[tauri::command]
+pub fn vault_biometric_status(state: State<'_, VaultState>) -> VaultBiometricStatus {
+    let bio = crate::biometrics::status();
+    VaultBiometricStatus {
+        available: bio.available,
+        kind: bio.kind,
+        enabled: state.require_biometrics(),
+    }
+}
+
+#[tauri::command]
+pub async fn vault_set_biometrics(app: AppHandle, enabled: bool) -> Result<(), String> {
+    off_main(app, move |state| {
+        if enabled {
+            crate::biometrics::authenticate("Enable Touch ID protection for Hadron Vault")?;
+        }
+        state.require_biometrics.store(enabled, Ordering::Relaxed);
+        let protection = if *state.protection.read() == Protection::Password {
+            "password"
+        } else {
+            "keychain"
+        };
+        write_meta(&state.dir, &state.meta_snapshot(protection))
+    })
+    .await
 }
 
 fn axion_only(state: &VaultState) -> bool {
@@ -1114,21 +1158,60 @@ pub fn vault_for_host(
 }
 
 #[tauri::command]
-pub fn vault_reveal(state: State<'_, VaultState>, id: String) -> Result<Option<String>, String> {
-    if axion_only(&state) {
-        require_axion_unlocked()?;
-        return Ok(crate::axion::reveal(&id).map(|r| r.password.to_string()));
-    }
-    let local = state.read_open(|v| {
-        v.entries
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.password.clone())
-    })?;
-    if local.is_some() {
-        return Ok(local);
-    }
-    Ok(crate::axion::reveal(&id).map(|r| r.password.to_string()))
+pub async fn vault_reveal(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    off_main(app, move |state| {
+        state.gate_biometrics("Reveal saved password in Hadron Vault")?;
+        if axion_only(state) {
+            require_axion_unlocked()?;
+            return Ok(crate::axion::reveal(&id).map(|r| r.password.to_string()));
+        }
+        let local = state.read_open(|v| {
+            v.entries
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.password.clone())
+        })?;
+        if local.is_some() {
+            return Ok(local);
+        }
+        Ok(crate::axion::reveal(&id).map(|r| r.password.to_string()))
+    })
+    .await
+}
+
+/// Generate a live RFC 6238 TOTP 2FA code directly from the built-in vault
+/// (works standalone without Axion.app; falls back to Axion daemon if only stored there).
+#[tauri::command]
+pub async fn vault_totp(
+    app: AppHandle,
+    id: String,
+) -> Result<Option<crate::axion::AxionTotp>, String> {
+    off_main(app, move |state| {
+        if !state.is_locked() {
+            if let Ok(Some(spec)) = state.probe_open(|v| {
+                v.entries
+                    .iter()
+                    .find(|c| c.id == id && !c.totp.trim().is_empty())
+                    .map(|c| c.totp.clone())
+            }) {
+                if let Ok(code) = flux_vault::totp::generate_now(&spec) {
+                    return Ok(Some(crate::axion::AxionTotp {
+                        code: code.code,
+                        period: code.period,
+                        remaining: code.remaining,
+                    }));
+                }
+            }
+        }
+        Ok(crate::axion::reveal(&id).and_then(|data| {
+            data.totp_code.map(|t| crate::axion::AxionTotp {
+                code: t.code,
+                period: t.period as u32,
+                remaining: t.remaining as u32,
+            })
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2381,6 +2464,7 @@ mod activity_tests {
             protection: RwLock::new(Protection::Password),
             source: RwLock::new("password"),
             autolock_min: AtomicU64::new(10),
+            require_biometrics: AtomicBool::new(false),
             last_activity: AtomicU64::new(u64::MAX), // a value `touch` never writes
             pending_save: RwLock::new(HashMap::new()),
             asks: AskLimiter::default(),
@@ -2429,6 +2513,7 @@ mod prompt_tests {
             protection: RwLock::new(Protection::Password),
             source: RwLock::new("password"),
             autolock_min: AtomicU64::new(10),
+            require_biometrics: AtomicBool::new(false),
             last_activity: AtomicU64::new(0),
             pending_save: RwLock::new(HashMap::new()),
             asks: AskLimiter::default(),

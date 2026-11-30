@@ -583,6 +583,21 @@ pub async fn passkey_respond(
             CeremonyOutcome::Create(PasskeyCreateResult::cancelled("cancelled by user"))
         }
         (CeremonyKind::Get, "approve") => {
+            if vault.require_biometrics() {
+                let app_bio = app.clone();
+                let rp_label = pending.rp_id.clone();
+                let bio_res = tokio::task::spawn_blocking(move || {
+                    app_bio
+                        .state::<VaultState>()
+                        .gate_biometrics(&format!("Sign in to {rp_label} with Hadron passkey"))
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                if let Err(e) = bio_res {
+                    broker.insert_ceremony(request_id.clone(), pending);
+                    return Err(e);
+                }
+            }
             let chosen_id = match passkey_id.filter(|s| !s.trim().is_empty()) {
                 Some(id) => id,
                 None => {
@@ -630,6 +645,21 @@ pub async fn passkey_respond(
             }
         }
         (CeremonyKind::Create, "approve") => {
+            if vault.require_biometrics() {
+                let app_bio = app.clone();
+                let rp_label = pending.rp_id.clone();
+                let bio_res = tokio::task::spawn_blocking(move || {
+                    app_bio
+                        .state::<VaultState>()
+                        .gate_biometrics(&format!("Save new Hadron passkey for {rp_label}"))
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                if let Err(e) = bio_res {
+                    broker.insert_ceremony(request_id.clone(), pending);
+                    return Err(e);
+                }
+            }
             match vault.create_and_store_passkey(
                 &pending.rp_id,
                 &pending.rp_name,

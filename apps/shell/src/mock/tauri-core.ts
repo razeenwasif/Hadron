@@ -1819,7 +1819,12 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         device_name: "Preview",
       } as T);
     case "axion_totp":
+    case "vault_totp":
       return Promise.resolve({ code: "482910", period: 30, remaining: 24 } as T);
+    case "vault_biometric_status":
+      return Promise.resolve({ available: false, kind: "none", enabled: false } as T);
+    case "vault_set_biometrics":
+      return Promise.resolve(undefined as T);
     case "axion_open":
       return Promise.resolve(undefined as T);
     case "axion_sync":

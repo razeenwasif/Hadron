@@ -27,6 +27,8 @@ zeroize = "1"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "pem"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "pkcs8"] }
 sha2 = "0.10"
+hmac = "0.12"
+sha1 = "0.10"
 base64 = "0.22"
 # Proton Pass export formats: CSV, and ZIP (JSON/CSV inside). PGP-encrypted
 # exports are decrypted with `pgp` (pure-rust) given the passphrase.
