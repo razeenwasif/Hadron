@@ -168,53 +168,70 @@
       return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
     };
     const vs = compile(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}");
+    // A ringless gas giant rising under the headline, drawn as warm ordered-dither dots like Hadron's own
+    // home screen: lit from above and behind (the light leans toward the cursor), bands drifting, a thin
+    // atmosphere and a few dither stars. Everything is in canvas pixels, y measured from the top.
     const fs = compile(
       gl.FRAGMENT_SHADER,
       `precision highp float;
-uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;
+uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;uniform float uLimb;uniform float uRad;uniform float uCell;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
   return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y);}
-float fbm(vec2 p){float v=0.,a=.52;mat2 r=mat2(.84,.54,-.54,.84);
-  for(int i=0;i<4;i++){v+=a*n(p);p=r*p*2.04+vec2(1.7,9.2);a*=.5;}return v;}
-float ign(vec2 f){return fract(52.9829189*fract(dot(f,vec2(.06711056,.00583715))));}
+float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<3;i++){v+=a*n(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
+float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
+float b4(vec2 a){return b2(.5*a)*.25+b2(a);}
+float b8(vec2 a){return b4(.5*a)*.25+b2(a);}
 void main(){
-  vec2 uv=gl_FragCoord.xy/max(uRes,vec2(1.));
-  float asp=uRes.x/max(uRes.y,1.);
-  vec2 p=vec2((uv.x-.5)*asp,uv.y);
-  vec2 m=(uMouse-.5)*vec2(.22,.10);
-  float t=uTime*.13;
-  vec2 w=vec2(p.x*.92,uv.y*2.3)-m*.55+vec2(t*.26,-t*.16);
-  vec2 q=vec2(fbm(w),fbm(w+vec2(4.3,1.9)+t*.15));
-  float silk=fbm(w+1.8*q+vec2(-t*.14,t*.1));
-  float rib=fbm(w*1.35-1.2*q+vec2(2.7,-t*.22));
-  float arch=-.05*p.x*p.x+m.y*.035;
-  float bm=smoothstep(.62,0.,uv.y-arch);
-  float band=pow(clamp(1.-(uv.y-arch)/.58,0.,1.),1.85);
-  float cur=bm*(.48+.62*silk)*band;
-  vec2 oA=vec2(-.36*asp+m.x*.7+sin(t*.7)*.09,.04+rib*.05);
-  vec2 oB=vec2(.34*asp-m.x*.6+cos(t*.6)*.10,.05+silk*.05);
-  vec2 oC=vec2(m.x*.4,.11+sin(t*.48)*.025);
-  float gA=exp(-dot(p-oA,p-oA)*(2.4-silk*.5))*bm;
-  float gB=exp(-dot(p-oB,p-oB)*(2.5-rib*.45))*bm;
-  float gC=exp(-dot(p-oC,p-oC)*2.25)*bm;
-  vec3 cA=vec3(.70,.22,.05),cB=vec3(.86,.38,.10),cC=vec3(1.,.62,.30);
-  vec3 plume=cA*(cur*.85+gA*.58)+cB*(gB*.62+band*pow(rib,1.3)*.54)+cC*(gC*.34+smoothstep(.45,.92,silk*cur)*.48);
-  float limbY=.075+.022*cos(p.x*1.1)+(silk-.5)*.01;
-  float limb=exp(-abs(uv.y-limbY)*210.)*smoothstep(1.25,.15,abs(p.x))*bm;
-  plume+=mix(cB,cC,.55)*limb*.22;
-  vec2 sc=floor(uv*vec2(84.,52.)+vec2(uTime*.03,0.));
-  vec2 sl=fract(uv*vec2(84.,52.)+vec2(uTime*.03,0.))-.5;
-  float ss=h(sc);
-  float sm=step(.989,ss)*smoothstep(.42,.9,uv.y);
-  float tw=.5+.5*sin(uTime*(.8+ss*1.8)+ss*40.);
-  plume+=mix(vec3(1.,.9,.8),cC,.45)*smoothstep(.24,.03,length(sl))*sm*tw*.12;
-  vec3 col=plume*.9;
-  float sv=smoothstep(1.5,.34,length((uv-vec2(.5,.14))*vec2(asp*.72,1.05)));
-  col*=mix(.25,1.,sv);
-  col*=smoothstep(0.,.08,uv.y);
-  col=col/(1.+col*.32);
-  col+=(ign(gl_FragCoord.xy)-.5)/255.;
+  vec2 fr=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
+  vec2 cell=floor(fr/uCell);
+  vec2 cc=(cell+.5)*uCell;
+  vec2 m=uMouse-.5;
+  vec2 C=vec2(uRes.x*.5+m.x*uRes.x*.03,uLimb+uRad);
+  vec3 L=normalize(vec3(m.x*1.3+.12,.92,-.34));
+  vec3 cLo=vec3(.62,.2,.05),cMid=vec3(.96,.45,.18),cHi=vec3(1.,.8,.6);
+  float v=0.,soft=0.;vec3 tint=cMid;
+  vec2 d=(cc-C)/uRad;float r=length(d);
+  if(r<1.){
+    vec3 N=vec3(d.x,-d.y,sqrt(1.-r*r));
+    float lit=max(dot(N,L),0.);
+    float ct=cos(1.05),st=sin(1.05);
+    vec3 P=vec3(N.x,N.y*ct-N.z*st,N.y*st+N.z*ct);
+    float lat=P.y,lon=atan(P.x,P.z)+uTime*.012;
+    float sw=fbm(vec2(lon*4.,lat*7.)+vec2(uTime*.03,0.));
+    float bands=.5+.5*sin(lat*34.+sw*3.4);
+    float storm=fbm(vec2(lon*9.-uTime*.05,lat*26.));
+    float alb=.22+.62*smoothstep(.25,.85,bands)+.35*(storm-.45);
+    v=lit*alb*1.3+pow(1.-N.z,6.)*lit*.55;
+    tint=mix(cLo,mix(cMid,cHi,smoothstep(.5,.95,bands)),smoothstep(.0,.5,v));
+  }else{
+    float alt=(r-1.)*uRad;
+    vec2 dn=d/r;
+    float f=max(dot(vec3(dn.x,-dn.y,0.),L)+.2,0.);
+    float atm=exp(-alt/(uCell*4.5))*f;
+    v=atm*.9;
+    tint=mix(cMid,cHi,clamp(atm*1.2,0.,1.));
+    float s=h(cell+17.);
+    float tw=.55+.45*sin(uTime*(.5+s*1.6)+s*60.);
+    float sky=smoothstep(uCell*10.,uCell*40.,alt)*mix(.35,1.,smoothstep(.12,.42,abs(fr.x/uRes.x-.5)));
+    if(s>.9968){v=max(v,tw*(.3+.5*fract(s*977.))*sky);tint=mix(tint,cHi,.5);}
+  }
+  vec2 pd=(fr-C)/uRad;float pr=length(pd);
+  if(pr>=1.){
+    vec2 pn=pd/pr;
+    float pf=max(dot(vec3(pn.x,-pn.y,0.),L)+.2,0.);
+    float pa=(pr-1.)*uRad;
+    soft=exp(-pa/(uRad*.05))*pf*.22+exp(-pa/1.6)*pf*.55;
+  }else{
+    vec3 Np=vec3(pd.x,-pd.y,sqrt(1.-pr*pr));
+    soft=max(dot(Np,L),0.)*.06;
+  }
+  float on=step(b8(cell)+.02,v);
+  vec2 lp=(fr-cc)/uCell;
+  float dotm=smoothstep(.4,.28,length(lp));
+  vec3 col=tint*on*dotm*(.55+.45*clamp(v,0.,1.));
+  col+=vec3(.95,.42,.15)*soft;
+  col=col/(1.+col*.25);
   gl_FragColor=vec4(clamp(col,0.,1.),1.);
 }`,
     );
@@ -235,6 +252,9 @@ void main(){
     const uRes = gl.getUniformLocation(prog, "uRes");
     const uMouse = gl.getUniformLocation(prog, "uMouse");
     const uTime = gl.getUniformLocation(prog, "uTime");
+    const uLimb = gl.getUniformLocation(prog, "uLimb");
+    const uRad = gl.getUniformLocation(prog, "uRad");
+    const uCell = gl.getUniformLocation(prog, "uCell");
 
     let tx = 0.5,
       ty = 0.5,
@@ -245,8 +265,36 @@ void main(){
       raf = 0,
       visible = true;
 
+    // Where the planet's rim sits: in the gap between the meta strip and the showcase, but always inside
+    // the first screen. The canvas only reaches a little past the rim; the showcase covers the rest.
+    const hero = canvas.parentElement;
+    const meta = $(".hd-meta-strip", hero);
+    const show = $(".hd-showcase-wrap", hero);
+    const topIn = (el) => {
+      let y = 0;
+      for (let e = el; e && e !== hero; e = e.offsetParent) y += e.offsetTop;
+      return y;
+    };
+    let dpr = 1,
+      lastW = -1,
+      vh = 0,
+      limb = 0,
+      rad = 0,
+      cell = 5;
     const resize = () => {
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const vw = hero.clientWidth;
+      // phones change innerHeight as the URL bar hides; only re-read it when the width changes
+      if (vw !== lastW) {
+        lastW = vw;
+        vh = window.innerHeight;
+      }
+      const mb = meta ? topIn(meta) + meta.offsetHeight : vh * 0.8;
+      const sb = show ? topIn(show) : mb + 120;
+      limb = Math.min(mb + (sb - mb) * 0.55, vh - 64);
+      canvas.style.height = `${Math.round(limb + Math.max(460, vh * 0.55))}px`;
+      rad = Math.max(vw * 1.15, 980);
+      cell = vw < 600 ? 4 : 5;
       const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -254,6 +302,7 @@ void main(){
         canvas.height = h;
       }
       gl.viewport(0, 0, canvas.width, canvas.height);
+      if (!raf) raf = requestAnimationFrame(frame);
     };
 
     const frame = (now) => {
@@ -268,7 +317,10 @@ void main(){
       cy += (ty - cy) * Math.min(1, dt * 4);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform2f(uMouse, cx, 1 - cy);
-      gl.uniform1f(uTime, time);
+      gl.uniform1f(uTime, time + 40);
+      gl.uniform1f(uLimb, limb * dpr);
+      gl.uniform1f(uRad, rad * dpr);
+      gl.uniform1f(uCell, Math.round(cell * dpr));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       canvas.classList.add("is-ready");
       raf = reduced ? 0 : requestAnimationFrame(frame);
@@ -299,9 +351,399 @@ void main(){
       e.preventDefault();
       visible = false;
     });
-    raf = requestAnimationFrame(frame);
+    if (!raf) raf = requestAnimationFrame(frame);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+    window.addEventListener("load", resize);
   };
   initAurora($("#hdAurora"));
+
+  // ── Live feature cards ───────────────────────────────────────────────────
+  // Each mock plays a short loop while it is on screen and stops when it leaves. With reduced motion (or no
+  // IntersectionObserver) nothing runs and the static markup stays as written.
+  const STOP = {};
+  const live = (el, run) => {
+    if (!el || reduced || !("IntersectionObserver" in window)) return;
+    let gen = 0,
+      on = false;
+    const start = async () => {
+      const my = ++gen;
+      const wait = (ms) =>
+        new Promise((res, rej) => setTimeout(() => (my === gen && on ? res() : rej(STOP)), ms));
+      el.classList.add("is-live");
+      try {
+        for (;;) await run(wait);
+      } catch (e) {
+        if (e !== STOP) console.error(e);
+      }
+    };
+    new IntersectionObserver(
+      (entries) => {
+        const vis = entries[entries.length - 1].isIntersecting;
+        if (vis && !on) {
+          on = true;
+          start();
+        } else if (!vis && on) {
+          on = false;
+          gen++;
+        }
+      },
+      { threshold: 0.3 },
+    ).observe(el);
+  };
+  const jitter = (a, b) => a + Math.random() * (b - a);
+  const el = (tag, cls, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  };
+  const typeInto = async (node, text, wait, lo = 45, hi = 95) => {
+    for (const ch of text) {
+      node.textContent += ch;
+      await wait(jitter(lo, hi));
+    }
+  };
+
+  // Tachyon: the crate's real test run.
+  live($('[data-live="term"]'), async (wait) => {
+    const term = $('[data-live="term"]');
+    const tests = [
+      "lists_and_sorts_entries_preserving_dirs_first",
+      "fuzzy_search_finds_nested_files_with_positions",
+      "parses_git_porcelain_v2_and_subdir_status",
+      "storage_lens_flags_heavy_caches_and_sorts_largest_first",
+      "preview_detects_markdown_code_and_zero_copy_tensors",
+      "preview_mkdir_rename_undo_and_archive_roundtrip",
+      "copy_items_deduplicates_when_pasting_into_same_directory",
+      "move_items_rejects_self_or_descendant_drop",
+      "converts_images_in_parallel_and_resizes",
+      "converts_structured_data_csv_json_toml_yaml_md_html",
+      "smart_shrink_and_archive_compression_reduce_size",
+    ];
+    const line = (html) => {
+      const p = el("p", "is-new", html);
+      term.append(p);
+      while (term.scrollHeight > term.clientHeight + 2 && term.children.length > 1) term.firstElementChild.remove();
+      return p;
+    };
+    const prompt = () => {
+      const p = line('<b>~/hadron</b> <u>main</u> ❯ <span class="cmd"></span><span class="hd-cur"></span>');
+      return $(".cmd", p);
+    };
+    term.textContent = "";
+    const cmd = prompt();
+    await wait(700);
+    await typeInto(cmd, "cargo test -p flux-neutron", wait);
+    await wait(380);
+    $(".hd-cur", term).remove();
+    line("running 11 tests");
+    await wait(320);
+    for (const t of tests) {
+      line(`<span class="ok">test</span><span class="nm">${t}</span><span>... <span class="ok">ok</span></span>`).classList.add("t");
+      await wait(jitter(110, 260));
+    }
+    await wait(200);
+    line('test result: <span class="ok">ok</span>. 11 passed; 0 failed; 0 ignored');
+    await wait(260);
+    prompt();
+    await wait(3600);
+  });
+
+  // Neutron: walk the selection down the list, then let the Storage Lens measure.
+  {
+    const viz = $('[data-live="files"]');
+    live(viz, async (wait) => {
+      const rows = $$(".hd-file", viz);
+      const bars = $$(".hd-bar i", viz);
+      const sizes = $$(".hd-lens-row span:last-child", viz);
+      const finals = sizes.map((s) => s.dataset.v || (s.dataset.v = s.textContent));
+      bars.forEach((b) => {
+        b.style.transition = "none";
+        b.style.transform = "scaleX(0)";
+      });
+      sizes.forEach((s) => (s.textContent = "—"));
+      rows.forEach((r, k) => r.classList.toggle("is-sel", k === 0));
+      await wait(500);
+      void viz.offsetWidth;
+      for (let k = 0; k < bars.length; k++) {
+        bars[k].style.transition = "transform 1.3s cubic-bezier(.16,1,.3,1)";
+        bars[k].style.transform = "none";
+        const [num, unit] = finals[k].split(" ");
+        const target = parseFloat(num);
+        const dec = num.includes(".") ? 1 : 0;
+        for (let f = 1; f <= 12; f++) {
+          const e = 1 - Math.pow(1 - f / 12, 3);
+          sizes[k].textContent = `${(target * e).toFixed(dec)} ${unit}`;
+          await wait(45);
+        }
+      }
+      for (const i of [1, 2, 1, 0]) {
+        await wait(1100);
+        rows.forEach((r, k) => r.classList.toggle("is-sel", k === i));
+      }
+      await wait(1600);
+    });
+  }
+
+  // Trail: visits arrive, dwell time counts, the note gets saved.
+  {
+    const trail = $('[data-live="trail"]');
+    live(trail, async (wait) => {
+      const ps = $$("p", trail);
+      const spec = ps.map((p) => {
+        const sp = $("span", p);
+        if (!p.dataset.on) {
+          p.dataset.on = p.classList.contains("is-on") ? "1" : "";
+          p.dataset.v = sp.textContent;
+        }
+        return { p, sp, on: !!p.dataset.on, v: p.dataset.v };
+      });
+      ps.forEach((p) => p.classList.remove("is-shown", "is-on", "is-flash"));
+      await wait(500);
+      for (const { p, sp, on, v } of spec) {
+        const mins = parseInt(v, 10);
+        p.classList.add("is-shown");
+        if (Number.isNaN(mins)) {
+          sp.textContent = "saving…";
+          p.classList.add("is-on");
+          await wait(700);
+          sp.textContent = v;
+          p.classList.add("is-flash");
+        } else {
+          if (on) p.classList.add("is-on");
+          for (let m = 0; m <= mins; m++) {
+            sp.textContent = `${m}m`;
+            await wait(on ? 170 : 120);
+          }
+        }
+        await wait(380);
+      }
+      await wait(3000);
+      ps.forEach((p) => p.classList.remove("is-shown"));
+      await wait(500);
+    });
+  }
+
+  // Shields: requests get blocked as the page loads.
+  {
+    const viz = $('[data-live="shield"]');
+    live(viz, async (wait) => {
+      const num = $(".hd-shield strong", viz).firstChild;
+      const feed = $(".hd-shield-feed", viz);
+      const chips = $$(".hd-chips span", viz);
+      const hits = [
+        ["doubleclick.net", "ad"],
+        ["google-analytics.com", "tr"],
+        ["connect.facebook.net", "tr"],
+        ["googlesyndication.com", "ad"],
+        ["hotjar.com", "tr"],
+        ["segment.io", "tr"],
+        ["stats.example.com", "cname"],
+        ["amazon-adsystem.com", "ad"],
+        ["bat.bing.com", "tr"],
+        ["clarity.ms", "tr"],
+        ["criteo.com", "ad"],
+        ["mixpanel.com", "tr"],
+        ["scorecardresearch.com", "tr"],
+        ["taboola.com", "ad"],
+        ["snap.licdn.com", "tr"],
+        ["adservice.google.com", "ad"],
+        ["heapanalytics.com", "tr"],
+      ];
+      let tr = 0,
+        ad = 0;
+      num.nodeValue = "0";
+      feed.textContent = "";
+      chips[0].textContent = "trackers 0";
+      chips[1].textContent = "ads 0";
+      chips[2].classList.remove("is-hot");
+      await wait(700);
+      for (let i = 0; i < hits.length; i++) {
+        const [host, kind] = hits[i];
+        if (kind === "ad") ad++;
+        else tr++;
+        num.nodeValue = String(i + 1);
+        feed.textContent = `✕ ${host}`;
+        feed.classList.remove("is-tick");
+        void feed.offsetWidth;
+        feed.classList.add("is-tick");
+        chips[0].textContent = `trackers ${tr}`;
+        chips[1].textContent = `ads ${ad}`;
+        chips[0].classList.toggle("is-hot", kind !== "ad");
+        chips[1].classList.toggle("is-hot", kind === "ad");
+        chips[2].classList.toggle("is-hot", kind === "cname");
+        await wait(kind === "cname" ? 900 : jitter(160, 380));
+      }
+      chips[1].classList.remove("is-hot");
+      chips[0].classList.add("is-hot");
+      await wait(3400);
+    });
+  }
+
+  // AI: the answer streams in and each citation lights its source.
+  {
+    const viz = $('[data-live="ai"]');
+    live(viz, async (wait) => {
+      const ans = $(".hd-answer", viz);
+      const [srcs, models] = $$(".hd-chips", viz);
+      const src = $$("span", srcs);
+      const mods = $$("span", models);
+      const parts = ans.dataset.parts
+        ? JSON.parse(ans.dataset.parts)
+        : JSON.parse((ans.dataset.parts = JSON.stringify(ans.innerHTML.split(/<sup>\d<\/sup>/).filter(Boolean))));
+      const mi = (Number(viz.dataset.m || 0) + 1) % mods.length;
+      viz.dataset.m = String(mi);
+      mods.forEach((m, k) => m.classList.toggle("is-hot", k === mi));
+      src.forEach((s) => s.classList.remove("is-hot"));
+      ans.textContent = "";
+      const cur = el("span", "hd-cur");
+      ans.append(cur);
+      await wait(600);
+      for (let k = 0; k < parts.length; k++) {
+        const t = document.createTextNode(k ? " " : "");
+        ans.insertBefore(t, cur);
+        for (const w of parts[k].trim().split(" ")) {
+          t.nodeValue += (t.nodeValue && !t.nodeValue.endsWith(" ") ? " " : "") + w;
+          await wait(jitter(55, 120));
+        }
+        const sup = el("sup", "is-new", String(k + 1));
+        ans.insertBefore(sup, cur);
+        src.forEach((s, j) => s.classList.toggle("is-hot", j === k));
+        await wait(650);
+      }
+      cur.remove();
+      src.forEach((s) => s.classList.add("is-hot"));
+      await wait(3600);
+    });
+  }
+
+  // Quick search: type, filter, arrow down, switch.
+  {
+    const pal = $('[data-live="palette"]');
+    live(pal, async (wait) => {
+      const input = $(".hd-palette-in", pal);
+      let q = $(".q", input);
+      if (!q) {
+        [...input.childNodes].forEach((n) => n.nodeType === 3 && n.remove());
+        q = el("span", "q");
+        input.append(q, el("span", "hd-cur"));
+        pal.style.minHeight = `${pal.offsetHeight}px`;
+      }
+      const rows = $$(".hd-pal-row", pal);
+      const show = () => {
+        const s = q.textContent.toLowerCase();
+        const vis = rows.filter((r) => r.dataset.k.includes(s));
+        rows.forEach((r) => r.classList.toggle("is-out", !vis.includes(r)));
+        return vis;
+      };
+      const select = (r) => rows.forEach((x) => x.classList.toggle("is-sel", x === r));
+      const go = async (r) => {
+        r.classList.add("is-go");
+        await wait(650);
+        r.classList.remove("is-go");
+      };
+      const typeQ = async (text) => {
+        for (const ch of text) {
+          q.textContent += ch;
+          select(show()[0]);
+          await wait(jitter(90, 160));
+        }
+      };
+      const clear = async () => {
+        while (q.textContent) {
+          q.textContent = q.textContent.slice(0, -1);
+          show();
+          await wait(45);
+        }
+        select(rows[0]);
+      };
+      q.textContent = "";
+      show();
+      select(rows[0]);
+      await wait(1100);
+      await typeQ("rust");
+      await wait(700);
+      select(show()[1]);
+      await wait(700);
+      await go(show()[1]);
+      await wait(500);
+      await clear();
+      await wait(800);
+      await typeQ("mail");
+      await wait(700);
+      await go(show()[0]);
+      await wait(900);
+      await clear();
+      await wait(1200);
+    });
+  }
+
+  // Spaces: switch spaces; each keeps its own tabs and sign-in.
+  {
+    const viz = $('[data-live="spaces"]');
+    live(viz, async (wait) => {
+      const [seg, auth] = $$(".hd-seg", viz);
+      const opts = $$("span", seg);
+      const ins = $$("span", auth);
+      const tabs = $(".hd-space-tabs", viz);
+      let pill = $(".hd-seg-pill", seg);
+      if (!pill) {
+        pill = el("i", "hd-seg-pill");
+        seg.prepend(pill);
+      }
+      const spaces = [
+        { tabs: ["Inbox", "YouTube", "Photos"], signed: 0 },
+        { tabs: ["GitLab", "Calendar", "Docs"], signed: 0 },
+        { tabs: ["arXiv", "Scholar", "Wikipedia"], signed: 1 },
+      ];
+      for (let i = 0; i < spaces.length; i++) {
+        opts.forEach((o, k) => o.classList.toggle("is-on", k === i));
+        pill.style.width = `${opts[i].offsetWidth}px`;
+        pill.style.transform = `translateX(${opts[i].offsetLeft - 4}px)`;
+        ins.forEach((o, k) => o.classList.toggle("is-on-w", k === spaces[i].signed));
+        tabs.classList.add("is-swap");
+        await wait(220);
+        tabs.innerHTML = spaces[i].tabs.map((t) => `<span>${t}</span>`).join("");
+        tabs.classList.remove("is-swap");
+        await wait(2000);
+      }
+    });
+  }
+
+  // Vault: fill from the bar, then the password lands dot by dot.
+  {
+    const viz = $('[data-live="vault"]');
+    live(viz, async (wait) => {
+      const [top, bottom] = $$(".hd-chips", viz);
+      const [fill, acct, pass] = $$("span", top);
+      const feats = $$("span", bottom);
+      fill.classList.remove("is-press");
+      acct.classList.remove("is-hot");
+      pass.textContent = "password";
+      pass.classList.add("is-empty");
+      feats.forEach((f) => f.classList.remove("is-hot"));
+      await wait(1000);
+      fill.classList.add("is-press");
+      await wait(420);
+      fill.classList.remove("is-press");
+      acct.classList.add("is-hot");
+      await wait(380);
+      pass.classList.remove("is-empty");
+      pass.textContent = "";
+      for (let i = 0; i < 10; i++) {
+        pass.textContent += "•";
+        await wait(38);
+      }
+      await wait(200);
+      pass.textContent += " ✓";
+      for (const f of feats) {
+        f.classList.add("is-hot");
+        await wait(500);
+        f.classList.remove("is-hot");
+      }
+      await wait(1600);
+    });
+  }
 
   // ── Showcase tabs + lightbox ─────────────────────────────────────────────
   const shots = [
