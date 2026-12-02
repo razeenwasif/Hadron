@@ -1836,6 +1836,66 @@ main {
   margin-top: auto;
 }
 
+.hd-claim-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.hd-claim-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hd-claim-row input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  background: rgba(0, 0, 0, 0.04);
+  color: #000;
+  font: inherit;
+  font-size: 14px;
+}
+
+.hd-claim-row input::placeholder {
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.hd-claim-row .hd-btn {
+  margin-top: 0;
+}
+
+.hd-claim-status:empty {
+  display: none;
+}
+
+.hd-claim-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: rgba(0, 0, 0, 0.78) !important;
+}
+
+.hd-claim-status.is-error {
+  color: #b91c1c !important;
+}
+
+.hd-claim-token {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hd-plan.is-featured .hd-claim-token .hd-btn-secondary {
+  background: rgba(0, 0, 0, 0.08);
+  color: #000;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+}
+
 .hd-plan.is-featured .hd-btn-primary {
   background: #000;
   color: #fff;

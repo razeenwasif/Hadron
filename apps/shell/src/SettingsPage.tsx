@@ -2280,7 +2280,7 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
               license().is_admin
                 ? `Admin · ${license().account_email ?? "owner"} (all Hadron+ features unlocked)`
                 : license().active
-                  ? `${license().tier} · ${license().subject ?? "active"}${license().in_grace ? " (offline grace)" : ""}`
+                  ? `${license().tier === "launch-year" ? "Free Year Pass" : license().tier} · ${license().subject ?? "active"}${license().expires_at ? ` · ends ${new Date(license().expires_at! * 1000).toLocaleDateString()}` : ""}${license().in_grace ? " (offline grace)" : ""}`
                   : "Hadron Core (Free · Open Source)"
             }
           >
@@ -2297,8 +2297,19 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
                     : undefined
                 }
               >
-                {license().is_admin ? "Admin" : license().active ? "Hadron+" : "Core"}
+                {license().is_admin
+                  ? "Admin"
+                  : license().active
+                    ? license().tier === "launch-year"
+                      ? "Free Year"
+                      : "Hadron+"
+                    : "Core"}
               </span>
+              <Show when={!license().active}>
+                <button class="set-link-btn" onClick={() => props.onNavigate(PRICING_URL)}>
+                  Claim 1 Year Free
+                </button>
+              </Show>
               <button class="set-link-btn" onClick={() => props.onNavigate(PRICING_URL)}>
                 Plans &amp; Pricing
               </button>
@@ -2317,17 +2328,19 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
                 >
                   Refresh
                 </button>
-                <button
-                  class="set-link-btn"
-                  onClick={() => {
-                    setLicMsg("");
-                    void invoke<string>("license_billing_portal")
-                      .then((url) => props.onNavigate(url))
-                      .catch((e) => setLicMsg(String(e)));
-                  }}
-                >
-                  Manage billing
-                </button>
+                <Show when={license().tier !== "launch-year"}>
+                  <button
+                    class="set-link-btn"
+                    onClick={() => {
+                      setLicMsg("");
+                      void invoke<string>("license_billing_portal")
+                        .then((url) => props.onNavigate(url))
+                        .catch((e) => setLicMsg(String(e)));
+                    }}
+                  >
+                    Manage billing
+                  </button>
+                </Show>
                 <button
                   class="set-link-btn"
                   onClick={() => {

@@ -15,6 +15,9 @@ test("scanText catches personal paths, hostnames, IPs, certs, and private keys",
     ["ip.md", "fetch('http://100.97.247.34/')", "tailscale-ip"],
     ["cert.log", "teamID='C63K728GC6'", "apple-cert-id"],
     ["key.pem", "-----BEGIN OPENSSH PRIVATE KEY-----", "private-key-block"],
+    ["stripe-sk.ts", 'const k = "sk_live_abcdefghijklmnop1234";', "stripe-api-key"],
+    ["stripe-rk.ts", 'const r = "rk_test_abcdefghijklmnop1234";', "stripe-api-key"],
+    ["stripe-wh.env", "STRIPE_WEBHOOK_SECRET=whsec_abcdefghijklmnop1234", "stripe-webhook-secret"],
   ];
 
   for (const [file, text, rule] of samples) {
@@ -32,6 +35,7 @@ test("scanText allows generic fixtures and public GitHub repository URLs", () =>
     'const work = "/Users/you/Github/Hadron";',
     'const remote = "remote://workstation/Users/you/Research";',
     'const cgnat = "http://100.64.0.42/test";',
+    'const docExample = "rk_test_... and whsec_... and price_...";',
     'repository = "https://github.com/razeenwasif/Hadron"',
   ].join("\n");
   assert.deepEqual(scanText("safe.ts", safe), []);

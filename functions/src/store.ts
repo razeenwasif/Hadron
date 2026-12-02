@@ -3,8 +3,8 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getStorage, type Storage } from "firebase-admin/storage";
 import { subHash } from "./entitlement";
 
-export type BillingProvider = "stripe" | "paypal";
-export type BillingInterval = "monthly" | "annual";
+export type BillingProvider = "stripe" | "paypal" | "launch_promo";
+export type BillingInterval = "monthly" | "annual" | "launch_year";
 export type SubscriptionState = "active" | "past_due" | "canceled";
 
 export interface SubscriptionRecord {
@@ -42,6 +42,16 @@ export interface CloudWatchDefinition {
   notify_mode: string;
 }
 
+export interface AuditEventRecord {
+  id: string;
+  kind: string;
+  sub?: string;
+  provider: BillingProvider;
+  eventType: string;
+  detail: string;
+  createdAt: number;
+}
+
 export interface CloudStore {
   getCheckoutSession(sessionId: string): Promise<CheckoutSessionRecord | null>;
   saveCheckoutSession(rec: CheckoutSessionRecord): Promise<void>;
@@ -51,6 +61,7 @@ export interface CloudStore {
   writeSyncBlob(sub: string, bytes: Buffer): Promise<void>;
   getWatchers(sub: string): Promise<CloudWatchDefinition[]>;
   saveWatchers(sub: string, items: CloudWatchDefinition[]): Promise<void>;
+  recordAuditEvent(rec: AuditEventRecord): Promise<void>;
 }
 
 const INLINE_BLOB_LIMIT = 700 * 1024; // stay safely under Firestore's 1 MiB document cap
@@ -149,6 +160,10 @@ export class FirestoreStore implements CloudStore {
       updatedAt: Date.now(),
     });
   }
+
+  async recordAuditEvent(rec: AuditEventRecord): Promise<void> {
+    await this.db.collection("audit_events").doc(rec.id).set(rec, { merge: true });
+  }
 }
 
 /** Zero-dependency in-memory CloudStore for unit and integration tests. */
@@ -157,6 +172,7 @@ export class MemoryStore implements CloudStore {
   readonly subscriptions = new Map<string, SubscriptionRecord>();
   readonly syncBlobs = new Map<string, Buffer>();
   readonly watchers = new Map<string, CloudWatchDefinition[]>();
+  readonly auditEvents: AuditEventRecord[] = [];
 
   async getCheckoutSession(sessionId: string): Promise<CheckoutSessionRecord | null> {
     return this.checkouts.get(sessionId) ?? null;
@@ -189,5 +205,9 @@ export class MemoryStore implements CloudStore {
 
   async saveWatchers(sub: string, items: CloudWatchDefinition[]): Promise<void> {
     this.watchers.set(subHash(sub), items.map((x) => ({ ...x })));
+  }
+
+  async recordAuditEvent(rec: AuditEventRecord): Promise<void> {
+    this.auditEvents.push({ ...rec });
   }
 }

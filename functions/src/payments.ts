@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
+import Stripe from "stripe";
 import type { BillingInterval } from "./store";
 
 export type FetchFn = typeof fetch;
+
+export const STRIPE_API_VERSION = "2026-11-18.endive" as const;
+export const CHECKOUT_INTEGRATION_ID = "hadron_plus_checkout_kxmvqrzp";
 
 export interface BillingSecretsConfig {
   publicBaseUrl: string;
@@ -9,12 +13,42 @@ export interface BillingSecretsConfig {
   stripePriceMonthly?: string;
   stripePriceAnnual?: string;
   stripeWebhookSecret?: string;
+  stripeTrialDays?: number;
   paypalClientId?: string;
   paypalClientSecret?: string;
   paypalPlanMonthly?: string;
   paypalPlanAnnual?: string;
   paypalWebhookId?: string;
   paypalApiBase?: string;
+}
+
+/** Instantiate a scoped `Stripe` client (never mutates global API key state). */
+export function createStripeClient(
+  cfg: BillingSecretsConfig,
+  fetchImpl?: FetchFn,
+): Stripe | null {
+  const apiKey = cfg.stripeSecretKey?.trim();
+  if (!apiKey) return null;
+  return new Stripe(apiKey, {
+    apiVersion: STRIPE_API_VERSION as Stripe.LatestApiVersion,
+    maxNetworkRetries: 2,
+    ...(fetchImpl ? { httpClient: Stripe.createFetchHttpClient(fetchImpl) } : {}),
+  });
+}
+
+/** Verify and construct a `Stripe.Event` from the raw request body and `Stripe-Signature`. */
+export function verifyAndParseStripeWebhook(
+  rawBody: Buffer,
+  sigHeader: string,
+  webhookSecret: string,
+  toleranceSecs = 300,
+): Stripe.Event | null {
+  if (!sigHeader || !webhookSecret) return null;
+  try {
+    return Stripe.webhooks.constructEvent(rawBody, sigHeader, webhookSecret, toleranceSecs);
+  } catch {
+    return null;
+  }
 }
 
 /** Verify Stripe's `Stripe-Signature` header (`t=...,v1=...`) over the raw request body. */
@@ -25,6 +59,9 @@ export function verifyStripeWebhookSignature(
   nowSecs = Math.floor(Date.now() / 1000),
   toleranceSecs = 300,
 ): boolean {
+  if (arguments.length <= 3) {
+    return verifyAndParseStripeWebhook(rawBody, sigHeader, webhookSecret, toleranceSecs) !== null;
+  }
   if (!sigHeader || !webhookSecret) return false;
   let timestamp = 0;
   const v1Sigs: string[] = [];
@@ -60,81 +97,161 @@ export async function createStripeCheckoutSession(
     interval: BillingInterval;
     promoCode?: string;
   },
-  fetchImpl: FetchFn = fetch,
+  fetchImpl?: FetchFn,
 ): Promise<{ providerSessionId: string; checkoutUrl: string } | null> {
-  const secretKey = cfg.stripeSecretKey?.trim();
+  const stripe = createStripeClient(cfg, fetchImpl);
   const priceId =
     opts.interval === "annual" ? cfg.stripePriceAnnual?.trim() : cfg.stripePriceMonthly?.trim();
-  if (!secretKey || !priceId) {
+  if (!stripe || !priceId) {
     return null;
   }
 
   const base = cfg.publicBaseUrl.replace(/\/$/, "");
-  const params = new URLSearchParams();
-  params.set("mode", "subscription");
-  params.set("line_items[0][price]", priceId);
-  params.set("line_items[0][quantity]", "1");
-  params.set("customer_email", opts.email);
-  params.set("allow_promotion_codes", "true");
-  params.set("success_url", `${base}/checkout-success.html?session_id=${encodeURIComponent(opts.sessionId)}`);
-  params.set("cancel_url", `${base}/checkout-cancel.html?session_id=${encodeURIComponent(opts.sessionId)}`);
-  params.set("metadata[hadron_session_id]", opts.sessionId);
-  params.set("metadata[hadron_interval]", opts.interval);
-  params.set("subscription_data[metadata][hadron_session_id]", opts.sessionId);
-  params.set("subscription_data[metadata][hadron_interval]", opts.interval);
-  if (opts.promoCode?.trim()) {
-    params.set("metadata[hadron_promo_hint]", opts.promoCode.trim().slice(0, 48));
+  const metadata: Record<string, string> = {
+    hadron_session_id: opts.sessionId,
+    hadron_interval: opts.interval,
+  };
+
+  let appliedPromoId: string | undefined;
+  const promoCode = opts.promoCode?.trim();
+  if (promoCode) {
+    metadata.hadron_promo_hint = promoCode.slice(0, 48);
+    try {
+      const promos = await stripe.promotionCodes.list({
+        code: promoCode,
+        active: true,
+        limit: 1,
+      });
+      const candidate = promos.data?.[0]?.id?.trim();
+      if (candidate) {
+        appliedPromoId = candidate;
+      }
+    } catch {
+      // Fall back cleanly to allow_promotion_codes if promo lookup fails.
+    }
   }
 
-  const resp = await fetchImpl("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
+  // Omit `payment_method_types` so Stripe dynamically selects all enabled methods.
+  const params: Stripe.Checkout.SessionCreateParams = {
+    mode: "subscription",
+    line_items: [{ price: priceId, quantity: 1 }],
+    customer_email: opts.email,
+    success_url: `${base}/checkout-success.html?session_id=${encodeURIComponent(opts.sessionId)}`,
+    cancel_url: `${base}/checkout-cancel.html?session_id=${encodeURIComponent(opts.sessionId)}`,
+    integration_identifier: CHECKOUT_INTEGRATION_ID,
+    metadata,
+    subscription_data: {
+      metadata: {
+        hadron_session_id: opts.sessionId,
+        hadron_interval: opts.interval,
+      },
+      ...(cfg.stripeTrialDays && cfg.stripeTrialDays > 0
+        ? { trial_period_days: Math.floor(cfg.stripeTrialDays) }
+        : {}),
     },
-    body: params.toString(),
-  });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Stripe checkout session error (${resp.status}): ${errText.slice(0, 240)}`);
-  }
-  const data = (await resp.json()) as { id?: string; url?: string };
-  if (!data.id || !data.url) {
+    ...(appliedPromoId
+      ? { discounts: [{ promotion_code: appliedPromoId }] }
+      : { allow_promotion_codes: true }),
+  };
+
+  const session = await stripe.checkout.sessions.create(params);
+  if (!session.id || !session.url) {
     throw new Error("Stripe returned incomplete checkout session");
   }
-  return { providerSessionId: data.id, checkoutUrl: data.url };
+  return { providerSessionId: session.id, checkoutUrl: session.url };
 }
 
 export async function createStripeBillingPortal(
   cfg: BillingSecretsConfig,
   customerId: string,
-  fetchImpl: FetchFn = fetch,
+  fetchImpl?: FetchFn,
 ): Promise<string> {
-  const secretKey = cfg.stripeSecretKey?.trim();
-  if (!secretKey) {
+  const stripe = createStripeClient(cfg, fetchImpl);
+  if (!stripe) {
     throw new Error("Stripe billing portal not configured");
   }
   const base = cfg.publicBaseUrl.replace(/\/$/, "");
-  const params = new URLSearchParams();
-  params.set("customer", customerId);
-  params.set("return_url", `${base}/`);
-  const resp = await fetchImpl("https://api.stripe.com/v1/billing_portal/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: params.toString(),
+  const session = await stripe.billingPortal.sessions.create({
+    customer: customerId,
+    return_url: `${base}/`,
   });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Stripe billing portal error (${resp.status}): ${errText.slice(0, 240)}`);
-  }
-  const data = (await resp.json()) as { url?: string };
-  if (!data.url) {
+  if (!session.url) {
     throw new Error("Stripe portal missing redirect URL");
   }
-  return data.url;
+  return session.url;
+}
+
+function readExpandableId(val: unknown): string | undefined {
+  if (typeof val === "string" && val.trim()) return val.trim();
+  if (val && typeof val === "object" && typeof (val as { id?: unknown }).id === "string") {
+    const id = (val as { id: string }).id.trim();
+    return id || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve the owning Stripe Customer through Stripe's object graph
+ * (direct `customer` -> expanded `charge.customer` -> `charges.retrieve` -> `invoices.retrieve`).
+ */
+export async function resolveStripeRiskCustomer(
+  cfg: BillingSecretsConfig,
+  obj: Record<string, unknown>,
+  fetchImpl?: FetchFn,
+): Promise<{ customerId?: string; chargeId?: string }> {
+  const directCustomer = readExpandableId(obj.customer);
+  const chargeObj =
+    obj.charge && typeof obj.charge === "object"
+      ? (obj.charge as Record<string, unknown>)
+      : undefined;
+  const chargeId = readExpandableId(obj.charge) ?? (typeof obj.id === "string" && obj.id.startsWith("ch_") ? obj.id : undefined);
+
+  if (directCustomer) {
+    return { customerId: directCustomer, chargeId };
+  }
+  if (chargeObj) {
+    const chCustomer = readExpandableId(chargeObj.customer);
+    if (chCustomer) {
+      return { customerId: chCustomer, chargeId };
+    }
+  }
+
+  const stripe = createStripeClient(cfg, fetchImpl);
+  if (stripe && chargeId) {
+    try {
+      const charge = await stripe.charges.retrieve(chargeId);
+      const chCustomer = readExpandableId(charge.customer);
+      if (chCustomer) {
+        return { customerId: chCustomer, chargeId };
+      }
+      const chObj = charge as unknown as Record<string, unknown>;
+      const invId = readExpandableId(chObj.invoice);
+      if (invId) {
+        const inv = await stripe.invoices.retrieve(invId);
+        const invCustomer = readExpandableId(inv.customer);
+        if (invCustomer) {
+          return { customerId: invCustomer, chargeId };
+        }
+      }
+    } catch {
+      // Fall through if object retrieval fails.
+    }
+  }
+
+  const invoiceId = readExpandableId(obj.invoice);
+  if (stripe && invoiceId) {
+    try {
+      const inv = await stripe.invoices.retrieve(invoiceId);
+      const invCustomer = readExpandableId(inv.customer);
+      if (invCustomer) {
+        return { customerId: invCustomer, chargeId };
+      }
+    } catch {
+      // Ignore retrieval error.
+    }
+  }
+
+  return { customerId: undefined, chargeId };
 }
 
 async function getPayPalAccessToken(

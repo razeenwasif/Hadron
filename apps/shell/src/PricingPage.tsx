@@ -20,13 +20,12 @@ import "./PricingPage.css";
 
 type TierId = "core" | "plus";
 type BillingInterval = "monthly" | "annual";
-type PayMethod = "card" | "apple" | "google" | "paypal" | "link";
+type PayMethod = "card" | "apple" | "google" | "link";
 
 const PAY_METHOD_LABELS: Record<PayMethod, string> = {
   card: "Card",
   apple: "Apple Pay",
   google: "Google Pay",
-  paypal: "PayPal",
   link: "Link",
 };
 
@@ -99,6 +98,19 @@ const MATRIX_ROWS: [string, string, string][] = [
   ["Managed Fast AI & Ad-Free Search", "—", "Included"],
 ];
 
+function formatExpiryDate(unixSecs: number | null | undefined): string {
+  if (!unixSecs) return "";
+  try {
+    return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
+
 const INITIAL_LICENSE: LicenseStatus = {
   tier: "core",
   active: false,
@@ -146,6 +158,12 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
   const [cloudHealth, setCloudHealth] = createSignal<CloudHealth | null>(null);
   const [pendingSession, setPendingSession] = createSignal<CheckoutSessionInfo | null>(null);
   const [busyCheckout, setBusyCheckout] = createSignal(false);
+  const [promoClaimEmail, setPromoClaimEmail] = createSignal("");
+  const [promoBusy, setPromoBusy] = createSignal(false);
+  const [promoStatusMsg, setPromoStatusMsg] = createSignal<{ text: string; error: boolean } | null>(
+    null,
+  );
+  let promoInputRef: HTMLInputElement | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
   const stopCheckoutPoll = () => {
@@ -161,6 +179,9 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
     setAccountInput(email);
     if (email && !billingEmail().trim()) {
       setBillingEmail(email);
+    }
+    if (email && !promoClaimEmail().trim()) {
+      setPromoClaimEmail(email);
     }
   };
 
@@ -214,6 +235,9 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
     if (email && !billingEmail().trim()) {
       setBillingEmail(email);
     }
+    if (email && !promoClaimEmail().trim()) {
+      setPromoClaimEmail(email);
+    }
   });
 
   const activeTierObj = createMemo<TierDef>(
@@ -238,6 +262,10 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
   const badgeText = createMemo(() => {
     const st = license();
     if (st.is_admin) return `Admin · ${st.account_email ?? "Owner"}`;
+    if (st.active && st.tier === "launch-year") {
+      const exp = formatExpiryDate(st.expires_at);
+      return exp ? `Free Year · ends ${exp}` : "Hadron+ · Free Year";
+    }
     if (st.active) return `Hadron+ · ${st.tier}`;
     return "Hadron Core · Free";
   });
@@ -254,11 +282,37 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
     setCheckoutOpen(true);
   };
 
-  const selectedProvider = () => (payMethod() === "paypal" ? "paypal" : "stripe");
-  const liveProviderReady = () => {
+  const selectedProvider = () => "stripe";
+  const liveProviderReady = () => Boolean(cloudHealth()?.online && cloudHealth()?.stripe);
+  const freeYearAvailable = () => {
     const h = cloudHealth();
-    if (!h?.online) return false;
-    return selectedProvider() === "paypal" ? h.paypal : h.stripe;
+    return h ? h.free_year_promo : true;
+  };
+
+  const claimFreeYear = (rawEmail: string) => {
+    const email = rawEmail.trim();
+    if (!email || !email.includes("@")) {
+      setPromoStatusMsg({ text: "Enter a valid email address to claim your free year.", error: true });
+      promoInputRef?.focus();
+      return;
+    }
+    setPromoBusy(true);
+    setPromoStatusMsg(null);
+    void invoke<LicenseStatus>("license_claim_free_year", { email })
+      .then((st) => {
+        syncFromLicense(st);
+        const exp = formatExpiryDate(st.expires_at);
+        setPromoStatusMsg({
+          text: exp
+            ? `Hadron+ unlocked free until ${exp} — saved to Keychain.`
+            : "Hadron+ 1-Year Free Launch Pass activated and saved to Keychain.",
+          error: false,
+        });
+      })
+      .catch((err) => {
+        setPromoStatusMsg({ text: String(err), error: true });
+      })
+      .finally(() => setPromoBusy(false));
   };
 
   const handleSaveAccount = (e: Event) => {
@@ -379,17 +433,19 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
             >
               Refresh License
             </button>
-            <button
-              type="button"
-              class="hp-ghost-btn"
-              onClick={() => {
-                void invoke<string>("license_billing_portal")
-                  .then((url) => props.onNavigate(url))
-                  .catch((err) => setAccountMsg(String(err)));
-              }}
-            >
-              Manage Billing
-            </button>
+            <Show when={license().tier !== "launch-year"}>
+              <button
+                type="button"
+                class="hp-ghost-btn"
+                onClick={() => {
+                  void invoke<string>("license_billing_portal")
+                    .then((url) => props.onNavigate(url))
+                    .catch((err) => setAccountMsg(String(err)));
+                }}
+              >
+                Manage Billing
+              </button>
+            </Show>
           </Show>
           <div class="hp-billing-toggle" role="group" aria-label="Billing interval">
             <button
@@ -419,13 +475,86 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
 
       <main class="hp-wrap">
         <section class="hp-hero">
-          <span class="hp-kicker">OPEN CORE · ZERO ENSHITTIFICATION</span>
+          <span class="hp-kicker">OPEN CORE · FREE FOR 1 YEAR AT LAUNCH</span>
           <h1>Choose the Hadron workspace built for your flow</h1>
           <p>
             Every security boundary, privacy shield, local workspace, and BYOK AI tool stays free
-            and open source under MPL-2.0. Upgrade only for managed cloud sync, relay &amp; aliases.
+            and open source under MPL-2.0. Claim Hadron+ free for 1 year with zero card required.
           </p>
         </section>
+
+        <Show when={license().active && !license().is_admin}>
+          <section class="hp-admin-banner" role="status">
+            <div>
+              <strong>
+                {license().tier === "launch-year"
+                  ? "Hadron+ 1-Year Free Launch Pass Active"
+                  : `Hadron+ Active (${license().tier})`}
+              </strong>
+              <p>
+                {license().subject ? `Activated for ${license().subject}` : "Activated on this device"}
+                {formatExpiryDate(license().expires_at)
+                  ? ` · Valid until ${formatExpiryDate(license().expires_at)}.`
+                  : "."}
+              </p>
+            </div>
+            <Show when={liveProviderReady()}>
+              <button
+                type="button"
+                class="hp-ghost-btn"
+                onClick={() => openCheckout("plus")}
+              >
+                Switch to Stripe Billing
+              </button>
+            </Show>
+          </section>
+        </Show>
+
+        <Show when={(!license().active || license().is_admin) && freeYearAvailable()}>
+          <section class="hp-promo-card" aria-label="Launch offer">
+            <div class="hp-promo-head">
+              <div>
+                <span class="hp-promo-kicker">$0 FOR 12 MONTHS · NO CREDIT CARD REQUIRED</span>
+                <h2>Everything in Hadron+ is free for your first year</h2>
+                <p>
+                  Enter your email to mint a signed 365-day Ed25519 entitlement pass immediately.
+                  Stripe handles optional renewals after year 1 — nothing auto-charges.
+                </p>
+              </div>
+            </div>
+            <form
+              class="hp-promo-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                claimFreeYear(promoClaimEmail());
+              }}
+            >
+              <input
+                ref={promoInputRef}
+                type="email"
+                class="hp-input"
+                required
+                aria-label="Email for 1-year free Hadron+ pass"
+                placeholder="you@domain.com"
+                value={promoClaimEmail()}
+                onInput={(e) => setPromoClaimEmail(e.currentTarget.value)}
+              />
+              <button type="submit" class="hp-promo-btn" disabled={promoBusy()}>
+                {promoBusy() ? "Activating Free Year…" : "Claim 1 Year Free →"}
+              </button>
+            </form>
+            <Show when={promoStatusMsg()}>
+              {(msg) => (
+                <div
+                  classList={{ "hp-checkout-status": true, "is-error": msg().error }}
+                  role="status"
+                >
+                  {msg().text}
+                </div>
+              )}
+            </Show>
+          </section>
+        </Show>
 
         <Show when={license().is_admin}>
           <section class="hp-admin-banner" role="status">
@@ -478,14 +607,21 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
               const isCurrent = () =>
                 (tier.id === "core" && !license().active) ||
                 (tier.id === "plus" && (license().is_admin || license().active));
+              const showPromoZero = () => tier.id === "plus" && freeYearAvailable() && !license().active;
               const pillLabel = () => {
                 if (tier.id === "plus" && license().is_admin) return "Admin Unlocked";
+                if (tier.id === "plus" && license().active && license().tier === "launch-year") {
+                  return "Free Year Active";
+                }
                 if (isCurrent()) return "Current Plan";
+                if (tier.id === "plus" && freeYearAvailable()) return "Free for 1 Year";
                 return tier.badge;
               };
               const ctaText = () => {
                 if (tier.id === "core") return tier.cta;
                 if (license().is_admin) return `Preview ${tier.name} Checkout →`;
+                if (license().active) return "Manage / Extend with Stripe →";
+                if (freeYearAvailable()) return "Claim 1 Year Free →";
                 return tier.cta;
               };
 
@@ -504,13 +640,24 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                   </div>
 
                   <div class="hp-price-row">
-                    <strong>{formatCurrency(unit())}</strong>
+                    <strong>{showPromoZero() ? "$0" : formatCurrency(unit())}</strong>
                     <span>
                       {unit() === 0
                         ? "forever · MPL-2.0"
-                        : billing() === "annual"
-                          ? `/ mo · billed $${tier.annualTotal}/yr`
-                          : "/ month"}
+                        : showPromoZero()
+                          ? (
+                            <>
+                              for year 1 · no card
+                              <span class="hp-price-was">
+                                {billing() === "annual"
+                                  ? `${formatCurrency(unit())}/mo`
+                                  : `${formatCurrency(unit())}/mo`}
+                              </span>
+                            </>
+                          )
+                          : billing() === "annual"
+                            ? `/ mo · billed $${tier.annualTotal}/yr`
+                            : "/ month"}
                     </span>
                   </div>
 
@@ -524,10 +671,31 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                     type="button"
                     classList={{ "hp-tier-btn": true, "is-primary": !!tier.featured }}
                     disabled={tier.id === "core"}
-                    onClick={() => openCheckout(tier.id)}
+                    onClick={() => {
+                      if (tier.id === "plus" && !license().active && !license().is_admin && freeYearAvailable()) {
+                        const targetEmail = (promoClaimEmail() || license().account_email || "").trim();
+                        if (targetEmail && targetEmail.includes("@")) {
+                          claimFreeYear(targetEmail);
+                        } else {
+                          promoInputRef?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          promoInputRef?.focus();
+                        }
+                        return;
+                      }
+                      openCheckout(tier.id);
+                    }}
                   >
                     {ctaText()}
                   </button>
+                  <Show when={tier.id === "plus" && !license().active && !license().is_admin && (liveProviderReady() || !freeYearAvailable())}>
+                    <button
+                      type="button"
+                      class="hp-tier-sub-btn"
+                      onClick={() => openCheckout("plus")}
+                    >
+                      Pay / Subscribe with Stripe
+                    </button>
+                  </Show>
                 </article>
               );
             }}
@@ -662,7 +830,7 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
 
               <form class="hp-pay-box" onSubmit={handleCheckoutSubmit}>
                 <div class="hp-pay-tabs" role="tablist" aria-label="Payment method">
-                  <For each={["card", "apple", "google", "paypal", "link"] as PayMethod[]}>
+                  <For each={["card", "apple", "google", "link"] as PayMethod[]}>
                     {(method) => (
                       <button
                         type="button"
@@ -694,16 +862,12 @@ const PricingPage: Component<{ onNavigate: (url: string) => void }> = (props) =>
                   fallback={
                     <p style={{ margin: "6px 0", "font-size": "12.5px", color: "var(--hp-dim)", "line-height": 1.45 }}>
                       {liveProviderReady()
-                        ? payMethod() === "paypal"
-                          ? "PayPal hosted subscription checkout will open in a secure Hadron tab."
-                          : "Stripe hosted Checkout supports Card, Apple Pay, Google Pay, and Link with zero card data stored on Hadron."
+                        ? "Stripe hosted Checkout supports Card, Apple Pay, Google Pay, and Link with zero card data stored on Hadron."
                         : payMethod() === "apple"
-                          ? "Apple Pay express sheet will authorize payment once live billing keys are configured."
+                          ? "Apple Pay express sheet will authorize payment once live Stripe billing keys are configured."
                           : payMethod() === "google"
-                            ? "Google Pay express checkout will open your saved Google Wallet once live billing keys are configured."
-                            : payMethod() === "paypal"
-                              ? "PayPal checkout window will redirect to authorize your PayPal account once live billing keys are configured."
-                              : "Link 1-click checkout will authenticate your saved billing profile once live billing keys are configured."}
+                            ? "Google Pay express checkout will open your saved Google Wallet once live Stripe billing keys are configured."
+                            : "Link 1-click checkout will authenticate your saved billing profile once live Stripe billing keys are configured."}
                     </p>
                   }
                 >

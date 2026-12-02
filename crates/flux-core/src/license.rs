@@ -132,12 +132,12 @@ fn load_initial_account_email(data_dir: Option<&Path>) -> Option<String> {
     read_account_file(&dir.join(MAIL_FILE_NAME)).flatten()
 }
 
-/// Fallback Ed25519 verifying key when `HADRON_PLUS_PUBKEY_HEX` is unset at
-/// compile time. Official release CI injects the real production public key via
-/// `HADRON_PLUS_PUBKEY_HEX` (`hadron-plus` build).
+/// Default production Ed25519 verifying key matching the deployed
+/// `hadronApi` Firebase Function (`hadron-browser`). Override at compile time
+/// via `HADRON_PLUS_PUBKEY_HEX` if rotating keys.
 const DEFAULT_PUBKEY_BYTES: [u8; 32] = [
-    0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
-    0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0xd9, 0x35, 0x01, 0xc6, 0x0e, 0xb6, 0xcb, 0xde, 0xce, 0xdf, 0x74, 0x5b, 0xeb, 0xb4, 0x06, 0x2d,
+    0x14, 0x23, 0xa6, 0x30, 0xf2, 0xc3, 0xc9, 0xa9, 0x5a, 0x4b, 0xae, 0x80, 0xea, 0x8b, 0x88, 0x91,
 ];
 
 fn configured_pubkey() -> [u8; 32] {
@@ -317,6 +317,8 @@ pub struct CloudHealth {
     pub stripe: bool,
     pub paypal: bool,
     pub pubkey_hex: Option<String>,
+    pub free_year_promo: bool,
+    pub free_year_days: u32,
     pub error: Option<String>,
 }
 
@@ -561,6 +563,26 @@ fn url_encode_param(raw: &str) -> String {
     out
 }
 
+fn extract_ureq_error(err: ureq::Error, prefix: &str) -> String {
+    match err {
+        ureq::Error::Status(code, resp) => {
+            let body = resp.into_string().unwrap_or_default();
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(msg) = val["error"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    return msg.to_string();
+                }
+            }
+            let detail = body.trim();
+            if detail.is_empty() {
+                format!("{prefix} (HTTP {code})")
+            } else {
+                format!("{prefix} (HTTP {code}): {detail}")
+            }
+        }
+        other => format!("{prefix}: {other}"),
+    }
+}
+
 pub fn cloud_health_with_base(base: &str) -> CloudHealth {
     let url = format!("{}/api/v1/health", base.trim_end_matches('/'));
     match http_agent().get(&url).call() {
@@ -571,6 +593,9 @@ pub fn cloud_health_with_base(base: &str) -> CloudHealth {
                 stripe: v["providers"]["stripe"].as_bool().unwrap_or(false),
                 paypal: v["providers"]["paypal"].as_bool().unwrap_or(false),
                 pubkey_hex: v["pubkey_hex"].as_str().map(String::from),
+                free_year_promo: v["launch_promo"]["enabled"].as_bool().unwrap_or(false),
+                free_year_days: u32::try_from(v["launch_promo"]["duration_days"].as_u64().unwrap_or(0))
+                    .unwrap_or(0),
                 error: None,
             },
             Err(e) => CloudHealth {
@@ -579,6 +604,8 @@ pub fn cloud_health_with_base(base: &str) -> CloudHealth {
                 stripe: false,
                 paypal: false,
                 pubkey_hex: None,
+                free_year_promo: false,
+                free_year_days: 0,
                 error: Some(format!("invalid health response: {e}")),
             },
         },
@@ -588,6 +615,8 @@ pub fn cloud_health_with_base(base: &str) -> CloudHealth {
             stripe: false,
             paypal: false,
             pubkey_hex: None,
+            free_year_promo: false,
+            free_year_days: 0,
             error: Some(e.to_string()),
         },
     }
@@ -611,9 +640,26 @@ pub fn start_checkout_with_base(
         .post(&url)
         .set("Content-Type", "application/json")
         .send_json(body)
-        .map_err(|e| format!("checkout session failed: {e}"))?;
+        .map_err(|e| extract_ureq_error(e, "checkout session failed"))?;
     resp.into_json::<CheckoutSessionInfo>()
         .map_err(|e| format!("invalid checkout session response: {e}"))
+}
+
+pub fn claim_free_year_with_base(base: &str, email: &str) -> Result<String, String> {
+    let url = format!("{}/api/v1/promo/claim-free-year", base.trim_end_matches('/'));
+    let resp = http_agent()
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_json(serde_json::json!({ "email": email.trim() }))
+        .map_err(|e| extract_ureq_error(e, "free launch pass claim failed"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("invalid promo claim response: {e}"))?;
+    val["token"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "promo claim response missing token".to_string())
 }
 
 #[derive(Deserialize)]
@@ -646,7 +692,7 @@ fn refresh_token_with_base(base: &str, bearer: &str) -> Result<String, String> {
         .post(&url)
         .set("Authorization", &format!("Bearer {bearer}"))
         .send_string("")
-        .map_err(|e| format!("license refresh failed: {e}"))?;
+        .map_err(|e| extract_ureq_error(e, "license refresh failed"))?;
     let val: serde_json::Value = resp
         .into_json()
         .map_err(|e| format!("invalid refresh response: {e}"))?;
@@ -663,7 +709,7 @@ fn billing_portal_with_base(base: &str, bearer: &str) -> Result<String, String> 
         .post(&url)
         .set("Authorization", &format!("Bearer {bearer}"))
         .send_string("")
-        .map_err(|e| format!("billing portal failed: {e}"))?;
+        .map_err(|e| extract_ureq_error(e, "billing portal failed"))?;
     let val: serde_json::Value = resp
         .into_json()
         .map_err(|e| format!("invalid billing portal response: {e}"))?;
@@ -684,8 +730,31 @@ pub async fn license_cloud_health() -> CloudHealth {
             stripe: false,
             paypal: false,
             pubkey_hex: None,
+            free_year_promo: false,
+            free_year_days: 0,
             error: Some(e.to_string()),
         })
+}
+
+#[tauri::command]
+pub async fn license_claim_free_year(
+    state: State<'_, LicenseState>,
+    email: String,
+) -> Result<LicenseStatus, String> {
+    let trimmed = email.trim().to_string();
+    let base = cloud_api_base();
+    let token = tauri::async_runtime::spawn_blocking(move || {
+        claim_free_year_with_base(&base, &trimmed)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut status = state.activate(&token)?;
+    if status.account_email.is_none() {
+        if let Ok(updated) = state.set_account_email(&email) {
+            status = updated;
+        }
+    }
+    Ok(status)
 }
 
 #[tauri::command]
@@ -944,16 +1013,46 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv_handle = std::thread::spawn(move || {
-            for _ in 0..5 {
+            for _ in 0..6 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap();
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 2048];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = stream.read(&mut chunk).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let end = pos + 4;
+                            header_end = Some(end);
+                            let hdr = String::from_utf8_lossy(&raw[..pos]);
+                            for line in hdr.lines() {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        content_len = v.trim().parse().unwrap_or(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end {
+                        if raw.len() >= end + content_len {
+                            break;
+                        }
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw);
                 let first = req.lines().next().unwrap_or("");
                 let body = if first.starts_with("GET /api/v1/health ") {
                     format!(
-                        r#"{{"ok":true,"providers":{{"stripe":true,"paypal":true}},"pubkey_hex":"{pub_hex}"}}"#
+                        r#"{{"ok":true,"providers":{{"stripe":true,"paypal":true}},"pubkey_hex":"{pub_hex}","launch_promo":{{"enabled":true,"duration_days":365,"offer_ends_at":1827792000}}}}"#
                     )
+                } else if first.starts_with("POST /api/v1/promo/claim-free-year ") {
+                    format!(r#"{{"status":"activated","token":"{issued_tok}","plan":"launch-year","expires_at":{}}}"#, now + 365 * 86_400)
                 } else if first.starts_with("POST /api/v1/checkout/session ") {
                     r#"{"session_id":"hcs_1","provider":"stripe","checkout_url":"https://checkout.stripe.com/c/pay/cs_1","mode":"live"}"#.to_string()
                 } else if first.starts_with("GET /api/v1/checkout/status?session_id=hcs_1 ") {
@@ -980,6 +1079,12 @@ mod tests {
         assert!(health.online);
         assert!(health.stripe);
         assert!(health.paypal);
+        assert!(health.free_year_promo);
+        assert_eq!(health.free_year_days, 365);
+
+        let claimed_promo_tok = claim_free_year_with_base(&base, "promo@example.test").unwrap();
+        let st_promo = LicenseState::with_verifier(Arc::new(Ed25519Verifier::with_key(pub_bytes)));
+        assert!(st_promo.activate(&claimed_promo_tok).unwrap().active);
 
         let started =
             start_checkout_with_base(&base, "user@example.test", "annual", "stripe", None).unwrap();
@@ -1007,5 +1112,13 @@ mod tests {
         assert_eq!(st.raw_token(), None);
 
         srv_handle.join().unwrap();
+    }
+
+    #[test]
+    fn default_pubkey_matches_deployed_hadron_api_key() {
+        let expected =
+            decode_hex32("d93501c60eb6cbdecedf745bebb4062d1423a630f2c3c9a95a4bae80ea8b8891")
+                .expect("32-byte live verifying key hex");
+        assert_eq!(DEFAULT_PUBKEY_BYTES, expected);
     }
 }

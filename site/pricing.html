@@ -60,13 +60,13 @@
     <main>
       <section class="hd-price-hero">
         <div class="hd-price-glow" aria-hidden="true"></div>
-        <span class="hd-kicker" data-reveal>Pricing · <b>open core</b></span>
+        <span class="hd-kicker" data-reveal>Launch Offer · <b>Free for 1 Year</b></span>
         <h1 data-split style="--d: 0.06s">Free at the <em>core.</em></h1>
         <p data-reveal style="--d: 0.28s">
-          Every security boundary, privacy shield, local workspace and BYOK AI tool stays free and open source.
-          Upgrade only for managed cloud sync, relay and aliases.
+          Every security boundary, privacy shield, local workspace and BYOK AI tool stays free forever.
+          And for launch, all Hadron+ cloud features are free for 1 year with zero card required.
         </p>
-        <div class="hd-toggle" id="hdBilling" role="group" aria-label="Billing interval" data-reveal style="--d: 0.36s">
+        <div class="hd-toggle" id="hdBilling" role="group" aria-label="Post-year-1 billing interval" data-reveal style="--d: 0.36s">
           <button type="button" data-mode="monthly" aria-pressed="false">Monthly</button>
           <button type="button" data-mode="annual" class="is-on" aria-pressed="true">Annual <em>−25%</em></button>
         </div>
@@ -96,12 +96,12 @@
         </article>
 
         <article class="hd-plan is-featured" data-reveal style="--d: 0.08s">
-          <div class="hd-plan-name"><span>Hadron+</span><span class="hd-badge is-orange">Most popular</span></div>
+          <div class="hd-plan-name"><span>Hadron+</span><span class="hd-badge is-orange">Free for 1 Year</span></div>
           <div class="hd-plan-price">
-            <strong data-m="$5" data-a="$3.75">$3.75</strong>
-            <span data-m="/ month" data-a="/ mo, billed $45 / yr">/ mo, billed $45 / yr</span>
+            <strong>$0</strong>
+            <span data-m="for year 1 · then $5 / mo" data-a="for year 1 · then $3.75 / mo ($45/yr)">for year 1 · then $3.75 / mo ($45/yr)</span>
           </div>
-          <p>Server-backed convenience: encrypted multi-device sync, a priority privacy relay, email masks and managed AI.</p>
+          <p>Server-backed convenience: encrypted multi-device sync, a privacy relay, email masks and managed AI — free for 12 months with no credit card.</p>
           <ul>
             <li>Everything in Hadron Core</li>
             <li>Zero-knowledge E2E cloud sync, desktop + iOS</li>
@@ -110,10 +110,28 @@
             <li>Cloud page-watchers &amp; curated Live Boosts CDN</li>
             <li>Managed fast cloud AI &amp; ad-free search</li>
           </ul>
-          <a class="hd-btn hd-btn-primary" href="hadron://pricing">
-            <span>Upgrade in Hadron</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
-          </a>
-          <p class="hd-plan-foot">Checkout opens inside the app · cancel from Manage Billing</p>
+          <form class="hd-claim-box" id="hdFreeYearForm">
+            <div class="hd-claim-row">
+              <input
+                type="email"
+                id="hdFreeYearEmail"
+                required
+                aria-label="Email for 1-year free Hadron+ pass"
+                placeholder="you@domain.com"
+              />
+              <button type="submit" class="hd-btn hd-btn-primary" id="hdFreeYearBtn">
+                <span>Claim 1 Year Free</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
+              </button>
+            </div>
+            <p class="hd-claim-status" id="hdFreeYearStatus" role="status"></p>
+            <div class="hd-claim-token" id="hdFreeYearTokenWrap" style="display: none">
+              <pre class="hd-token"><code id="hdFreeYearTokenPreview"></code></pre>
+              <button type="button" class="hd-btn hd-btn-secondary hd-btn-sm" id="hdFreeYearCopyBtn">
+                Copy Key for Hadron Settings
+              </button>
+            </div>
+          </form>
+          <p class="hd-plan-foot">No credit card required · paste key in Hadron → Settings → Hadron+, or claim inside the app</p>
         </article>
 
         <article class="hd-plan" data-reveal style="--d: 0.16s">
@@ -152,8 +170,8 @@
         </div>
 
         <div class="hd-pay" data-reveal>
-          <span>Pay with</span>
-          <i>Card</i><i>Apple Pay</i><i>Google Pay</i><i>Link</i><i>PayPal</i>
+          <span>Stripe billing after year 1</span>
+          <i>Card</i><i>Apple Pay</i><i>Google Pay</i><i>Link</i>
         </div>
       </section>
 
@@ -279,12 +297,16 @@
           <p>No. Sync is zero-knowledge: data is encrypted on your device before it leaves, so the server only stores ciphertext.</p>
         </details>
         <details data-reveal>
+          <summary>How does the 1-year free launch offer work?</summary>
+          <p>Enter your email above (or inside Hadron → Plans &amp; Pricing) to immediately mint a signed 365-day Ed25519 entitlement key with zero card required. Nothing auto-charges when the year ends — you can subscribe via Stripe only if you choose to continue.</p>
+        </details>
+        <details data-reveal>
           <summary>How do I upgrade and activate?</summary>
-          <p>Open Hadron and choose Upgrade — checkout runs in a secure hosted page and Hadron activates automatically when payment completes. Your entitlement key is stored in macOS Keychain.</p>
+          <p>Claim your 1-year free pass right above (and paste the key in Settings → Hadron+) or open Hadron → Hadron+ Plans &amp; Billing inside the app for 1-click Keychain activation. Paid plans after year 1 run through hosted Stripe Checkout.</p>
         </details>
         <details data-reveal>
           <summary>Which payment methods are supported?</summary>
-          <p>Card, Apple Pay, Google Pay and Link through Stripe, plus PayPal. Hadron never stores card data.</p>
+          <p>Card, Apple Pay, Google Pay and Link through Stripe. Hadron never stores raw cardholder data.</p>
         </details>
         <details data-reveal>
           <summary>How do I change or cancel my plan?</summary>

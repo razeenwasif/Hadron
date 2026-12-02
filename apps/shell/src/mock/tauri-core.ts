@@ -3029,8 +3029,32 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
         stripe: false,
         paypal: false,
         pubkey_hex: null,
+        free_year_promo: true,
+        free_year_days: 365,
         error: "preview mock",
       } as T);
+    case "license_claim_free_year": {
+      const email = String(args?.email ?? "").trim() || "preview@hadron.id";
+      return Promise.resolve({
+        tier: "launch-year",
+        active: true,
+        is_admin: false,
+        account_email: email,
+        in_grace: false,
+        subject: email,
+        expires_at: Math.floor(Date.now() / 1000) + 86400 * 365,
+        features: [
+          "cloud-sync",
+          "privacy-relay",
+          "email-aliases",
+          "cloud-watchers",
+          "live-boosts",
+          "managed-ai",
+          "adfree-search",
+        ],
+        plus_build: false,
+      } as T);
+    }
     case "license_start_checkout":
       return Promise.resolve({
         session_id: "hcs_preview",

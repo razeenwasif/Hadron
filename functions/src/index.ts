@@ -6,9 +6,6 @@ import { FirestoreStore } from "./store";
 const ed25519PrivateKey = defineSecret("HADRON_ED25519_PRIVATE_KEY");
 const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 const stripeWebhookSecret = defineSecret("STRIPE_WEBHOOK_SECRET");
-const paypalClientId = defineSecret("PAYPAL_CLIENT_ID");
-const paypalClientSecret = defineSecret("PAYPAL_CLIENT_SECRET");
-const paypalWebhookId = defineSecret("PAYPAL_WEBHOOK_ID");
 
 let cachedHandler: ReturnType<typeof createApiHandler> | null = null;
 
@@ -23,14 +20,7 @@ export const hadronApi = onRequest(
     memory: "256MiB",
     timeoutSeconds: 30,
     maxInstances: 20,
-    secrets: [
-      ed25519PrivateKey,
-      stripeSecretKey,
-      stripeWebhookSecret,
-      paypalClientId,
-      paypalClientSecret,
-      paypalWebhookId,
-    ],
+    secrets: [ed25519PrivateKey, stripeSecretKey, stripeWebhookSecret],
   },
   async (req, res) => {
     if (!cachedHandler) {
@@ -43,12 +33,12 @@ export const hadronApi = onRequest(
           stripePriceMonthly: process.env.STRIPE_PRICE_MONTHLY,
           stripePriceAnnual: process.env.STRIPE_PRICE_ANNUAL,
           stripeWebhookSecret: optSecret(stripeWebhookSecret.value()),
-          paypalClientId: optSecret(paypalClientId.value()),
-          paypalClientSecret: optSecret(paypalClientSecret.value()),
-          paypalPlanMonthly: process.env.PAYPAL_PLAN_MONTHLY,
-          paypalPlanAnnual: process.env.PAYPAL_PLAN_ANNUAL,
-          paypalWebhookId: optSecret(paypalWebhookId.value()),
-          paypalApiBase: process.env.PAYPAL_API_BASE,
+          stripeTrialDays: Number(process.env.STRIPE_TRIAL_DAYS ?? "0") || undefined,
+        },
+        launchPromo: {
+          enabled: (process.env.HADRON_FREE_YEAR_ENABLED ?? "true").toLowerCase() !== "false",
+          durationDays: Number(process.env.HADRON_FREE_YEAR_DAYS ?? "365") || 365,
+          offerEndsAt: Number(process.env.HADRON_FREE_YEAR_OFFER_ENDS_AT ?? "1827792000") || 1827792000,
         },
       });
     }

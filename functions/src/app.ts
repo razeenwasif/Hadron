@@ -8,11 +8,13 @@ import {
   verifyEntitlementToken,
 } from "./entitlement";
 import {
+  STRIPE_API_VERSION,
   createPayPalCheckoutSession,
   createStripeBillingPortal,
   createStripeCheckoutSession,
+  resolveStripeRiskCustomer,
+  verifyAndParseStripeWebhook,
   verifyPayPalWebhookSignature,
-  verifyStripeWebhookSignature,
   type BillingSecretsConfig,
   type FetchFn,
 } from "./payments";
@@ -24,16 +26,32 @@ import type {
   SubscriptionRecord,
 } from "./store";
 
+export interface LaunchPromoConfig {
+  enabled: boolean;
+  durationDays: number;
+  offerEndsAt: number;
+}
+
 export interface ApiDeps {
   store: CloudStore;
   ed25519PrivateKey: string;
   billing: BillingSecretsConfig;
+  launchPromo?: LaunchPromoConfig;
   fetchImpl?: FetchFn;
   verifyPayPalWebhook?: (
     headers: Record<string, string | string[] | undefined>,
     event: unknown,
   ) => Promise<boolean>;
 }
+
+const DEFAULT_LAUNCH_PROMO: LaunchPromoConfig = {
+  enabled: true,
+  durationDays: 365,
+  offerEndsAt: 1827792000, // 2027-12-03T00:00:00Z
+};
+
+const PROMO_RATE_WINDOW_MS = 15 * 60_000;
+const PROMO_RATE_MAX_REQUESTS = 10;
 
 const MAX_JSON_BYTES = 256 * 1024;
 const MAX_SYNC_BLOB_BYTES = 16 * 1024 * 1024;
@@ -172,9 +190,50 @@ function extractBearer(req: IncomingMessage): string | null {
   return m ? m[1].trim() : null;
 }
 
+function extractClientIp(req: IncomingMessage): string {
+  const xff = req.headers["x-forwarded-for"];
+  const raw = Array.isArray(xff) ? xff[0] : xff;
+  if (raw) {
+    const first = raw.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket?.remoteAddress?.trim() || "unknown";
+}
+
+function extractStripePeriodEnd(obj: Record<string, unknown>): number | undefined {
+  if (typeof obj.current_period_end === "number" && obj.current_period_end > 0) {
+    return obj.current_period_end;
+  }
+  if (typeof obj.trial_end === "number" && obj.trial_end > 0) {
+    return obj.trial_end;
+  }
+  const lines = obj.lines as { data?: Array<{ period?: { end?: unknown } }> } | undefined;
+  const lineEnd = lines?.data?.[0]?.period?.end;
+  if (typeof lineEnd === "number" && lineEnd > 0) {
+    return lineEnd;
+  }
+  return undefined;
+}
+
 export function createApiHandler(deps: ApiDeps) {
   const pubkeyHex = derivePublicKeyHex(deps.ed25519PrivateKey);
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const promoCfg: LaunchPromoConfig = deps.launchPromo ?? DEFAULT_LAUNCH_PROMO;
+  const promoRateHits = new Map<string, number[]>();
+
+  const allowPromoAttempt = (req: IncomingMessage): boolean => {
+    const ip = extractClientIp(req);
+    const nowMs = Date.now();
+    const cutoff = nowMs - PROMO_RATE_WINDOW_MS;
+    const recent = (promoRateHits.get(ip) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= PROMO_RATE_MAX_REQUESTS) {
+      promoRateHits.set(ip, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    promoRateHits.set(ip, recent);
+    return true;
+  };
 
   const authenticate = (
     req: IncomingMessage,
@@ -231,11 +290,17 @@ export function createApiHandler(deps: ApiDeps) {
         sendJson(res, 200, {
           ok: true,
           service: "hadron-plus-api",
-          version: "1.0.0",
+          version: "1.2.0",
+          stripe_api_version: STRIPE_API_VERSION,
           pubkey_hex: pubkeyHex,
           providers: {
             stripe: stripeConfigured,
             paypal: paypalConfigured,
+          },
+          launch_promo: {
+            enabled: promoCfg.enabled,
+            duration_days: promoCfg.durationDays,
+            offer_ends_at: promoCfg.offerEndsAt,
           },
         });
         return;
@@ -243,6 +308,80 @@ export function createApiHandler(deps: ApiDeps) {
 
       if (req.method === "GET" && pathname === "/api/v1/pubkey") {
         sendJson(res, 200, { pubkey_hex: pubkeyHex });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/v1/promo/claim-free-year") {
+        if (!allowPromoAttempt(req)) {
+          sendJson(res, 429, { error: "Too many requests — please try again in a few minutes." });
+          return;
+        }
+        const raw = await readBody(req, MAX_JSON_BYTES);
+        const body = JSON.parse(raw.toString("utf8") || "{}") as { email?: string };
+        const email = (body.email ?? "").trim().toLowerCase();
+        if (!validEmail(email) || email.length > 254) {
+          sendJson(res, 400, { error: "valid email required" });
+          return;
+        }
+        const now = Math.floor(Date.now() / 1000);
+        const existing = await deps.store.getSubscription(email);
+        if (existing && existing.status === "active" && existing.currentPeriodEnd > now) {
+          const plan = existing.provider === "launch_promo" ? "launch-year" : "plus";
+          const exp =
+            existing.provider === "launch_promo"
+              ? existing.currentPeriodEnd
+              : Math.min(existing.currentPeriodEnd + 7 * 86_400, now + DEFAULT_TOKEN_TTL_SECS);
+          const token = mintEntitlementToken(deps.ed25519PrivateKey, {
+            sub: existing.sub,
+            plan,
+            features: [...PLUS_FEATURES],
+            iat: now,
+            exp,
+          });
+          sendJson(res, 200, {
+            status: "activated",
+            token,
+            plan,
+            expires_at: existing.currentPeriodEnd,
+            already_claimed: true,
+          });
+          return;
+        }
+        if (existing && existing.provider === "launch_promo" && existing.currentPeriodEnd <= now) {
+          sendJson(res, 409, {
+            error: "The 1-year free launch pass for this email has expired. Upgrade with Stripe to continue Hadron+.",
+          });
+          return;
+        }
+        if (!promoCfg.enabled || now > promoCfg.offerEndsAt) {
+          sendJson(res, 403, { error: "The 1-year free launch offer has ended." });
+          return;
+        }
+
+        const periodEnd = now + promoCfg.durationDays * 86_400;
+        await deps.store.saveSubscription({
+          sub: email,
+          email,
+          provider: "launch_promo",
+          interval: "launch_year",
+          status: "active",
+          currentPeriodEnd: periodEnd,
+          updatedAt: now,
+        });
+        const token = mintEntitlementToken(deps.ed25519PrivateKey, {
+          sub: email,
+          plan: "launch-year",
+          features: [...PLUS_FEATURES],
+          iat: now,
+          exp: periodEnd,
+        });
+        sendJson(res, 200, {
+          status: "activated",
+          token,
+          plan: "launch-year",
+          expires_at: periodEnd,
+          already_claimed: false,
+        });
         return;
       }
 
@@ -339,15 +478,19 @@ export function createApiHandler(deps: ApiDeps) {
         const auth = authenticate(req, res);
         if (!auth) return;
         const sub = await deps.store.getSubscription(auth.sub);
-        if (!sub || sub.status !== "active") {
-          sendJson(res, 403, { error: "subscription is inactive or canceled" });
+        const now = Math.floor(Date.now() / 1000);
+        if (!sub || sub.status !== "active" || sub.currentPeriodEnd <= now) {
+          sendJson(res, 403, { error: "subscription is inactive, canceled, or expired" });
           return;
         }
-        const now = Math.floor(Date.now() / 1000);
-        const exp = Math.max(now + DEFAULT_TOKEN_TTL_SECS, sub.currentPeriodEnd + 7 * 86_400);
+        const plan = sub.provider === "launch_promo" ? "launch-year" : "plus";
+        const exp =
+          sub.provider === "launch_promo"
+            ? sub.currentPeriodEnd
+            : Math.min(sub.currentPeriodEnd + 7 * 86_400, now + DEFAULT_TOKEN_TTL_SECS);
         const token = mintEntitlementToken(deps.ed25519PrivateKey, {
           sub: sub.sub,
-          plan: "plus",
+          plan,
           features: [...PLUS_FEATURES],
           iat: now,
           exp,
@@ -362,6 +505,12 @@ export function createApiHandler(deps: ApiDeps) {
         const sub = await deps.store.getSubscription(auth.sub);
         if (!sub) {
           sendJson(res, 404, { error: "no active billing profile found" });
+          return;
+        }
+        if (sub.provider === "launch_promo") {
+          sendJson(res, 400, {
+            error: "Your 1-year free launch pass has no payment method on file — no cancellation required.",
+          });
           return;
         }
         if (sub.provider === "paypal") {
@@ -386,19 +535,28 @@ export function createApiHandler(deps: ApiDeps) {
         const sigHeaderRaw = req.headers["stripe-signature"];
         const sigHeader = Array.isArray(sigHeaderRaw) ? sigHeaderRaw[0] : (sigHeaderRaw ?? "");
         const secret = deps.billing.stripeWebhookSecret?.trim() ?? "";
-        if (!verifyStripeWebhookSignature(raw, sigHeader, secret)) {
+        const evt = verifyAndParseStripeWebhook(raw, sigHeader, secret);
+        if (!evt) {
           sendJson(res, 400, { error: "invalid Stripe webhook signature" });
           return;
         }
-        const evt = JSON.parse(raw.toString("utf8")) as {
-          type?: string;
-          data?: { object?: Record<string, unknown> };
-        };
-        const obj = evt.data?.object ?? {};
+        const eventId = evt.id || `evt_${crypto.randomBytes(8).toString("hex")}`;
+        const obj = (evt.data?.object ?? {}) as unknown as Record<string, unknown>;
         const metadata = (obj.metadata as Record<string, string> | undefined) ?? {};
         const now = Math.floor(Date.now() / 1000);
+        const objIdString = (v: unknown): string | undefined => {
+          if (typeof v === "string" && v.trim()) return v.trim();
+          if (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string") {
+            const id = (v as { id: string }).id.trim();
+            return id || undefined;
+          }
+          return undefined;
+        };
 
-        if (evt.type === "checkout.session.completed") {
+        if (
+          evt.type === "checkout.session.completed" ||
+          evt.type === "checkout.session.async_payment_succeeded"
+        ) {
           const email = String(
             obj.customer_email ??
               (obj.customer_details as { email?: string } | undefined)?.email ??
@@ -406,10 +564,26 @@ export function createApiHandler(deps: ApiDeps) {
           )
             .trim()
             .toLowerCase();
-          const customerId = typeof obj.customer === "string" ? obj.customer : undefined;
-          const subscriptionId =
-            typeof obj.subscription === "string" ? obj.subscription : undefined;
+          const customerId = objIdString(obj.customer);
+          const subscriptionId = objIdString(obj.subscription);
+          const paymentStatus =
+            typeof obj.payment_status === "string" ? obj.payment_status : "paid";
           const sub = customerId || email;
+
+          if (evt.type === "checkout.session.completed" && paymentStatus === "unpaid") {
+            await deps.store.recordAuditEvent({
+              id: eventId,
+              kind: "checkout_deferred_unpaid",
+              ...(sub ? { sub } : {}),
+              provider: "stripe",
+              eventType: evt.type,
+              detail: "Deferred fulfillment until checkout.session.async_payment_succeeded",
+              createdAt: now,
+            });
+            sendJson(res, 200, { received: true, deferred: true });
+            return;
+          }
+
           const interval: BillingInterval =
             metadata.hadron_interval === "monthly" ? "monthly" : "annual";
           const periodEnd = now + (interval === "annual" ? 365 : 31) * 86_400;
@@ -445,41 +619,171 @@ export function createApiHandler(deps: ApiDeps) {
                 });
               }
             }
+            await deps.store.recordAuditEvent({
+              id: eventId,
+              kind: "checkout_fulfilled",
+              sub,
+              provider: "stripe",
+              eventType: evt.type,
+              detail: `Activated ${interval} subscription (${paymentStatus})`,
+              createdAt: now,
+            });
           }
+        } else if (evt.type === "checkout.session.async_payment_failed") {
+          const email = String(
+            obj.customer_email ??
+              (obj.customer_details as { email?: string } | undefined)?.email ??
+              "",
+          )
+            .trim()
+            .toLowerCase();
+          const customerId = objIdString(obj.customer);
+          const sub = customerId || email;
+          const hadronSessionId = metadata.hadron_session_id;
+          if (hadronSessionId) {
+            const prev = await deps.store.getCheckoutSession(hadronSessionId);
+            if (prev) {
+              await deps.store.saveCheckoutSession({
+                ...prev,
+                status: "expired",
+                updatedAt: now,
+              });
+            }
+          }
+          if (sub) {
+            const existing = await deps.store.getSubscription(sub);
+            if (existing) {
+              await deps.store.saveSubscription({
+                ...existing,
+                status: "past_due",
+                updatedAt: now,
+              });
+            }
+          }
+          await deps.store.recordAuditEvent({
+            id: eventId,
+            kind: "checkout_async_failed",
+            ...(sub ? { sub } : {}),
+            provider: "stripe",
+            eventType: evt.type,
+            detail: "Async checkout payment failed",
+            createdAt: now,
+          });
         } else if (
           evt.type === "invoice.paid" ||
+          evt.type === "invoice.payment_failed" ||
+          evt.type === "customer.subscription.created" ||
           evt.type === "customer.subscription.updated" ||
           evt.type === "customer.subscription.deleted"
         ) {
-          const customerId = typeof obj.customer === "string" ? obj.customer : "";
+          const customerId = objIdString(obj.customer) ?? "";
           const email = String(obj.customer_email ?? "").trim().toLowerCase();
           const subKey = customerId || email;
           if (subKey) {
             const existing = await deps.store.getSubscription(subKey);
+            const rawStatus = typeof obj.status === "string" ? obj.status : "";
             const nextStatus: SubscriptionRecord["status"] =
-              evt.type === "customer.subscription.deleted"
+              evt.type === "customer.subscription.deleted" ||
+              rawStatus === "canceled" ||
+              rawStatus === "incomplete_expired"
                 ? "canceled"
-                : obj.status === "past_due" || obj.status === "unpaid"
+                : evt.type === "invoice.payment_failed" ||
+                    rawStatus === "past_due" ||
+                    rawStatus === "unpaid" ||
+                    rawStatus === "paused"
                   ? "past_due"
                   : "active";
             const periodEnd =
-              typeof obj.current_period_end === "number"
-                ? obj.current_period_end
-                : (existing?.currentPeriodEnd ?? now + 31 * 86_400);
+              extractStripePeriodEnd(obj) ??
+              existing?.currentPeriodEnd ??
+              now + 31 * 86_400;
+            const subIdFromObj =
+              objIdString(obj.subscription) ??
+              (typeof obj.id === "string" && obj.id.startsWith("sub_") ? obj.id : undefined);
             await deps.store.saveSubscription({
               sub: existing?.sub ?? subKey,
-              email: existing?.email ?? email,
+              email: existing?.email || email,
               provider: "stripe",
               interval: existing?.interval ?? "monthly",
               status: nextStatus,
               providerCustomerId: existing?.providerCustomerId ?? (customerId || undefined),
-              providerSubscriptionId:
-                existing?.providerSubscriptionId ??
-                (typeof obj.id === "string" ? obj.id : undefined),
+              providerSubscriptionId: existing?.providerSubscriptionId ?? subIdFromObj,
               currentPeriodEnd: periodEnd,
               updatedAt: now,
             });
           }
+        } else if (evt.type === "customer.updated") {
+          const customerId = typeof obj.id === "string" ? obj.id.trim() : "";
+          const email = String(obj.email ?? "").trim().toLowerCase();
+          if (customerId && email) {
+            const existing = await deps.store.getSubscription(customerId);
+            if (existing && existing.email !== email) {
+              await deps.store.saveSubscription({
+                ...existing,
+                email,
+                updatedAt: now,
+              });
+            }
+          }
+        } else if (
+          evt.type === "charge.dispute.created" ||
+          evt.type === "radar.early_fraud_warning.created"
+        ) {
+          const { customerId, chargeId } = await resolveStripeRiskCustomer(
+            deps.billing,
+            obj,
+            fetchImpl,
+          );
+          if (customerId) {
+            const existing = await deps.store.getSubscription(customerId);
+            if (existing) {
+              await deps.store.saveSubscription({
+                ...existing,
+                status: "past_due",
+                updatedAt: now,
+              });
+            }
+          }
+          await deps.store.recordAuditEvent({
+            id: eventId,
+            kind: "risk_hold",
+            ...(customerId ? { sub: customerId } : {}),
+            provider: "stripe",
+            eventType: evt.type,
+            detail: `Risk hold placed (charge=${chargeId ?? "unknown"}, customer=${customerId ?? "unknown"})`,
+            createdAt: now,
+          });
+        } else if (evt.type === "charge.refunded") {
+          const { customerId, chargeId } = await resolveStripeRiskCustomer(
+            deps.billing,
+            obj,
+            fetchImpl,
+          );
+          const fullRefund =
+            obj.refunded === true ||
+            (typeof obj.amount_refunded === "number" &&
+              typeof obj.amount === "number" &&
+              obj.amount > 0 &&
+              obj.amount_refunded >= obj.amount);
+          if (fullRefund && customerId) {
+            const existing = await deps.store.getSubscription(customerId);
+            if (existing) {
+              await deps.store.saveSubscription({
+                ...existing,
+                status: "canceled",
+                updatedAt: now,
+              });
+            }
+          }
+          await deps.store.recordAuditEvent({
+            id: eventId,
+            kind: fullRefund ? "refund_canceled" : "partial_refund",
+            ...(customerId ? { sub: customerId } : {}),
+            provider: "stripe",
+            eventType: evt.type,
+            detail: `${fullRefund ? "Full" : "Partial"} refund processed (charge=${chargeId ?? "unknown"}, customer=${customerId ?? "unknown"})`,
+            createdAt: now,
+          });
         }
 
         sendJson(res, 200, { received: true });

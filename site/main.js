@@ -450,6 +450,89 @@ void main(){
     apply("annual");
   }
 
+  // ── 1-Year Free Launch Pass claim (pricing) ───────────────────────────────
+  const claimForm = $("#hdFreeYearForm");
+  if (claimForm) {
+    const emailInput = $("#hdFreeYearEmail");
+    const submitBtn = $("#hdFreeYearBtn");
+    const statusEl = $("#hdFreeYearStatus");
+    const tokenWrap = $("#hdFreeYearTokenWrap");
+    const tokenPreview = $("#hdFreeYearTokenPreview");
+    const copyBtn = $("#hdFreeYearCopyBtn");
+    let issuedToken = "";
+
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        if (!issuedToken) return;
+        try {
+          await navigator.clipboard.writeText(issuedToken);
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => {
+            copyBtn.textContent = "Copy Key for Hadron Settings";
+          }, 2000);
+        } catch {
+          copyBtn.textContent = "Select key above";
+        }
+      });
+    }
+
+    claimForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = String(emailInput?.value || "").trim();
+      if (!email || !email.includes("@")) {
+        if (statusEl) {
+          statusEl.textContent = "Enter a valid email address.";
+          statusEl.classList.add("is-error");
+        }
+        return;
+      }
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusEl) {
+        statusEl.textContent = "Minting your 365-day Ed25519 entitlement key…";
+        statusEl.classList.remove("is-error");
+      }
+      try {
+        const resp = await fetch("/api/v1/promo/claim-free-year", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.token) {
+          throw new Error(data.error || `Request failed (${resp.status})`);
+        }
+        issuedToken = data.token;
+        const expText = data.expires_at
+          ? new Date(data.expires_at * 1000).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })
+          : "1 year";
+        if (statusEl) {
+          statusEl.textContent = data.already_claimed
+            ? `Pass already active for ${email} (valid until ${expText}).`
+            : `1-Year Free Pass issued (valid until ${expText})! Paste into Hadron → Settings → Hadron+:`;
+        }
+        if (tokenPreview) {
+          const parts = issuedToken.split(".");
+          tokenPreview.textContent =
+            parts.length === 3
+              ? `${parts[0]}.${parts[1].slice(0, 14)}…${parts[1].slice(-8)}.${parts[2].slice(0, 10)}…`
+              : issuedToken;
+        }
+        if (tokenWrap) tokenWrap.style.display = "flex";
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = err instanceof Error ? err.message : "Could not claim free pass.";
+          statusEl.classList.add("is-error");
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
   // ── Live GitHub release hydration ────────────────────────────────────────
   const hasReleaseSlots = $("[data-rel]");
   if (hasReleaseSlots) {

@@ -27,13 +27,44 @@ describe("Hadron+ Firebase Functions backend", () => {
   let store;
   const pubkeyHex = derivePublicKeyHex(TEST_SEED_HEX);
   let paypalSigValid = true;
+  let lastStripeCheckoutBody = "";
+  let lastStripeVersionHeader = "";
+
+  const readHeader = (headers, name) => {
+    if (!headers) return "";
+    const target = name.toLowerCase();
+    if (typeof headers.get === "function") return headers.get(name) ?? headers.get(target) ?? "";
+    if (Array.isArray(headers)) {
+      for (const pair of headers) {
+        if (Array.isArray(pair) && String(pair[0]).toLowerCase() === target) {
+          return String(pair[1] ?? "");
+        }
+      }
+      return "";
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === target) return Array.isArray(v) ? (v[0] ?? "") : String(v ?? "");
+    }
+    return "";
+  };
 
   before(async () => {
     store = new MemoryStore();
 
     const mockFetch = async (url, init) => {
-      const u = String(url);
+      const u = typeof url === "string" ? url : url.url;
+      const headers = init?.headers ?? (typeof url !== "string" ? url.headers : undefined);
+      const stripeVer = readHeader(headers, "stripe-version");
+      if (stripeVer) lastStripeVersionHeader = stripeVer;
+
+      if (u.includes("api.stripe.com/v1/promotion_codes")) {
+        return new Response(
+          JSON.stringify({ data: [{ id: "promo_founder_1" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       if (u.includes("api.stripe.com/v1/checkout/sessions")) {
+        lastStripeCheckoutBody = String(init?.body ?? "");
         return new Response(
           JSON.stringify({ id: "cs_test_123", url: "https://checkout.stripe.com/pay/cs_test_123" }),
           { status: 200, headers: { "content-type": "application/json" } },
@@ -42,6 +73,18 @@ describe("Hadron+ Firebase Functions backend", () => {
       if (u.includes("api.stripe.com/v1/billing_portal/sessions")) {
         return new Response(
           JSON.stringify({ url: "https://billing.stripe.com/session/bps_123" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("api.stripe.com/v1/charges/ch_risk_1")) {
+        return new Response(
+          JSON.stringify({ id: "ch_risk_1", customer: "cus_risk_1" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("api.stripe.com/v1/invoices/in_risk_1")) {
+        return new Response(
+          JSON.stringify({ id: "in_risk_1", customer: "cus_risk_1" }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
@@ -99,9 +142,13 @@ describe("Hadron+ Firebase Functions backend", () => {
     assert.equal(r.status, 200);
     const j = await r.json();
     assert.equal(j.ok, true);
+    assert.equal(j.version, "1.2.0");
+    assert.equal(j.stripe_api_version, "2026-11-18.endive");
     assert.equal(j.pubkey_hex, pubkeyHex);
     assert.equal(j.providers.stripe, true);
     assert.equal(j.providers.paypal, true);
+    assert.equal(j.launch_promo.enabled, true);
+    assert.equal(j.launch_promo.duration_days, 365);
   });
 
   it("mints, verifies, respects grace window, and rejects tampered Ed25519 tokens", () => {
@@ -197,6 +244,252 @@ describe("Hadron+ Firebase Functions backend", () => {
     assert.equal(portalResp.status, 200);
     const portal = await portalResp.json();
     assert.equal(portal.portal_url, "https://billing.stripe.com/session/bps_123");
+
+    // Failed invoice transitions subscription to past_due and blocks refresh.
+    const pastDueWh = Buffer.from(
+      JSON.stringify({
+        type: "invoice.payment_failed",
+        data: { object: { customer: "cus_stripe_1", subscription: "sub_stripe_1" } },
+      }),
+    );
+    const pastDueResp = await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(pastDueWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: pastDueWh,
+    });
+    assert.equal(pastDueResp.status, 200);
+    const pastDueRef = await fetch(`${baseUrl}/api/v1/license/refresh`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(pastDueRef.status, 403);
+
+    // Invoice paid restores active status and updates period end from invoice line period.
+    const nextEnd = Math.floor(Date.now() / 1000) + 400 * 86_400;
+    const paidWh = Buffer.from(
+      JSON.stringify({
+        type: "invoice.paid",
+        data: {
+          object: {
+            customer: "cus_stripe_1",
+            subscription: "sub_stripe_1",
+            lines: { data: [{ period: { end: nextEnd } }] },
+          },
+        },
+      }),
+    );
+    const paidResp = await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(paidWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: paidWh,
+    });
+    assert.equal(paidResp.status, 200);
+    const restoredRef = await fetch(`${baseUrl}/api/v1/license/refresh`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(restoredRef.status, 200);
+    const savedSub = await store.getSubscription("cus_stripe_1");
+    assert.equal(savedSub.currentPeriodEnd, nextEnd);
+
+    // Promo code lookup resolves active promotion code id, sets integration_identifier,
+    // sends Stripe-Version 2026-11-18.endive, and omits payment_method_types + allow_promotion_codes.
+    const promoCheckout = await fetch(`${baseUrl}/api/v1/checkout/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "promo-buyer@example.test",
+        interval: "monthly",
+        provider: "stripe",
+        promo_code: "FOUNDER20",
+      }),
+    });
+    assert.equal(promoCheckout.status, 200);
+    assert.equal(lastStripeVersionHeader, "2026-11-18.endive");
+    const parsedParams = new URLSearchParams(lastStripeCheckoutBody);
+    assert.equal(parsedParams.get("discounts[0][promotion_code]"), "promo_founder_1");
+    assert.equal(parsedParams.get("integration_identifier"), "hadron_plus_checkout_kxmvqrzp");
+    assert.equal(parsedParams.get("allow_promotion_codes"), null);
+    assert.equal(
+      [...parsedParams.keys()].some((k) => k.startsWith("payment_method_types")),
+      false,
+    );
+
+    // Delayed async payment flow: payment_status=unpaid defers fulfillment until async_payment_succeeded.
+    const asyncStart = await fetch(`${baseUrl}/api/v1/checkout/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "async@example.test", interval: "annual", provider: "stripe" }),
+    }).then((r) => r.json());
+    const deferredWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_deferred_1",
+        type: "checkout.session.completed",
+        data: {
+          object: {
+            customer: "cus_async_1",
+            subscription: "sub_async_1",
+            customer_email: "async@example.test",
+            payment_status: "unpaid",
+            metadata: { hadron_session_id: asyncStart.session_id, hadron_interval: "annual" },
+          },
+        },
+      }),
+    );
+    const deferredResp = await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(deferredWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: deferredWh,
+    });
+    assert.equal(deferredResp.status, 200);
+    assert.equal((await deferredResp.json()).deferred, true);
+    const stillPending = await fetch(
+      `${baseUrl}/api/v1/checkout/status?session_id=${encodeURIComponent(asyncStart.session_id)}`,
+    ).then((r) => r.json());
+    assert.equal(stillPending.status, "pending");
+
+    const asyncOkWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_async_ok_1",
+        type: "checkout.session.async_payment_succeeded",
+        data: {
+          object: {
+            customer: "cus_async_1",
+            subscription: "sub_async_1",
+            customer_email: "async@example.test",
+            payment_status: "paid",
+            metadata: { hadron_session_id: asyncStart.session_id, hadron_interval: "annual" },
+          },
+        },
+      }),
+    );
+    const asyncOkResp = await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(asyncOkWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: asyncOkWh,
+    });
+    assert.equal(asyncOkResp.status, 200);
+    const asyncClaimed = await fetch(
+      `${baseUrl}/api/v1/checkout/status?session_id=${encodeURIComponent(asyncStart.session_id)}`,
+    ).then((r) => r.json());
+    assert.equal(asyncClaimed.status, "completed");
+    assert.ok(asyncClaimed.token.startsWith("hadron1."));
+
+    // Async payment failure marks pending checkout expired.
+    const asyncFailStart = await fetch(`${baseUrl}/api/v1/checkout/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "asyncfail@example.test", interval: "monthly", provider: "stripe" }),
+    }).then((r) => r.json());
+    const asyncFailWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_async_fail_1",
+        type: "checkout.session.async_payment_failed",
+        data: {
+          object: {
+            customer: "cus_async_fail_1",
+            customer_email: "asyncfail@example.test",
+            metadata: { hadron_session_id: asyncFailStart.session_id },
+          },
+        },
+      }),
+    );
+    await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(asyncFailWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: asyncFailWh,
+    });
+    const asyncFailedStatus = await fetch(
+      `${baseUrl}/api/v1/checkout/status?session_id=${encodeURIComponent(asyncFailStart.session_id)}`,
+    ).then((r) => r.json());
+    assert.equal(asyncFailedStatus.status, "expired");
+
+    // Risk-side webhooks & customer.updated sync.
+    const futureEnd = Math.floor(Date.now() / 1000) + 90 * 86_400;
+    await store.saveSubscription({
+      sub: "cus_risk_1",
+      email: "old-risk@example.test",
+      provider: "stripe",
+      interval: "annual",
+      status: "active",
+      providerCustomerId: "cus_risk_1",
+      providerSubscriptionId: "sub_risk_1",
+      currentPeriodEnd: futureEnd,
+      updatedAt: Math.floor(Date.now() / 1000),
+    });
+    const riskTok = mintEntitlementToken(TEST_SEED_HEX, {
+      sub: "cus_risk_1",
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+
+    const custUpdWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_cust_upd_1",
+        type: "customer.updated",
+        data: { object: { id: "cus_risk_1", email: "new-risk@example.test" } },
+      }),
+    );
+    await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(custUpdWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: custUpdWh,
+    });
+    assert.equal((await store.getSubscription("cus_risk_1")).email, "new-risk@example.test");
+
+    // Early fraud warning resolves customer via charges.retrieve(ch_risk_1), sets past_due, and logs audit event.
+    const efwWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_efw_1",
+        type: "radar.early_fraud_warning.created",
+        data: { object: { id: "issfr_1", charge: "ch_risk_1" } },
+      }),
+    );
+    await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(efwWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: efwWh,
+    });
+    assert.equal((await store.getSubscription("cus_risk_1")).status, "past_due");
+    assert.equal(
+      (await fetch(`${baseUrl}/api/v1/license/refresh`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${riskTok}` },
+      })).status,
+      403,
+    );
+    assert.ok(store.auditEvents.some((e) => e.id === "evt_efw_1" && e.kind === "risk_hold"));
+
+    // Dispute created also records risk_hold.
+    const disputeWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_dp_1",
+        type: "charge.dispute.created",
+        data: { object: { id: "dp_1", charge: "ch_risk_1" } },
+      }),
+    );
+    await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(disputeWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: disputeWh,
+    });
+    assert.ok(store.auditEvents.some((e) => e.id === "evt_dp_1" && e.kind === "risk_hold"));
+
+    // Full charge.refunded transitions subscription to canceled and logs refund_canceled.
+    const refundWh = Buffer.from(
+      JSON.stringify({
+        id: "evt_ref_1",
+        type: "charge.refunded",
+        data: { object: { id: "ch_risk_1", customer: "cus_risk_1", refunded: true, amount: 4500, amount_refunded: 4500 } },
+      }),
+    );
+    await fetch(`${baseUrl}/api/v1/webhooks/stripe`, {
+      method: "POST",
+      headers: { "stripe-signature": signStripeWebhook(refundWh, STRIPE_WH_SECRET, Math.floor(Date.now() / 1000)) },
+      body: refundWh,
+    });
+    assert.equal((await store.getSubscription("cus_risk_1")).status, "canceled");
+    assert.ok(store.auditEvents.some((e) => e.id === "evt_ref_1" && e.kind === "refund_canceled"));
 
     // Subscription deletion revokes refresh.
     const cancelWh = Buffer.from(
@@ -315,5 +608,107 @@ describe("Hadron+ Firebase Functions backend", () => {
     const manifest = await fetch(`${baseUrl}/api/v1/boosts/manifest`).then((r) => r.json());
     assert.equal(manifest.version, 1);
     assert.ok(manifest.packs.length >= 4);
+  });
+
+  it("claims a 1-year free launch pass without a card, idempotently re-issues, and enforces expiry/disable", async () => {
+    const bad = await fetch(`${baseUrl}/api/v1/promo/claim-free-year`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email" }),
+    });
+    assert.equal(bad.status, 400);
+
+    const claim1Resp = await fetch(`${baseUrl}/api/v1/promo/claim-free-year`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "Launch.User@Example.Test" }),
+    });
+    assert.equal(claim1Resp.status, 200);
+    const claim1 = await claim1Resp.json();
+    assert.equal(claim1.status, "activated");
+    assert.equal(claim1.plan, "launch-year");
+    assert.equal(claim1.already_claimed, false);
+    assert.ok(claim1.token.startsWith("hadron1."));
+
+    const verified = verifyEntitlementToken(claim1.token, pubkeyHex);
+    assert.equal(verified.payload.sub, "launch.user@example.test");
+    assert.equal(verified.payload.plan, "launch-year");
+    assert.equal(verified.payload.exp, claim1.expires_at);
+
+    // Second claim returns same expiry idempotently.
+    const claim2Resp = await fetch(`${baseUrl}/api/v1/promo/claim-free-year`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "launch.user@example.test" }),
+    });
+    assert.equal(claim2Resp.status, 200);
+    const claim2 = await claim2Resp.json();
+    assert.equal(claim2.already_claimed, true);
+    assert.equal(claim2.expires_at, claim1.expires_at);
+
+    // Unlocks sync & refresh, and gives clear 400 on billing portal.
+    const refResp = await fetch(`${baseUrl}/api/v1/license/refresh`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claim1.token}` },
+    });
+    assert.equal(refResp.status, 200);
+
+    const portalResp = await fetch(`${baseUrl}/api/v1/billing/portal`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claim1.token}` },
+    });
+    assert.equal(portalResp.status, 400);
+
+    // Expired launch pass rejects claim (409) and refresh (403).
+    const pastEnd = Math.floor(Date.now() / 1000) - 60;
+    await store.saveSubscription({
+      sub: "expired.launch@example.test",
+      email: "expired.launch@example.test",
+      provider: "launch_promo",
+      interval: "launch_year",
+      status: "active",
+      currentPeriodEnd: pastEnd,
+      updatedAt: pastEnd,
+    });
+    const expClaim = await fetch(`${baseUrl}/api/v1/promo/claim-free-year`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "expired.launch@example.test" }),
+    });
+    assert.equal(expClaim.status, 409);
+
+    const expTok = mintEntitlementToken(TEST_SEED_HEX, {
+      sub: "expired.launch@example.test",
+      plan: "launch-year",
+      iat: pastEnd - 100,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const expRefresh = await fetch(`${baseUrl}/api/v1/license/refresh`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${expTok}` },
+    });
+    assert.equal(expRefresh.status, 403);
+
+    // Disabled promo returns 403.
+    const disabledServer = http.createServer(
+      createApiHandler({
+        store: new MemoryStore(),
+        ed25519PrivateKey: TEST_SEED_HEX,
+        billing: { publicBaseUrl: "https://hadron-browser.web.app" },
+        launchPromo: { enabled: false, durationDays: 365, offerEndsAt: 1827792000 },
+      }),
+    );
+    await new Promise((resolve) => disabledServer.listen(0, "127.0.0.1", resolve));
+    const dAddr = disabledServer.address();
+    try {
+      const disResp = await fetch(`http://127.0.0.1:${dAddr.port}/api/v1/promo/claim-free-year`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "new@example.test" }),
+      });
+      assert.equal(disResp.status, 403);
+    } finally {
+      await new Promise((resolve) => disabledServer.close(resolve));
+    }
   });
 });

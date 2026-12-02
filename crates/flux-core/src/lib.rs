@@ -1879,6 +1879,7 @@ pub fn run(intent: cli::LaunchIntent) {
             license::license_cloud_health,
             license::license_start_checkout,
             license::license_claim_checkout,
+            license::license_claim_free_year,
             license::license_refresh,
             license::license_billing_portal,
             vault::vault_why,

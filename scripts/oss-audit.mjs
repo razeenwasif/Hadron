@@ -123,6 +123,16 @@ const RULES = [
     re: /\b[a-z0-9-]+\.tail[a-f0-9]+\.ts\.net\b/gi,
     msg: "Personal Tailscale MagicDNS hostname",
   },
+  {
+    id: "stripe-api-key",
+    re: /\b[sr]k_(?:live|test)_[0-9A-Za-z]{16,}\b/g,
+    msg: "Stripe secret or restricted API key",
+  },
+  {
+    id: "stripe-webhook-secret",
+    re: /\bwhsec_[0-9A-Za-z]{16,}\b/g,
+    msg: "Stripe webhook signing secret",
+  },
 ];
 
 export function auditWorkflow(relPath, text) {
