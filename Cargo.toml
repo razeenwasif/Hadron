@@ -20,6 +20,7 @@ members = [
     "crates/flux-neutron",
     "crates/flux-tachyon",
     "crates/flux-vault",
+    "crates/flux-vpn",
 ]
 
 [workspace.package]
@@ -69,6 +70,7 @@ flux-filter = { path = "crates/flux-filter" }
 flux-neutron = { path = "crates/flux-neutron" }
 flux-tachyon = { path = "crates/flux-tachyon" }
 flux-vault = { path = "crates/flux-vault" }
+flux-vpn = { path = "crates/flux-vpn" }
 
 # ── Performance profiles ─────────────────────────────────────────────────────
 # Release: maximum throughput, minimum binary size. LTO + 1 codegen unit costs
@@ -158,6 +160,8 @@ opt-level = "z"
 [profile.release.package.miniz_oxide]
 opt-level = "z"
 [profile.release.package.regex-automata]
+opt-level = "z"
+[profile.release.package.smoltcp]
 opt-level = "z"
 
 # Fast iteration build (install-windows.ps1 -Fast / `cargo build --profile

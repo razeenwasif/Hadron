@@ -7,7 +7,7 @@ import { density, setDensity, type Density } from "./interfacePreferences";
  * localStorage) or behind flux-core commands — this page is just a tidy front end
  * over what already existed, plus the privacy controls that had no home here.
  */
-import { For, Show, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { For, Show, Suspense, createSignal, lazy, onCleanup, onMount, type Component } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 
 import { terminalScreenReader, setTerminalScreenReader } from "./terminalAccessibility";
@@ -41,6 +41,7 @@ import {
   wallpaper,
 } from "./wallpaper";
 import { setSilkWaves, silkWaves } from "./start/silkWavesPref";
+const VpnPanel = lazy(() => import("./VpnPop"));
 import {
   ARCHIVE_URL,
   BOOKMARKS_URL,
@@ -1333,6 +1334,14 @@ const SettingsPage: Component<{ onNavigate: (url: string) => void; inPane?: bool
               disabled={controlsDisabled() || !requestControls()}
               onClick={toggleHttps}
             />
+          </Row>
+          <Row
+            label="Hadron VPN (WireGuard &amp; WARP)"
+            hint="Encrypt browser traffic inside Hadron's Rust proxy with 1-click free Cloudflare WARP or imported WireGuard .conf profiles."
+          >
+            <Suspense>
+              <VpnPanel inline />
+            </Suspense>
           </Row>
           <Row
             label="Proxy (HTTP / SOCKS5)"

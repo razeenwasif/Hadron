@@ -69,6 +69,7 @@ flux-filter.workspace = true
 flux-import.workspace = true
 flux-search.workspace = true
 flux-vault.workspace = true
+flux-vpn.workspace = true
 
 # OS secret store for the vault's data key (#61): Windows Credential Manager,
 # macOS Keychain, Linux Secret Service (pure-rust zbus + crypto-rust, no C deps).

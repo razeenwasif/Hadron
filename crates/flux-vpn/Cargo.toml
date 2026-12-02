@@ -1,0 +1,28 @@
+[package]
+name = "flux-vpn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Userspace WireGuard and Cloudflare WARP client over smoltcp for Hadron"
+
+[lints]
+workspace = true
+
+[dependencies]
+boringtun = "0.7"
+smoltcp = { version = "0.12", default-features = false, features = [
+    "std",
+    "medium-ip",
+    "proto-ipv4",
+    "proto-ipv6",
+    "socket-tcp",
+    "socket-udp",
+] }
+tokio = { version = "1", features = ["net", "rt", "sync", "time", "io-util", "macros"] }
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+base64 = "0.22"
+rand = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true

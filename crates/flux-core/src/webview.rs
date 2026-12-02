@@ -1113,11 +1113,16 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
             // drawn; the shell's webview_show reveals it.
             let _ = child.hide();
         }
-        // Tor, Private, and Burner tabs disable WebRTC in the engine too (audit S6):
+        // Tor, Private, Burner, and VPN-routed tabs disable WebRTC in the engine too (audit S6):
         // ICE UDP bypasses proxies/mDNS and exposes local interfaces.
         #[cfg(target_os = "macos")]
-        if tor || private || ephemeral {
-            let _ = child.with_webview(|p| crate::tor::disable_webrtc(p.inner() as _));
+        {
+            let vpn_webrtc = app
+                .try_state::<std::sync::Arc<crate::vpn::VpnState>>()
+                .is_some_and(|v| v.should_block_webrtc(container, ephemeral));
+            if tor || private || ephemeral || vpn_webrtc {
+                let _ = child.with_webview(|p| crate::tor::disable_webrtc(p.inner() as _));
+            }
         }
         #[cfg(target_os = "macos")]
         let _ = child.with_webview(move |p| unsafe {
@@ -2577,6 +2582,34 @@ blockGl(window.OffscreenCanvas&&OffscreenCanvas.prototype);
         for wv in app.webviews().values() {
             let _ = wv.with_webview(move |p| set_webview_occlusion(p, enabled));
         }
+    }
+
+    /// Sync WebKit's `_setPeerConnectionEnabled:` across open browser tabs when
+    /// Hadron VPN connects, disconnects, or updates container routing options.
+    pub fn sync_webrtc_for_vpn(app: &tauri::AppHandle, vpn: &crate::vpn::VpnState) {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(st) = app.try_state::<crate::state::FluxState>() {
+                for entry in st.tabs.iter() {
+                    let t = entry.value();
+                    if !matches!(t.kind, crate::state::TabKind::Browser)
+                        || t.tor
+                        || t.private
+                        || t.ephemeral
+                    {
+                        continue;
+                    }
+                    let enabled = !vpn.should_block_webrtc(t.container, false);
+                    if let Some(wv) = app.get_webview(&label(t.id)) {
+                        let _ = wv.with_webview(move |p| {
+                            crate::tor::set_webrtc_enabled(p.inner() as _, enabled)
+                        });
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, vpn);
     }
 
     /// When the main window loses focus, keep Mission Control live for 30 s, then

@@ -252,6 +252,11 @@ export type ActionCapability = "read_only" | "page_mutate" | "sensitive"
  */
 export type StepGuard = { kind: StepKind; capability?: ActionCapability; why: string; effect: string; blocked: string | null; preview: string; fingerprint: string }
 export type NetProxyStatus = { enabled: boolean; port: number; doh_provider: string; lan_shield: boolean; cname_uncloak: boolean; cache_len: number }
+/**
+ * Sanitized profile metadata sent to the frontend (never contains private keys).
+ */
+export type VpnProfileSummary = { id: string; name: string; kind: string; endpoint: string; address_v4: string; mtu: number; created_ms: number; provisioned: boolean }
+export type VpnStatus = { state: string; active_profile_id: string | null; active_profile_name: string | null; exit_ip: string | null; exit_country: string | null; rx_bytes: number; tx_bytes: number; kill_switch: boolean; block_webrtc: boolean; routing_mode: string; routed_containers: number[]; route_ephemeral: boolean; connected_since_ms: number | null; last_error: string | null; profiles: VpnProfileSummary[] }
 export type LicenseStatus = { tier: string; active: boolean; is_admin: boolean; account_email: string | null; in_grace: boolean; subject: string | null; expires_at: number | null; features: string[]; plus_build: boolean }
 /**
  * Live per-host telemetry recorded by the proxy for a tab's X-Ray inspector.

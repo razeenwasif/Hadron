@@ -128,6 +128,7 @@ pub mod trace;
 pub mod trackers;
 pub mod tracking;
 pub mod tts;
+pub mod vpn;
 pub mod tui_apps;
 pub mod update;
 pub mod vault;
@@ -471,7 +472,16 @@ fn init_privacy(app: &tauri::App, boot_started: std::time::Instant) {
     );
     #[cfg(desktop)]
     netproxy_state.start(app.handle().clone());
+    // Built-in userspace WireGuard / Cloudflare WARP VPN.
+    let vpn_state = std::sync::Arc::new(
+        match app.path().app_data_dir().ok().map(|d| d.join("vpn.json")) {
+            Some(p) => vpn::VpnState::restore(p),
+            None => vpn::VpnState::new(),
+        },
+    );
+    netproxy_state.attach_vpn(std::sync::Arc::clone(&vpn_state));
     app.manage(netproxy_state);
+    app.manage(vpn_state);
     // Tracking prevention (#58) — native WebView2 3rd-party blocking.
     app.manage(
         match app.path().app_data_dir().ok().map(|d| d.join("tracking.txt")) {
@@ -1422,6 +1432,14 @@ pub fn run(intent: cli::LaunchIntent) {
             netproxy::netproxy_set,
             netproxy::netproxy_allow_lan,
             netproxy::netproxy_set_relay,
+            vpn::vpn_status,
+            vpn::vpn_connect,
+            vpn::vpn_disconnect,
+            vpn::vpn_import_conf,
+            vpn::vpn_delete_profile,
+            vpn::vpn_rotate_warp,
+            vpn::vpn_set_options,
+            vpn::vpn_check_ip,
             xray::tab_xray,
             xray::tab_xray_kill_process,
             xray::tab_xray_nuke_site,

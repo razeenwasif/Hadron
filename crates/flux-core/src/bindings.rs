@@ -168,6 +168,8 @@ pub fn generate_ts() -> String {
         specta::ts::export::<flux_agent::steps::ActionCapability>(&c),
         specta::ts::export::<flux_agent::steps::StepGuard>(&c),
         specta::ts::export::<NetProxyStatus>(&c),
+        specta::ts::export::<crate::vpn::VpnProfileSummary>(&c),
+        specta::ts::export::<crate::vpn::VpnStatus>(&c),
         specta::ts::export::<LicenseStatus>(&c),
         specta::ts::export::<HostRecord>(&c),
         specta::ts::export::<XRayHost>(&c),

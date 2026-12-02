@@ -135,14 +135,14 @@ pub fn supported() -> bool {
     }
 }
 
-/// Turn WebRTC off in a WKWebView's preferences, through WebKit's private
-/// `_setPeerConnectionEnabled:` (checked with respondsToSelector, so a WebKit
-/// without it is left alone; NO_WEBRTC_JS still runs in every frame).
+/// Toggle WebRTC in a WKWebView's preferences via WebKit's private
+/// `_setPeerConnectionEnabled:` (checked with `respondsToSelector`, so a WebKit
+/// without it is left alone; NO_WEBRTC_JS still runs in every frame for Private/Tor).
 #[cfg(target_os = "macos")]
-// The one caller passes the webview's own WKWebView, and null is checked here.
+// Caller passes the webview's own WKWebView, and null is checked here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn disable_webrtc(wk: *mut objc::runtime::Object) {
-    use objc::runtime::{Object, BOOL, NO};
+pub fn set_webrtc_enabled(wk: *mut objc::runtime::Object, enabled: bool) {
+    use objc::runtime::{Object, BOOL, NO, YES};
     use objc::{msg_send, sel, sel_impl};
     if wk.is_null() {
         return;
@@ -158,11 +158,21 @@ pub fn disable_webrtc(wk: *mut objc::runtime::Object) {
         }
         let can: BOOL = msg_send![prefs, respondsToSelector: sel!(_setPeerConnectionEnabled:)];
         if can != NO {
-            let _: () = msg_send![prefs, _setPeerConnectionEnabled: NO];
-        } else {
+            let val: BOOL = if enabled { YES } else { NO };
+            let _: () = msg_send![prefs, _setPeerConnectionEnabled: val];
+        } else if !enabled {
             tracing::warn!(target: "flux::tor", "this WebKit can't turn WebRTC off; the page script is the only guard");
         }
     }
+}
+
+/// Turn WebRTC off in a WKWebView's preferences, through WebKit's private
+/// `_setPeerConnectionEnabled:` (checked with respondsToSelector, so a WebKit
+/// without it is left alone; NO_WEBRTC_JS still runs in every frame).
+#[cfg(target_os = "macos")]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn disable_webrtc(wk: *mut objc::runtime::Object) {
+    set_webrtc_enabled(wk, false);
 }
 
 /// Every frame of a Private, Burner, or Tor tab, before the page: neutralize

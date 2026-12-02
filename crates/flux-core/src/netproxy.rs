@@ -90,6 +90,7 @@ pub struct NetProxyState {
     nav_targets: DashMap<TabId, (String, Instant)>,
     tab_hosts: DashMap<TabId, DashMap<String, HostRecord>>,
     relay: Arc<dyn crate::plus::RelayProvider>,
+    vpn: RwLock<Option<Arc<crate::vpn::VpnState>>>,
 }
 
 impl Default for NetProxyState {
@@ -109,7 +110,20 @@ impl NetProxyState {
             nav_targets: DashMap::new(),
             tab_hosts: DashMap::new(),
             relay: Arc::new(crate::plus::DirectRelayProvider),
+            vpn: RwLock::new(None),
         }
+    }
+
+    pub fn attach_vpn(&self, vpn: Arc<crate::vpn::VpnState>) {
+        *self.vpn.write() = Some(vpn);
+    }
+
+    pub fn vpn_route(&self, container: u32, ephemeral: bool) -> crate::vpn::VpnRoute {
+        self.vpn
+            .read()
+            .as_ref()
+            .map(|v| v.route_for(container, ephemeral))
+            .unwrap_or(crate::vpn::VpnRoute::Direct)
     }
 
     pub fn relay_provider_name(&self) -> &'static str {
@@ -621,8 +635,28 @@ async fn handle_connection(
         }
     }
 
-    // 3. DNS Resolution (DoH + CNAME chain inspection)
-    let (ips, cnames) = resolve_host(&proxy, &target_host, target_port, &cfg.doh_provider).await?;
+    // 3. VPN routing check & DNS Resolution (in-tunnel DNS when VPN is active; DoH otherwise)
+    let vpn_route = proxy.vpn_route(attr.container, attr.ephemeral);
+    let clean_host = strip_brackets(&target_host).to_ascii_lowercase();
+    let is_local_name = is_private_host(&target_host)
+        || (is_internal_dns_bypass(&target_host) && clean_host.parse::<IpAddr>().is_err());
+
+    if !is_local_name && matches!(vpn_route, crate::vpn::VpnRoute::KillBlocked) {
+        proxy.record_host(attr.tab_id, &target_host, true, None, Some("vpn-kill-switch"), false);
+        let _ = client
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nX-Hadron-Block: vpn-kill-switch\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    }
+
+    let (ips, cnames) = match &vpn_route {
+        crate::vpn::VpnRoute::Tunnel(tun)
+            if !is_local_name && clean_host.parse::<IpAddr>().is_err() =>
+        {
+            (tun.resolve_host(&clean_host).await?, Vec::new())
+        }
+        _ => resolve_host(&proxy, &target_host, target_port, &cfg.doh_provider).await?,
+    };
     let primary_cname = cnames.last().cloned();
     let literal_private = is_private_host(&target_host);
     let resolved_private = ips.iter().any(|&ip| is_private_ip(ip));
@@ -667,17 +701,31 @@ async fn handle_connection(
         }
     }
 
-    // 6. Connect upstream & zero-copy bidirectional splice (or per-container relay)
+    // 6. Connect upstream & zero-copy bidirectional splice (or VPN / per-container relay)
     let mut upstream = if !is_local {
-        if let Some(relay_url) = proxy.upstream_relay(attr.container, attr.ephemeral) {
-            connect_via_http_relay(&relay_url, &target_host, target_port).await?
-        } else {
-            connect_first(&ips, target_port).await?
+        match &vpn_route {
+            crate::vpn::VpnRoute::Tunnel(tun) => {
+                UpstreamStream::Vpn(tun.connect_first(&ips, target_port).await?)
+            }
+            crate::vpn::VpnRoute::KillBlocked => {
+                proxy.record_host(attr.tab_id, &target_host, true, None, Some("vpn-kill-switch"), false);
+                let _ = client
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nX-Hadron-Block: vpn-kill-switch\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+                return Ok(());
+            }
+            crate::vpn::VpnRoute::Direct => {
+                if let Some(relay_url) = proxy.upstream_relay(attr.container, attr.ephemeral) {
+                    UpstreamStream::Direct(connect_via_http_relay(&relay_url, &target_host, target_port).await?)
+                } else {
+                    UpstreamStream::Direct(connect_first(&ips, target_port).await?)
+                }
+            }
         }
     } else {
-        connect_first(&ips, target_port).await?
+        UpstreamStream::Direct(connect_first(&ips, target_port).await?)
     };
-    let _ = upstream.set_nodelay(true);
+    upstream.set_nodelay();
 
     if is_connect {
         client
@@ -705,6 +753,65 @@ async fn handle_connection(
 
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
     Ok(())
+}
+
+enum UpstreamStream {
+    Direct(TcpStream),
+    Vpn(flux_vpn::VpnTcpStream),
+}
+
+impl UpstreamStream {
+    fn set_nodelay(&self) {
+        if let Self::Direct(s) = self {
+            let _ = s.set_nodelay(true);
+        }
+    }
+}
+
+impl tokio::io::AsyncRead for UpstreamStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Direct(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            Self::Vpn(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for UpstreamStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Direct(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            Self::Vpn(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Direct(s) => std::pin::Pin::new(s).poll_flush(cx),
+            Self::Vpn(s) => std::pin::Pin::new(s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Direct(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            Self::Vpn(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+        }
+    }
 }
 
 async fn connect_via_http_relay(
@@ -1502,6 +1609,94 @@ mod tests {
                 let n2 = client.read(&mut out).await.unwrap();
                 assert_eq!(&out[..n2], b"DIRECT:hi");
                 assert_eq!(seen_relay.lock().len(), 1, "container 0 bypassed relay");
+            }
+        });
+    }
+
+    #[test]
+    fn vpn_kill_switch_blocks_public_hosts_and_allows_localhost() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let local_srv = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let local_port = local_srv.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                if let Ok((mut s, _)) = local_srv.accept().await {
+                    let mut buf = [0u8; 32];
+                    if let Ok(n) = s.read(&mut buf).await {
+                        let _ = s.write_all(&buf[..n]).await;
+                    }
+                }
+            });
+
+            let vpn = Arc::new(crate::vpn::VpnState::new());
+            vpn.set_desired_for_test(true);
+
+            let proxy = Arc::new(NetProxyState::new());
+            proxy.attach_vpn(vpn);
+
+            let proxy_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let proxy_addr = proxy_l.local_addr().unwrap();
+
+            // 1. Public host while tunnel is down & kill switch active -> 503 X-Hadron-Block: vpn-kill-switch
+            {
+                let p = Arc::clone(&proxy);
+                let accept = proxy_l.accept();
+                let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+                let (server, _) = accept.await.unwrap();
+                let env = MockEnv {
+                    page_url: "https://example.com/".into(),
+                    page_host: "example.com".into(),
+                    blocked_hosts: vec![],
+                    allow_lan: false,
+                    https_only: false,
+                    top_level: true,
+                    container: 0,
+                    ephemeral: false,
+                    lan_events: Mutex::new(vec![]),
+                };
+                tokio::spawn(async move { handle_connection(p, &env, server).await });
+                client
+                    .write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+                    .await
+                    .unwrap();
+                let mut out = vec![0u8; 256];
+                let n = client.read(&mut out).await.unwrap();
+                let text = String::from_utf8_lossy(&out[..n]);
+                assert!(text.starts_with("HTTP/1.1 503"), "{text}");
+                assert!(text.contains("X-Hadron-Block: vpn-kill-switch"), "{text}");
+            }
+
+            // 2. Explicit 127.0.0.1 top-level navigation still works cleanly
+            {
+                let p = Arc::clone(&proxy);
+                let accept = proxy_l.accept();
+                let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+                let (server, _) = accept.await.unwrap();
+                let env = MockEnv {
+                    page_url: format!("http://127.0.0.1:{local_port}/"),
+                    page_host: "127.0.0.1".into(),
+                    blocked_hosts: vec![],
+                    allow_lan: true,
+                    https_only: false,
+                    top_level: true,
+                    container: 0,
+                    ephemeral: false,
+                    lan_events: Mutex::new(vec![]),
+                };
+                tokio::spawn(async move { handle_connection(p, &env, server).await });
+                client
+                    .write_all(
+                        format!("CONNECT 127.0.0.1:{local_port} HTTP/1.1\r\nHost: 127.0.0.1:{local_port}\r\n\r\n")
+                            .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let mut out = vec![0u8; 128];
+                let n = client.read(&mut out).await.unwrap();
+                assert!(String::from_utf8_lossy(&out[..n]).starts_with("HTTP/1.1 200"));
+                client.write_all(b"lan-ok").await.unwrap();
+                let n2 = client.read(&mut out).await.unwrap();
+                assert_eq!(&out[..n2], b"lan-ok");
             }
         });
     }

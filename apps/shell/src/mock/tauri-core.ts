@@ -3280,9 +3280,86 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return Promise.resolve(undefined as T);
     case "scribe_perform":
       return Promise.resolve(true as T);
+    case "vpn_status":
+      return Promise.resolve(mockVpnStatus() as T);
+    case "vpn_connect":
+      mockVpn.state = "connected";
+      if (args?.profileId) mockVpn.active_profile_id = String(args.profileId);
+      mockVpn.exit_ip = "104.28.204.7";
+      mockVpn.exit_country = "US";
+      return Promise.resolve(mockVpnStatus() as T);
+    case "vpn_disconnect":
+      mockVpn.state = "disconnected";
+      mockVpn.exit_ip = null;
+      mockVpn.exit_country = null;
+      return Promise.resolve(mockVpnStatus() as T);
+    case "vpn_import_conf": {
+      const id = `wg-${Date.now()}`;
+      mockVpn.profiles.push({
+        id,
+        name: String(args?.name ?? "WireGuard"),
+        kind: "wireguard",
+        endpoint: "185.159.157.2:51820",
+        address_v4: "10.2.0.2",
+        mtu: 1280,
+        created_ms: Date.now(),
+        provisioned: true,
+      });
+      mockVpn.active_profile_id = id;
+      return Promise.resolve(mockVpnStatus() as T);
+    }
+    case "vpn_delete_profile":
+      mockVpn.profiles = mockVpn.profiles.filter((p) => p.id !== String(args?.profileId));
+      return Promise.resolve(mockVpnStatus() as T);
+    case "vpn_rotate_warp":
+    case "vpn_check_ip":
+      return Promise.resolve(mockVpnStatus() as T);
+    case "vpn_set_options":
+      if (typeof args?.killSwitch === "boolean") mockVpn.kill_switch = args.killSwitch;
+      if (typeof args?.blockWebrtc === "boolean") mockVpn.block_webrtc = args.blockWebrtc;
+      if (typeof args?.routingMode === "string") mockVpn.routing_mode = args.routingMode;
+      if (Array.isArray(args?.routedContainers)) mockVpn.routed_containers = args.routedContainers as number[];
+      if (typeof args?.routeEphemeral === "boolean") mockVpn.route_ephemeral = args.routeEphemeral;
+      return Promise.resolve(mockVpnStatus() as T);
     default:
       return Promise.resolve(undefined as T);
   }
+}
+
+const mockVpn = {
+  state: "disconnected",
+  active_profile_id: "warp-free",
+  exit_ip: null as string | null,
+  exit_country: null as string | null,
+  kill_switch: true,
+  block_webrtc: true,
+  routing_mode: "all",
+  routed_containers: [] as number[],
+  route_ephemeral: true,
+  profiles: [
+    {
+      id: "warp-free",
+      name: "Cloudflare WARP (Free)",
+      kind: "warp",
+      endpoint: "engage.cloudflareclient.com:2408",
+      address_v4: "auto",
+      mtu: 1280,
+      created_ms: 0,
+      provisioned: false,
+    },
+  ],
+};
+
+function mockVpnStatus() {
+  const active = mockVpn.profiles.find((p) => p.id === mockVpn.active_profile_id);
+  return {
+    ...mockVpn,
+    active_profile_name: active?.name ?? null,
+    rx_bytes: mockVpn.state === "connected" ? 48_120 : 0,
+    tx_bytes: mockVpn.state === "connected" ? 12_400 : 0,
+    connected_since_ms: mockVpn.state === "connected" ? Date.now() - 5000 : null,
+    last_error: null,
+  };
 }
 
 const mockVaultFiles: Record<string, string> = {

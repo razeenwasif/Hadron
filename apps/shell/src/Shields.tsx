@@ -11,11 +11,13 @@ import Icon from "./Icon";
 import { activeId, activeTab, isLoading } from "./store";
 
 const ShieldsPop = lazy(() => import("./ShieldsPop"));
+const VpnPop = lazy(() => import("./VpnPop"));
 
 const Shields: Component<{ onNavigate: (url: string) => void }> = (props) => {
   const [status, setStatus] = createSignal<ShieldsStatus | null>(null);
   const [blocked, setBlocked] = createSignal(0);
   const [open, setOpen] = createSignal(false);
+  const [vpnOpen, setVpnOpen] = createSignal(false);
   // Just the page's blocked count for the badge (cheap, refreshed on navigation
   // and pushed as blocks happen — the popover polls the full status itself).
   const pollBadge = () => {
@@ -43,10 +45,32 @@ const Shields: Component<{ onNavigate: (url: string) => void }> = (props) => {
     <div style={{ display: "contents" }}>
       <button
         type="button"
+        classList={{ "icon-btn": true, active: vpnOpen() }}
+        title="Hadron VPN (WireGuard / WARP)"
+        aria-label="Hadron VPN"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(false);
+          setVpnOpen((v) => !v);
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="7" width="10" height="7" rx="1.8" />
+          <path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" />
+        </svg>
+      </button>
+      <Show when={vpnOpen()}>
+        <VpnPop onClose={() => setVpnOpen(false)} />
+      </Show>
+      <button
+        type="button"
         classList={{ "icon-btn": true, active: open() }}
         title={blocked() ? `Shields — ${blocked()} blocked on this page` : "Shields — content blocker"}
         aria-label="Shields — content blocker"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setVpnOpen(false);
+          setOpen((v) => !v);
+        }}
       >
         <Icon name="shields" />
         <Show when={status()?.request_metrics && blocked() > 0}>
