@@ -41,9 +41,50 @@
     }
   }
 
-  // 1) window.open(url, …) → new tab. Return a minimal stub window so callers
-  //    don't mistake the handoff for a blocked popup. (Real popup semantics —
-  //    a live opener for OAuth handshakes — are out of scope here.)
+  function wantsNativePopup(url, target, features) {
+    var feat = features == null ? "" : String(features).trim();
+    if (/\b(?:noopener|noreferrer)\b/i.test(feat)) return false;
+    var rawUrl = url == null ? "" : String(url).trim();
+    if (!rawUrl || /^about:blank$/i.test(rawUrl)) return true;
+    if (feat.length > 0) return true;
+    var t = target == null ? "" : String(target).trim().toLowerCase();
+    if (t && t !== "_blank") return true;
+    try {
+      var u = new URL(rawUrl, document.baseURI);
+      var h = u.hostname.toLowerCase();
+      var p = u.pathname.toLowerCase();
+      if (
+        h === "accounts.google.com" ||
+        h === "appleid.apple.com" ||
+        h === "login.microsoftonline.com" ||
+        h === "login.live.com" ||
+        h === "auth0.com" ||
+        h.endsWith(".auth0.com") ||
+        h === "okta.com" ||
+        h.endsWith(".okta.com")
+      ) {
+        return true;
+      }
+      if (
+        p.indexOf("/o/oauth2/") !== -1 ||
+        p.indexOf("/signin/oauth") !== -1 ||
+        p.indexOf("/login/oauth") !== -1 ||
+        p.indexOf("/oauth/") !== -1 ||
+        p.indexOf("/oauth2/") !== -1 ||
+        p.indexOf("/authorize") !== -1 ||
+        p.indexOf("googlepopup") !== -1 ||
+        p.indexOf("google-auth") !== -1 ||
+        p.indexOf("googleauth") !== -1
+      ) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // 1) window.open(url, …) → preserve real WebKit popups when the caller needs
+  //    window.opener (e.g. OAuth/SSO flows, named windows, sized popups, or
+  //    empty/about:blank popups), otherwise open a normal Flux tab.
   var nativeOpen = window.open;
   window.open = function (url, target, features) {
     var t = target == null ? "" : String(target).toLowerCase();
@@ -60,6 +101,13 @@
     // instead of becoming a focused Flux tab.
     var ua = navigator.userActivation;
     if (ua && !ua.isActive) return null;
+    if (wantsNativePopup(url, target, features)) {
+      try {
+        return nativeOpen.apply(window, arguments);
+      } catch (e) {
+        return null;
+      }
+    }
     if (url && fluxOpen(String(url), false)) {
       return {
         closed: false,

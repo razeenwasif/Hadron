@@ -297,7 +297,7 @@ describe("newtab.js", () => {
       document: { baseURI: "https://example.com/page", addEventListener: () => {} },
       navigator: active === undefined ? {} : { userActivation: { isActive: active } },
     });
-    return { open: window.open as (url?: string, target?: string) => unknown, opened, native };
+    return { open: window.open as (url?: string, target?: string, features?: string) => unknown, opened, native };
   };
 
   it("refuses a scripted popup with no user gesture", () => {
@@ -327,5 +327,34 @@ describe("newtab.js", () => {
         ],
       ]);
     }
+  });
+
+  it("keeps Google OAuth and SSO popups native so window.opener works", () => {
+    const page = loadNewtab(true);
+    page.open("https://accounts.google.com/o/oauth2/v2/auth?client_id=123", "_blank");
+    page.open("https://www.notion.so/api/v3/googleAuth", "google-login", "width=500,height=600");
+    page.open("", "oauth", "width=500,height=600");
+    page.open("about:blank", "_blank");
+    expect(page.opened).toEqual([]);
+    expect(page.native.length).toBe(4);
+  });
+
+  it("routes explicit noopener/noreferrer popups to a Flux tab", () => {
+    const page = loadNewtab(true);
+    expect(page.open("https://example.org/", "_blank", "noopener,noreferrer")).not.toBeNull();
+    expect(page.opened).toEqual([
+      [
+        "plugin:fluxtab|chrome_open_url",
+        { url: "https://example.org/", background: false, ephemeral: false, nonce: "__FLUX_NONCE__" },
+      ],
+    ]);
+    expect(page.native).toEqual([]);
+  });
+
+  it("still blocks scripted OAuth popups without user activation", () => {
+    const page = loadNewtab(false);
+    expect(page.open("https://accounts.google.com/o/oauth2/v2/auth?client_id=123", "_blank")).toBeNull();
+    expect(page.opened).toEqual([]);
+    expect(page.native).toEqual([]);
   });
 });

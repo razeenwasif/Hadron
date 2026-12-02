@@ -262,9 +262,11 @@ pub fn install(app: &AppHandle, webview: &Webview) {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
+    use objc::declare::ClassDecl;
     use objc::runtime::{self, Class, Imp, Object, Sel, NO, YES};
-    use objc::{class, msg_send, sel, sel_impl};
-    use std::ffi::{c_void, CStr};
+    use objc::{class, msg_send, sel, sel_impl, Encode, Encoding};
+    use std::cell::RefCell;
+    use std::ffi::{c_void, CStr, CString};
     use std::sync::atomic::AtomicBool;
     use std::sync::OnceLock;
     use tauri::Manager;
@@ -276,11 +278,64 @@ mod mac {
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
     static HOOKED: AtomicBool = AtomicBool::new(false);
+    static POPUP_DELEGATE_CLS: OnceLock<usize> = OnceLock::new();
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Size {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        origin: Point,
+        size: Size,
+    }
+
+    unsafe impl Encode for Point {
+        fn encode() -> Encoding {
+            unsafe { Encoding::from_str("{CGPoint=dd}") }
+        }
+    }
+
+    unsafe impl Encode for Size {
+        fn encode() -> Encoding {
+            unsafe { Encoding::from_str("{CGSize=dd}") }
+        }
+    }
+
+    unsafe impl Encode for Rect {
+        fn encode() -> Encoding {
+            unsafe { Encoding::from_str("{CGRect={CGPoint=dd}{CGSize=dd}}") }
+        }
+    }
+
+    struct PopupEntry {
+        window: usize,
+        webview: usize,
+        delegate: usize,
+        parent_window: usize,
+    }
+
+    thread_local! {
+        static POPUPS: RefCell<Vec<PopupEntry>> = const { RefCell::new(Vec::new()) };
+    }
 
     type MediaFn =
         extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, isize, *mut Object);
     type OpenPanelFn =
         extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, *mut Object);
+    type CreateWebViewFn =
+        extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, *mut Object) -> *mut Object;
 
     // WKPermissionDecision
     const PROMPT: isize = 0;
@@ -326,10 +381,20 @@ mod mac {
                 runtime::method_setImplementation(pm, panel_imp);
             }
 
+            let popup_sel =
+                sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:);
+            let popup_imp = std::mem::transmute::<CreateWebViewFn, Imp>(create_popup_webview);
+            let cm = runtime::class_getInstanceMethod(cls, popup_sel) as *mut runtime::Method;
+            if cm.is_null() {
+                runtime::class_addMethod(cls, popup_sel, popup_imp, c"@@:@@@@".as_ptr());
+            } else {
+                runtime::method_setImplementation(cm, popup_imp);
+            }
+
             HOOKED.store(true, Ordering::Relaxed);
             tracing::info!(
                 target: "flux::permissions",
-                "camera, microphone, and async file open panel follow Flux's UIDelegate"
+                "camera, microphone, async file open panel, and OAuth popups follow Flux's UIDelegate"
             );
         }
         // WebKit notes which optional methods a delegate has when it is set.
@@ -497,6 +562,238 @@ mod mac {
             GRANT
         } else {
             PROMPT
+        }
+    }
+
+    unsafe fn popup_delegate_class() -> *const Class {
+        let ptr = *POPUP_DELEGATE_CLS.get_or_init(|| {
+            if let Some(mut decl) = ClassDecl::new("FluxPopupDelegate", class!(NSObject)) {
+                decl.add_method(
+                    sel!(webViewDidClose:),
+                    popup_webview_did_close as extern "C" fn(&Object, Sel, *mut Object),
+                );
+                decl.add_method(
+                    sel!(windowWillClose:),
+                    popup_window_will_close as extern "C" fn(&Object, Sel, *mut Object),
+                );
+                decl.add_method(
+                    sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:),
+                    create_popup_webview as CreateWebViewFn,
+                );
+                decl.register() as *const Class as usize
+            } else {
+                class!(FluxPopupDelegate) as *const Class as usize
+            }
+        });
+        ptr as *const Class
+    }
+
+    extern "C" fn popup_webview_did_close(_this: &Object, _cmd: Sel, wv: *mut Object) {
+        if wv.is_null() {
+            return;
+        }
+        let target_win = POPUPS.with(|p| {
+            p.borrow()
+                .iter()
+                .find(|e| e.webview == wv as usize)
+                .map(|e| e.window)
+        });
+        if let Some(win_ptr) = target_win {
+            unsafe {
+                let win = win_ptr as *mut Object;
+                if !win.is_null() {
+                    let _: () = msg_send![win, close];
+                }
+            }
+        }
+    }
+
+    extern "C" fn popup_window_will_close(_this: &Object, _cmd: Sel, note: *mut Object) {
+        if note.is_null() {
+            return;
+        }
+        unsafe {
+            let win: *mut Object = msg_send![note, object];
+            if win.is_null() {
+                return;
+            }
+            let entry = POPUPS.with(|p| {
+                let mut list = p.borrow_mut();
+                list.iter()
+                    .position(|e| e.window == win as usize)
+                    .map(|idx| list.remove(idx))
+            });
+            if let Some(e) = entry {
+                let pwv = e.webview as *mut Object;
+                let pwin = e.window as *mut Object;
+                let pdel = e.delegate as *mut Object;
+                let parent = e.parent_window as *mut Object;
+                if !pwv.is_null() {
+                    let _: () = msg_send![pwv, setUIDelegate: std::ptr::null_mut::<Object>()];
+                    let _: () = msg_send![pwv, removeFromSuperview];
+                    let _: () = msg_send![pwv, release];
+                }
+                if !pwin.is_null() {
+                    let _: () = msg_send![pwin, setDelegate: std::ptr::null_mut::<Object>()];
+                    let _: () = msg_send![pwin, release];
+                }
+                if !pdel.is_null() {
+                    let _: () = msg_send![pdel, release];
+                }
+                if !parent.is_null() {
+                    let _: () = msg_send![parent, makeKeyAndOrderFront: std::ptr::null_mut::<Object>()];
+                }
+            }
+        }
+    }
+
+    extern "C" fn create_popup_webview(
+        _this: &Object,
+        _cmd: Sel,
+        parent_wv: *mut Object,
+        configuration: *mut Object,
+        action: *mut Object,
+        window_features: *mut Object,
+    ) -> *mut Object {
+        unsafe {
+            if parent_wv.is_null() || configuration.is_null() {
+                return std::ptr::null_mut();
+            }
+
+            let mut url_str = String::new();
+            if !action.is_null() {
+                let req: *mut Object = msg_send![action, request];
+                if !req.is_null() {
+                    let ns_url: *mut Object = msg_send![req, URL];
+                    if !ns_url.is_null() {
+                        let abs: *mut Object = msg_send![ns_url, absoluteString];
+                        url_str = ns_string(abs);
+                    }
+                }
+            }
+            let lower = url_str.to_ascii_lowercase();
+            if lower.starts_with("flux://")
+                || lower.starts_with("tauri://")
+                || lower.starts_with("http://tauri.localhost")
+                || lower.starts_with("https://tauri.localhost")
+            {
+                return std::ptr::null_mut();
+            }
+
+            let (fw, fh, fx, fy): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) =
+                if window_features.is_null() {
+                    (None, None, None, None)
+                } else {
+                    let w_obj: *mut Object = msg_send![window_features, width];
+                    let h_obj: *mut Object = msg_send![window_features, height];
+                    let x_obj: *mut Object = msg_send![window_features, x];
+                    let y_obj: *mut Object = msg_send![window_features, y];
+                    (
+                        if w_obj.is_null() { None } else { Some(msg_send![w_obj, doubleValue]) },
+                        if h_obj.is_null() { None } else { Some(msg_send![h_obj, doubleValue]) },
+                        if x_obj.is_null() { None } else { Some(msg_send![x_obj, doubleValue]) },
+                        if y_obj.is_null() { None } else { Some(msg_send![y_obj, doubleValue]) },
+                    )
+                };
+
+            let width = fw.unwrap_or(520.0_f64).clamp(360.0, 1200.0);
+            let height = fh.unwrap_or(680.0_f64).clamp(420.0, 920.0);
+            let parent_win: *mut Object = msg_send![parent_wv, window];
+            let (origin_x, origin_y) = if !parent_win.is_null() {
+                let pframe: Rect = msg_send![parent_win, frame];
+                let screen: *mut Object = msg_send![parent_win, screen];
+                let sframe: Rect = if !screen.is_null() {
+                    msg_send![screen, frame]
+                } else {
+                    Rect {
+                        origin: Point { x: 0.0, y: 0.0 },
+                        size: Size { width: 1440.0, height: 900.0 },
+                    }
+                };
+                let x = fx.unwrap_or_else(|| pframe.origin.x + (pframe.size.width - width) * 0.5);
+                let y = fy
+                    .map(|top| sframe.origin.y + sframe.size.height - top - height)
+                    .unwrap_or_else(|| pframe.origin.y + (pframe.size.height - height) * 0.5);
+                (x, y)
+            } else {
+                (fx.unwrap_or(200.0), fy.unwrap_or(160.0))
+            };
+
+            let content_rect = Rect {
+                origin: Point { x: origin_x, y: origin_y },
+                size: Size { width, height },
+            };
+
+            let ns_win_alloc: *mut Object = msg_send![class!(NSWindow), alloc];
+            // NSWindowStyleMask: Titled (1) | Closable (2) | Miniaturizable (4) | Resizable (8) = 15.
+            let style_mask: usize = 15;
+            let ns_win: *mut Object = msg_send![
+                ns_win_alloc,
+                initWithContentRect: content_rect
+                styleMask: style_mask
+                backing: 2usize
+                defer: NO
+            ];
+            if ns_win.is_null() {
+                return std::ptr::null_mut();
+            }
+            let _: () = msg_send![ns_win, setReleasedWhenClosed: NO];
+
+            let title = tauri::Url::parse(&url_str)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| "Sign in".to_string());
+            if let Ok(c_title) = CString::new(title) {
+                let ns_title: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c_title.as_ptr()];
+                if !ns_title.is_null() {
+                    let _: () = msg_send![ns_win, setTitle: ns_title];
+                }
+            }
+
+            if !parent_win.is_null() {
+                let appearance: *mut Object = msg_send![parent_win, appearance];
+                if !appearance.is_null() {
+                    let _: () = msg_send![ns_win, setAppearance: appearance];
+                }
+            }
+
+            let content_bounds = Rect {
+                origin: Point { x: 0.0, y: 0.0 },
+                size: Size { width, height },
+            };
+            let wk_alloc: *mut Object = msg_send![class!(WKWebView), alloc];
+            let popup_wv: *mut Object = msg_send![wk_alloc, initWithFrame: content_bounds configuration: configuration];
+            if popup_wv.is_null() {
+                let _: () = msg_send![ns_win, release];
+                return std::ptr::null_mut();
+            }
+
+            let ua: *mut Object = msg_send![parent_wv, customUserAgent];
+            if !ua.is_null() {
+                let _: () = msg_send![popup_wv, setCustomUserAgent: ua];
+            }
+            // NSViewWidthSizable (2) | NSViewHeightSizable (16) = 18.
+            let _: () = msg_send![popup_wv, setAutoresizingMask: 18usize];
+
+            let del_cls = popup_delegate_class();
+            let popup_del: *mut Object = msg_send![del_cls, new];
+            let _: () = msg_send![popup_wv, setUIDelegate: popup_del];
+            let _: () = msg_send![ns_win, setDelegate: popup_del];
+            let _: () = msg_send![ns_win, setContentView: popup_wv];
+            let _: () = msg_send![ns_win, makeKeyAndOrderFront: std::ptr::null_mut::<Object>()];
+
+            POPUPS.with(|p| {
+                p.borrow_mut().push(PopupEntry {
+                    window: ns_win as usize,
+                    webview: popup_wv as usize,
+                    delegate: popup_del as usize,
+                    parent_window: parent_win as usize,
+                });
+            });
+
+            let _: *mut Object = msg_send![popup_wv, retain];
+            msg_send![popup_wv, autorelease]
         }
     }
 }
