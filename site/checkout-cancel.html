@@ -3,45 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hadron+ — Checkout Canceled</title>
-    <link rel="icon" type="image/png" href="./assets/hadron-icon.png" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="robots" content="noindex" />
+    <title>Hadron+ — Checkout canceled</title>
+    <link rel="icon" type="image/png" href="/assets/hadron-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <header class="site-header">
-      <div class="container nav-row">
-        <a class="brand" href="/" aria-label="Hadron Home">
-          <img src="./assets/hadron-icon.png" alt="" width="24" height="24" style="border-radius: 6px" />
-          <span>Hadron</span>
+    <header class="hd-nav-wrap">
+      <nav class="hd-nav" aria-label="Primary navigation">
+        <a class="hd-brand" href="/" aria-label="Hadron home">
+          <img src="/assets/hadron-icon.png" alt="" width="28" height="28" />
+          <span class="hd-brand-name">Hadron</span>
         </a>
-        <div class="nav-actions">
-          <a class="btn btn-secondary" href="/">Back to Hadron</a>
-        </div>
-      </div>
+        <a class="hd-btn hd-btn-secondary hd-btn-sm" href="/">Back to Hadron</a>
+      </nav>
     </header>
 
-    <main class="section">
-      <div class="container" style="max-width: 680px">
-        <div class="release-box">
-          <div class="eyebrow mono" style="margin: 0">
-            <span>CHECKOUT CANCELED</span>
-          </div>
-          <h1 class="section-title" style="font-size: 28px; margin-top: 4px">
-            No charge was made
-          </h1>
-          <p class="card-body">
-            You canceled the checkout flow before completing payment. Hadron Core remains free
-            and open source under MPL-2.0, and you can upgrade to Hadron+ anytime in Settings.
-          </p>
-          <div class="release-actions" style="margin-top: 14px">
-            <a class="btn btn-primary btn-lg" href="/">Return to hadron-browser.web.app</a>
-          </div>
+    <main class="hd-status">
+      <div class="hd-status-card">
+        <span class="hd-eyebrow" style="align-self: flex-start">Checkout canceled</span>
+        <h1>No charge <em>was made.</em></h1>
+        <p>
+          You canceled before completing payment. Hadron Core remains free and open source under MPL-2.0, and you can
+          upgrade to Hadron+ anytime from inside Hadron.
+        </p>
+        <div class="hd-cta-row" style="justify-content: flex-start; margin-top: 8px">
+          <a class="hd-btn hd-btn-primary" href="/pricing"><span>Back to pricing</span></a>
+          <a class="hd-btn hd-btn-secondary" href="/"><span>Return home</span></a>
         </div>
       </div>
     </main>

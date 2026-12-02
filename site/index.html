@@ -2,468 +2,615 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hadron — Native Rust Browser, Terminal &amp; Local Memory</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>Hadron — The native browser, built like a precision instrument</title>
     <meta
       name="description"
-      content="Hadron is a fast, native AI-ready browser built with Rust and Tauri v2 — featuring native OS webviews, the Tachyon GPU terminal, Neutron file explorer, and local-first memory."
+      content="Hadron is a fast, native browser built with Rust and Tauri v2 — native OS webviews, the Tachyon GPU terminal, the Neutron file explorer, Shields, an encrypted Vault and local-first memory. Free and open core."
     />
     <meta property="og:title" content="Hadron — Native Rust Browser" />
     <meta
       property="og:description"
-      content="Native OS webviews, built-in Tachyon terminal, Neutron file explorer, and local-first AI memory."
+      content="Native OS webviews, a built-in GPU terminal, a file explorer with Git awareness, and local-first AI memory — in a pitch-black shell that boots fast."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://hadron-browser.web.app/" />
     <meta property="og:image" content="https://hadron-browser.web.app/assets/hadron-home.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/png" href="./assets/hadron-icon.png" />
+    <link rel="apple-touch-icon" href="./assets/hadron-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <link rel="preload" as="image" href="./assets/hadron-home.webp" type="image/webp" />
     <link rel="stylesheet" href="./styles.css" />
+    <script>
+      document.documentElement.classList.add("js");
+    </script>
   </head>
   <body>
-    <header class="site-header">
-      <div class="container nav-row">
-        <a class="brand" href="#top" aria-label="Hadron Home">
-          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75" />
-            <circle cx="8.5" cy="10.2" r="2.1" fill="currentColor" />
-            <circle cx="15.5" cy="10.2" r="2.1" fill="#7a89ff" />
-            <circle cx="12" cy="15.8" r="2.1" fill="#4bc3f7" />
-          </svg>
-          <span>Hadron</span>
+    <header class="hd-nav-wrap">
+      <nav class="hd-nav" aria-label="Primary navigation">
+        <a class="hd-brand" href="/" aria-label="Hadron home">
+          <img src="./assets/hadron-icon.png" alt="" width="28" height="28" />
+          <span class="hd-brand-name">Hadron</span>
+          <span class="hd-brand-ver" data-rel="tag">v0.3.0</span>
         </a>
-
-        <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#features">Features</a>
-          <a href="#open-core">Open Core</a>
-          <a href="#download">Download</a>
-          <a href="https://github.com/razeenwasif/Hadron" target="_blank" rel="noopener">GitHub</a>
-        </nav>
-
-        <div class="nav-actions">
-          <a
-            id="navReleasePill"
-            class="version-pill mono"
-            href="https://github.com/razeenwasif/Hadron/releases"
-            target="_blank"
-            rel="noopener"
-          >
-            <span class="status-dot pulse" aria-hidden="true"></span>
-            <span id="navTag">v0.3.0</span>
-          </a>
-          <a
-            id="navDownloadBtn"
-            class="btn btn-primary"
-            href="https://github.com/razeenwasif/Hadron/releases/latest"
-            target="_blank"
-            rel="noopener"
-          >
-            Download
-          </a>
+        <div class="hd-nav-links">
+          <a href="/#features">Features</a>
+          <a href="/#open-core">Open Core</a>
+          <a href="/pricing">Pricing</a>
+          <a href="/#download">Install</a>
         </div>
-      </div>
+        <a
+          class="hd-btn hd-btn-primary hd-btn-sm"
+          href="https://github.com/razeenwasif/Hadron/releases/latest"
+          target="_blank"
+          rel="noopener"
+          data-rel="link"
+        >
+          Download
+        </a>
+      </nav>
     </header>
 
-    <main id="top">
-      <!-- Hero + Interactive Showcase -->
-      <section class="hero">
-        <div class="container">
-          <div class="hero-top">
-            <div class="eyebrow mono">
-              <span class="status-dot pulse" aria-hidden="true"></span>
-              <span>macOS Apple Silicon &middot; Rust + Tauri v2 &middot; Open Core</span>
+    <main>
+      <!-- Hero -->
+      <section class="hd-hero" id="top">
+        <canvas id="hdAurora" class="hd-aurora" aria-hidden="true"></canvas>
+        <div class="hd-hero-inner">
+          <div class="hd-eyebrow" data-reveal>
+            <span class="hd-dot" aria-hidden="true"></span>
+            <span>macOS · Apple Silicon · Rust + Tauri v2</span>
+          </div>
+
+          <h1 class="hd-title" data-split style="--d: 0.08s">
+            A browser built like <em>a precision instrument.</em>
+          </h1>
+
+          <p class="hd-subtitle" data-reveal style="--d: 0.3s">
+            Native OS webviews, a GPU terminal, a file explorer and
+            <strong>private local memory</strong> — fused into one pitch-black shell that boots fast and never
+            sends your browsing to someone else&rsquo;s cloud.
+          </p>
+
+          <div class="hd-cta-row" data-reveal style="--d: 0.38s">
+            <a
+              class="hd-btn hd-btn-primary"
+              href="https://github.com/razeenwasif/Hadron/releases/latest"
+              target="_blank"
+              rel="noopener"
+              data-rel="link"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2.25v7.5m0 0l-3-3m3 3l3-3M2.75 12.75h10.5"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>Download for macOS</span>
+            </a>
+            <a class="hd-btn hd-btn-secondary" href="/pricing">
+              <span>See pricing</span>
+              <span class="hd-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+
+          <dl class="hd-meta-strip" data-reveal style="--d: 0.46s">
+            <div class="hd-meta-item"><dt>Release</dt><dd data-rel="tag">v0.3.0</dd></div>
+            <div class="hd-meta-item"><dt>Platform</dt><dd>macOS · Apple Silicon</dd></div>
+            <div class="hd-meta-item"><dt>License</dt><dd>MPL-2.0 core</dd></div>
+            <div class="hd-meta-item"><dt>Price</dt><dd>Free</dd></div>
+          </dl>
+
+          <div class="hd-showcase-wrap" data-reveal style="--d: 0.2s">
+          <div class="hd-showcase">
+            <div class="hd-showcase-bar">
+              <div class="hd-tabs" id="hdTabs" role="tablist" aria-label="Hadron workspace views">
+                <button class="hd-tab is-active" type="button" role="tab" aria-selected="true">Home &amp; Rails</button>
+                <button class="hd-tab" type="button" role="tab" aria-selected="false">Neutron Files</button>
+              </div>
+              <div class="hd-ctrls">
+                <button class="hd-ctrl" id="hdPrev" type="button" aria-label="Previous view">&lsaquo;</button>
+                <button class="hd-ctrl" id="hdNext" type="button" aria-label="Next view">&rsaquo;</button>
+              </div>
+            </div>
+            <figure style="margin: 0">
+              <button class="hd-shot" type="button" data-lightbox="current" aria-label="Inspect screenshot full size">
+                <img
+                  id="hdShotImg"
+                  src="./assets/hadron-home.webp"
+                  width="1440"
+                  height="900"
+                  alt="Hadron Home with a live clock, search, Mailbox, Open tabs and Scratchpad widgets beside the vertical tab rail"
+                  fetchpriority="high"
+                />
+              </button>
+              <figcaption id="hdShotCaption" class="hd-caption">
+                Stratus Graphite home · vertical rails · live widgets · warm dither
+              </figcaption>
+            </figure>
+          </div>
+          </div>
+
+          <div class="hd-marquee" aria-hidden="true">
+            <div class="hd-marquee-track">
+              <span>Native WKWebView <i>·</i></span>
+              <span>Tachyon GPU terminal <i>·</i></span>
+              <span>Neutron files <i>·</i></span>
+              <span>Local memory <i>·</i></span>
+              <span>Shields <i>·</i></span>
+              <span>Tor containers <i>·</i></span>
+              <span>Encrypted Vault <i>·</i></span>
+              <span>Bring your own AI <i>·</i></span>
+              <span>Native WKWebView <i>·</i></span>
+              <span>Tachyon GPU terminal <i>·</i></span>
+              <span>Neutron files <i>·</i></span>
+              <span>Local memory <i>·</i></span>
+              <span>Shields <i>·</i></span>
+              <span>Tor containers <i>·</i></span>
+              <span>Encrypted Vault <i>·</i></span>
+              <span>Bring your own AI <i>·</i></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section class="hd-section" id="features">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Built inside the <b>browser</b></span>
+          <h2 class="hd-h2" data-split>Everything your workflow reaches for, <em>already fused in.</em></h2>
+          <p data-reveal>
+            No extension pile, no Electron bloat. Tabs, shells, files and local research corpora live in one lean
+            Rust + SolidJS shell.
+          </p>
+        </div>
+
+        <div class="hd-bento">
+          <article class="hd-card hd-wide" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Tachyon</span>
+              <span class="hd-mono-tag">GPU terminal</span>
+            </div>
+            <h3>A terminal that docks right beside your tabs.</h3>
+            <p>
+              Keep a persistent Tachyon column next to any page, or open full-pane terminals with split panes, OSC
+              133 prompt navigation, clickable URLs into Hadron tabs and session persistence.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-term">
+                <p><b>~/hadron</b> <u>main</u> ❯ cargo test -p flux-neutron</p>
+                <p>running 6 tests</p>
+                <p><span class="ok">test</span> storage_lens_flags_heavy_caches ... <span class="ok">ok</span></p>
+                <p><span class="ok">test</span> preview_detects_markdown_code ... <span class="ok">ok</span></p>
+                <p><b>~/hadron</b> <u>main</u> ❯ <span class="hd-cur"></span></p>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-tall" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Neutron</span>
+              <span class="hd-mono-tag">file explorer</span>
+            </div>
+            <h3>Files with Git awareness and a Storage Lens.</h3>
+            <p>
+              List, Grid or Miller columns, inline previews for Markdown, JSON, CSV and model files, fuzzy find
+              with <code>⌘P</code>, and a built-in lens for what is eating your disk.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-files">
+                <div class="hd-file">
+                  <svg viewBox="0 0 16 16" fill="none">
+                    <path
+                      d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.1l1.2 1.3H13c.7 0 1.2.5 1.2 1.2v6.3c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2V4.2Z"
+                      stroke="currentColor"
+                      stroke-width="1.2"
+                    />
+                  </svg>
+                  <span>crates</span><em class="d">●</em>
+                </div>
+                <div class="hd-file is-sel">
+                  <svg viewBox="0 0 16 16" fill="none">
+                    <path d="M3.8 2.2h5.5l2.9 2.9v8.7a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8V3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.2" />
+                  </svg>
+                  <span>engine.rs</span><em>M</em>
+                </div>
+                <div class="hd-file">
+                  <svg viewBox="0 0 16 16" fill="none">
+                    <path d="M3.8 2.2h5.5l2.9 2.9v8.7a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8V3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.2" />
+                  </svg>
+                  <span>notes.md</span><em class="g">A</em>
+                </div>
+              </div>
+              <div class="hd-lens">
+                <div class="hd-lens-row"><span>node_modules</span><div class="hd-bar"><i style="--w: 86%"></i></div><span>2.1 GB</span></div>
+                <div class="hd-lens-row"><span>target</span><div class="hd-bar"><i style="--w: 54%"></i></div><span>1.3 GB</span></div>
+                <div class="hd-lens-row"><span>src</span><div class="hd-bar"><i style="--w: 12%"></i></div><span>84 MB</span></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Provenance</span>
+              <span class="hd-mono-tag">AES-256-GCM</span>
+            </div>
+            <h3>Trail &amp; local memory.</h3>
+            <p>
+              Semantic dwell snapshots tie browsing to your Markdown vault. Private and Tor tabs leave nothing on
+              disk.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-trail">
+                <p class="is-on">rust-lang.org/book <span>4m</span></p>
+                <p class="is-on">docs.rs/tauri <span>9m</span></p>
+                <p>github.com/razeenwasif <span>1m</span></p>
+                <p class="is-on">↳ note: ownership.md <span>saved</span></p>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Shields</span>
+              <span class="hd-mono-tag">per-session</span>
+            </div>
+            <h3>Blocked before it loads.</h3>
+            <p>
+              Native content blocking, fingerprint defence, isolated private and Tor containers, and a Vault sealed
+              in macOS Keychain.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-shield">
+                <strong data-count="17">17<sup>blocked</sup></strong>
+              </div>
+              <div class="hd-chips">
+                <span class="is-hot">trackers 11</span>
+                <span>ads 6</span>
+                <span>CNAME uncloaked</span>
+                <span>LAN shield</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.16s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>AI &amp; BYOK</span>
+              <span class="hd-mono-tag">cited</span>
+            </div>
+            <h3>Local-first agent, with receipts.</h3>
+            <p>
+              Highlight cited spans right on the page, summarise docs, or automate site workflows — with the models
+              you already use.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-chips">
+                <span class="is-hot">[1] rust-lang.org/book</span>
+                <span>[2] docs.rs/tauri</span>
+              </div>
+              <div class="hd-chips" style="margin-top: auto">
+                <span>Ollama</span><span>Claude</span><span>Gemini</span><span>OpenAI</span><span>Baryon</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="hd-bento">
+          <article class="hd-card hd-tall" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Quick search</span>
+              <span class="hd-mono-tag">⌘T</span>
+            </div>
+            <h3>Every tab, one keystroke away.</h3>
+            <p>
+              <code>⌘T</code> opens a floating, pure-black search: switch to an open tab, jump to a site, or search
+              the web without a new tab in the way.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-palette">
+                <div class="hd-palette-in">
+                  <svg viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.4" /><path d="m10.7 10.7 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                  Search…
+                </div>
+                <div class="hd-pal-row is-sel"><b class="o">R</b><span>Rust Programming <small>rust-lang.org</small></span><em>Switch to Tab</em></div>
+                <div class="hd-pal-row"><b>D</b><span>tauri — Rust docs <small>docs.rs</small></span><em>Switch to Tab</em></div>
+                <div class="hd-pal-row"><b>G</b><span>Inbox <small>mail.google.com</small></span><em>Switch to Tab</em></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-wide" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Neutron</span>
+              <span class="hd-mono-tag">pitch-black</span>
+            </div>
+            <h3>Browse projects without leaving the window.</h3>
+            <p>
+              Preview code and images inline, batch rename, trash with undo, or jump straight into a folder inside
+              Tachyon.
+            </p>
+            <button class="hd-card-shot" type="button" data-lightbox="neutron" aria-label="Inspect Neutron screenshot">
+              <img src="./assets/hadron-files.webp" width="1440" height="900" loading="lazy" alt="Hadron Neutron file explorer" />
+            </button>
+          </article>
+
+          <article class="hd-card hd-half" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Spaces</span>
+              <span class="hd-mono-tag">isolated</span>
+            </div>
+            <h3>Separate tabs. Separate sign-ins.</h3>
+            <p>
+              Create a space with its own tabs and choose whether it shares your logged-in sessions or starts
+              signed out.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-seg"><span class="is-on">Personal</span><span>Work</span><span>Research</span></div>
+              <div class="hd-seg" style="margin-top: 8px"><span class="is-on-w">Signed in</span><span>Signed out</span></div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-half" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Vault</span>
+              <span class="hd-mono-tag">Keychain · passkeys</span>
+            </div>
+            <h3>Autofill that stays on your Mac.</h3>
+            <p>
+              A minimal, in-page fill bar backed by an encrypted local vault and passkeys — no cloud account
+              required.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-chips">
+                <span class="is-hot">Fill with Hadron Vault</span>
+                <span>github.com · razeen</span>
+                <span>••••••••••</span>
+              </div>
+              <div class="hd-chips" style="margin-top: auto">
+                <span>Passkeys</span><span>Masked aliases</span><span>Keychain sealed</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="hd-bento hd-stats">
+          <div class="hd-stat" data-reveal>
+            <strong data-count="47">47<sup>KB</sup></strong>
+            <span>Entry JavaScript, gzipped — gated by a CI performance budget.</span>
+          </div>
+          <div class="hd-stat" data-reveal style="--d: 0.06s">
+            <strong data-count="0">0<sup>bytes</sup></strong>
+            <span>Of telemetry. Local workflows never need an account.</span>
+          </div>
+          <div class="hd-stat" data-reveal style="--d: 0.12s">
+            <strong data-count="25">25<sup>MB</sup></strong>
+            <span>Native binary — OS webviews instead of a bundled engine.</span>
+          </div>
+          <div class="hd-stat" data-reveal style="--d: 0.18s">
+            <strong data-count="5">5<sup>+BYOK</sup></strong>
+            <span>Ollama, Claude, Gemini, OpenAI and Baryon — your keys.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Open core -->
+      <section class="hd-section" id="open-core">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Open-core <b>architecture</b></span>
+          <h2 class="hd-h2" data-split>Local workflows stay free. <em>Pay only for servers.</em></h2>
+          <p data-reveal>
+            Privacy, native performance, Shields, Vault and BYOK AI belong in Hadron Core under MPL-2.0 — never
+            behind a paywall.
+          </p>
+        </div>
+
+        <div class="hd-core">
+          <div class="hd-panel" data-reveal>
+            <div class="hd-panel-head">
+              <h3>Hadron Core</h3>
+              <span class="hd-badge">FREE · MPL-2.0</span>
+            </div>
+            <p>
+              The complete native browser and local research stack — no telemetry, no account required, no locked
+              privacy toggles.
+            </p>
+            <ul class="hd-list">
+              <li>Native WKWebView / WebView2 multi-webview engine</li>
+              <li>Shields tracking defence, Tor and Private containers</li>
+              <li>Tachyon GPU terminal and Neutron file explorer</li>
+              <li>Local notebook RAG, Trail graph and encrypted Vault</li>
+              <li>Bring-your-own-key AI across five providers</li>
+              <li>Encrypted folder sync via iCloud Drive, Syncthing or NAS</li>
+            </ul>
+            <a class="hd-btn hd-btn-secondary" href="#download">
+              <span>Get Hadron Core</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+
+          <div class="hd-panel is-plus" data-reveal style="--d: 0.08s">
+            <div class="hd-panel-head">
+              <h3>Hadron+</h3>
+              <span class="hd-badge is-orange">$5/MO · $45/YR</span>
+            </div>
+            <p>
+              An optional zero-knowledge cloud layer on Firebase Functions v2. Pay with Card, Apple Pay, Google Pay,
+              Link or PayPal.
+            </p>
+            <ul class="hd-list">
+              <li>Zero-knowledge E2E CRDT cloud sync, desktop and iOS</li>
+              <li>Per-workspace privacy relay and continuity handoff</li>
+              <li>One-click <code class="hd-inline-code">@hadron.id</code> masked email aliases</li>
+              <li>Cloud page-watchers and curated Live Boosts CDN</li>
+              <li>Offline-verifiable Ed25519 entitlement keys in Keychain</li>
+            </ul>
+            <a class="hd-btn hd-btn-primary" href="/pricing">
+              <span>See Hadron+ pricing</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Install -->
+      <section class="hd-section" id="download">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Get <b>Hadron</b></span>
+          <h2 class="hd-h2" data-split>Download it, or <em>build it yourself.</em></h2>
+          <p data-reveal>
+            Signed macOS Apple Silicon bundles ship on GitHub Releases alongside a Minisign-verified updater
+            manifest.
+          </p>
+        </div>
+
+        <div class="hd-install">
+          <div class="hd-box" data-reveal>
+            <div class="hd-box-head">
+              <div>
+                <span class="hd-badge"><i></i>Latest release · <span data-rel="tag">v0.3.0</span></span>
+                <h3 style="margin-top: 16px">Hadron Desktop for macOS</h3>
+                <p class="hd-sub">Rust + Tauri v2, built for Apple Silicon and updated in place.</p>
+              </div>
+              <img src="./assets/hadron-icon.png" alt="" width="56" height="56" />
             </div>
 
-            <h1 class="hero-title">A native browser built like a precision instrument.</h1>
+            <dl class="hd-specs">
+              <div><dt class="hd-label">Platform</dt><dd>macOS · Apple Silicon</dd></div>
+              <div><dt class="hd-label">Asset</dt><dd data-rel="asset">See release page</dd></div>
+              <div><dt class="hd-label">Size</dt><dd data-rel="size">—</dd></div>
+              <div><dt class="hd-label">Published</dt><dd data-rel="date">—</dd></div>
+            </dl>
 
-            <p class="hero-sub">
-              Hadron pairs native OS webviews with a built-in GPU terminal, local file explorer, and
-              private semantic memory — inside a pitch-black shell that boots fast and never sends
-              your browsing to someone else&rsquo;s cloud.
-            </p>
-
-            <div class="hero-ctas">
+            <div class="hd-actions">
               <a
-                id="heroReleaseBtn"
-                class="btn btn-primary btn-lg"
+                class="hd-btn hd-btn-primary hd-btn-full"
                 href="https://github.com/razeenwasif/Hadron/releases/latest"
                 target="_blank"
                 rel="noopener"
+                data-rel="download"
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                <span>Download on GitHub Releases</span>
+                <span>Download from GitHub Releases</span>
               </a>
               <a
-                class="btn btn-secondary btn-lg"
+                class="hd-btn hd-btn-secondary hd-btn-full"
                 href="https://github.com/razeenwasif/Hadron/releases"
                 target="_blank"
                 rel="noopener"
               >
-                <span>All Releases</span>
-              </a>
-              <a
-                class="btn btn-ghost btn-lg"
-                href="https://github.com/razeenwasif/Hadron"
-                target="_blank"
-                rel="noopener"
-              >
-                <span>View Source</span>
+                <span>Browse all releases</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
               </a>
             </div>
           </div>
 
-          <div class="hero-dither-wrap">
-            <canvas id="heroDither" class="hero-dither" aria-hidden="true"></canvas>
-
-            <div class="showcase">
-              <div class="showcase-bar">
-                <div class="showcase-tabs" role="tablist" aria-label="Hadron workspace views">
-                  <button
-                    class="showcase-tab"
-                    type="button"
-                    role="tab"
-                    aria-selected="true"
-                    data-shot="./assets/hadron-home.png"
-                    data-alt="Hadron Home view showing vertical carousel rails, Stratus-styled tab bar, icon-only shortcuts, and subtle warm dither"
-                    data-caption="Stratus Graphite UI &middot; Moving carousel rails &middot; Local widgets"
-                  >
-                    Home &amp; Rails
-                  </button>
-                  <button
-                    class="showcase-tab"
-                    type="button"
-                    role="tab"
-                    aria-selected="false"
-                    data-shot="./assets/hadron-files.png"
-                    data-alt="Hadron Neutron File Explorer view in pitch-black Stratus Graphite styling"
-                    data-caption="Neutron Explorer &middot; List, Grid, Miller columns &amp; Inspector"
-                  >
-                    Neutron Files
-                  </button>
-                </div>
-                <span id="showcaseCaption" class="showcase-caption mono">
-                  Stratus Graphite UI &middot; Moving carousel rails &middot; Local widgets
-                </span>
-              </div>
-
-              <div class="showcase-media">
-                <img
-                  id="showcaseImg"
-                  src="./assets/hadron-home.png"
-                  width="1440"
-                  height="900"
-                  alt="Hadron Home view showing vertical carousel rails, Stratus-styled tab bar, icon-only shortcuts, and subtle warm dither"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Telemetry Bar -->
-      <section class="metrics" aria-label="Architecture metrics">
-        <div class="container metrics-grid">
-          <div class="metric-col">
-            <span class="metric-label">Entry JS (gzip)</span>
-            <span class="metric-value tabular">47.1 KB</span>
-            <span class="metric-sub mono">CI perf-budget gated</span>
-          </div>
-          <div class="metric-col">
-            <span class="metric-label">Rendering Engine</span>
-            <span class="metric-value">Native Webviews</span>
-            <span class="metric-sub mono">WKWebView / WebView2</span>
-          </div>
-          <div class="metric-col">
-            <span class="metric-label">Workspace Stack</span>
-            <span class="metric-value">Tachyon + Neutron</span>
-            <span class="metric-sub mono">Terminal, Files &amp; Notes</span>
-          </div>
-          <div class="metric-col">
-            <span class="metric-label">License Model</span>
-            <span class="metric-value">MPL-2.0 Core</span>
-            <span class="metric-sub mono">Free privacy, local-first</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Capabilities Bento Grid -->
-      <section id="features" class="section">
-        <div class="container">
-          <div class="section-head">
-            <span class="kicker mono">Built Inside the Browser</span>
-            <h2 class="section-title">Everything your workflow reaches for, already fused in.</h2>
-            <p class="section-desc">
-              Instead of bolting browser extensions onto Electron bloat, Hadron keeps tabs,
-              shells, files, and local research corpora inside one lean Rust + SolidJS shell.
-            </p>
-          </div>
-
-          <div class="bento-grid">
-            <article class="bento-card wide">
-              <div class="card-kicker">
-                <span class="card-tag mono">
-                  <span class="card-dot" style="background: var(--accent)"></span>
-                  <span>TERMINAL</span>
-                </span>
-                <span class="mini-pill mono">Tachyon</span>
-              </div>
-              <h3 class="card-title">GPU-backed terminal right beside your tabs</h3>
-              <p class="card-body">
-                Dock a persistent Tachyon terminal column next to any web page or open full-pane
-                terminal tabs with split panes, OSC 133 prompt navigation, clickable URLs into
-                Hadron tabs, and session persistence.
-              </p>
-              <div class="card-meta mono">
-                <span class="mini-pill">Split panes</span>
-                <span class="mini-pill">OSC 133 &amp; 8</span>
-                <span class="mini-pill">TUI launcher</span>
-              </div>
-            </article>
-
-            <article class="bento-card wide">
-              <div class="card-kicker">
-                <span class="card-tag mono">
-                  <span class="card-dot" style="background: var(--indigo)"></span>
-                  <span>FILE EXPLORER</span>
-                </span>
-                <span class="mini-pill mono">Neutron</span>
-              </div>
-              <h3 class="card-title">First-class file management in List, Grid, or Miller columns</h3>
-              <p class="card-body">
-                Browse projects, preview code and images inline, search fuzzily with &#8984;P,
-                batch rename, or jump straight into your active folder inside Tachyon without
-                leaving your workspace.
-              </p>
-              <div class="card-meta mono">
-                <span class="mini-pill">Miller columns</span>
-                <span class="mini-pill">Inline preview</span>
-                <span class="mini-pill">Fuzzy find</span>
-              </div>
-            </article>
-
-            <article class="bento-card">
-              <div class="card-kicker">
-                <span class="card-tag mono">
-                  <span class="card-dot" style="background: var(--sky)"></span>
-                  <span>PROVENANCE</span>
-                </span>
-              </div>
-              <h3 class="card-title">Trail &amp; Local Memory</h3>
-              <p class="card-body">
-                Capture semantic dwell snapshots and connect browsing with your Markdown vault and
-                feeds. Private and Tor tabs leave zero trace on disk.
-              </p>
-              <div class="card-meta mono">
-                <span class="mini-pill">AES-256-GCM sealed</span>
-              </div>
-            </article>
-
-            <article class="bento-card">
-              <div class="card-kicker">
-                <span class="card-tag mono">
-                  <span class="card-dot" style="background: var(--mint)"></span>
-                  <span>PRIVACY</span>
-                </span>
-              </div>
-              <h3 class="card-title">Shields &amp; Local Vault</h3>
-              <p class="card-body">
-                Native content blocking, per-session fingerprint defense, isolated private &amp; Tor
-                modes, and an encrypted local credential vault backed by macOS Keychain.
-              </p>
-              <div class="card-meta mono">
-                <span class="mini-pill">WKContentRuleList</span>
-              </div>
-            </article>
-
-            <article class="bento-card">
-              <div class="card-kicker">
-                <span class="card-tag mono">
-                  <span class="card-dot" style="background: var(--accent)"></span>
-                  <span>AI &amp; BYOK</span>
-                </span>
-              </div>
-              <h3 class="card-title">Local-first agent with citations</h3>
-              <p class="card-body">
-                Bring local Ollama models, Claude, Gemini, OpenAI, or Baryon. Highlight cited spans
-                right on the page, summarize docs, or automate site workflows cleanly.
-              </p>
-              <div class="card-meta mono">
-                <span class="mini-pill">Cited highlights</span>
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- Open Core Philosophy -->
-      <section id="open-core" class="section">
-        <div class="container">
-          <div class="section-head">
-            <span class="kicker mono">Open-Core Architecture</span>
-            <h2 class="section-title">Local workflows stay free forever. Pay only for servers.</h2>
-            <p class="section-desc">
-              Privacy protections, native performance, Shields, Vault, and BYOK local AI belong in
-              Hadron Core under MPL-2.0.
-            </p>
-          </div>
-
-          <div class="split-2">
-            <div class="panel-card core">
-              <div class="panel-head">
-                <h3 class="card-title">Hadron Core</h3>
-                <span class="badge-free mono">FREE &middot; MPL-2.0</span>
-              </div>
-              <p class="card-body">
-                The complete native Rust browser and local research stack — no telemetry, no
-                accounts required, and no locked privacy toggles.
-              </p>
-              <ul class="check-list">
-                <li>Native WKWebView / WebView2 multi-webview engine</li>
-                <li>Shields tracking defense, Tor &amp; Private containers</li>
-                <li>Tachyon GPU terminal &amp; Neutron file browser</li>
-                <li>Local Notebook RAG, Trail graph, &amp; encrypted Vault</li>
-                <li>Bring-Your-Own-Key AI (Ollama / Claude / Gemini / OpenAI / Baryon)</li>
-                <li>Encrypted folder sync via iCloud Drive, Syncthing, or NAS</li>
-              </ul>
-            </div>
-
-            <div class="panel-card plus">
-              <div class="panel-head">
-                <h3 class="card-title">Hadron+</h3>
-                <span class="badge-planned mono">$5/MO &middot; $45/YR</span>
-              </div>
-              <p class="card-body">
-                Optional zero-knowledge cloud backend hosted on Firebase Functions v2, supporting Card,
-                Apple Pay, Google Pay, Link, and PayPal.
-              </p>
-              <ul class="check-list">
-                <li>Zero-knowledge E2E CRDT Cloud Sync (Desktop + iOS)</li>
-                <li>Per-workspace Privacy Relay &amp; continuity handoff</li>
-                <li>One-click <code>@hadron.id</code> masked email aliases</li>
-                <li>Cloud page-watchers &amp; curated Live Boosts CDN</li>
-                <li>Offline-verifiable Ed25519 entitlement keys in OS Keychain</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Download & GitHub Releases -->
-      <section id="download" class="section">
-        <div class="container">
-          <div class="section-head">
-            <span class="kicker mono">Get Hadron</span>
-            <h2 class="section-title">Download from GitHub Releases or build from source.</h2>
-            <p class="section-desc">
-              Pre-built signed macOS Apple Silicon archives ship on GitHub Releases alongside an
-              automated updater manifest.
-            </p>
-          </div>
-
-          <div class="download-grid">
-            <div class="release-box">
-              <div class="release-top">
-                <div class="eyebrow mono" style="margin: 0">
-                  <span class="status-dot pulse" aria-hidden="true"></span>
-                  <span>Latest GitHub Release</span>
-                </div>
-                <span id="releaseTag" class="version-pill mono">v0.3.0</span>
-              </div>
-
-              <div>
-                <h3 id="releaseTitle" class="card-title">Hadron Desktop for macOS</h3>
-                <p id="releaseNotes" class="card-body" style="margin-top: 8px">
-                  Signed <code>Hadron_&lt;version&gt;_aarch64.app.tar.gz</code> bundles built with Rust +
-                  Tauri v2 for Apple Silicon (<code>aarch64</code>) and verified by password-protected
-                  Minisign auto-updates.
-                </p>
-              </div>
-
-              <div class="release-meta mono">
-                <span id="releaseAssetName">Asset: Hadron_0.3.0_aarch64.app.tar.gz</span>
-                <span id="releaseSize">Size: 14 MB</span>
-                <span id="releaseDate">Published: Nov 2026</span>
-              </div>
-
-              <div class="release-actions">
-                <a
-                  id="downloadAssetBtn"
-                  class="btn btn-primary btn-lg"
-                  href="https://github.com/razeenwasif/Hadron/releases/latest"
-                  target="_blank"
-                  rel="noopener"
+          <div class="hd-box" data-reveal style="--d: 0.08s">
+            <h3>Build from source</h3>
+            <div class="hd-code">
+              <div class="hd-code-head">
+                <span>Installs <code>/Applications/Hadron.app</code></span>
+                <button
+                  class="hd-copy"
+                  type="button"
+                  data-copy="git clone https://github.com/razeenwasif/Hadron.git\ncd Hadron\nbash scripts/install-macos.sh"
                 >
-                  <span>Go to Latest GitHub Release</span>
-                </a>
-                <a
-                  class="btn btn-secondary btn-lg"
-                  href="https://github.com/razeenwasif/Hadron/releases"
-                  target="_blank"
-                  rel="noopener"
-                >
-                  <span>Browse All Releases</span>
-                </a>
+                  Copy
+                </button>
               </div>
-            </div>
-
-            <div class="code-card">
-              <div class="code-head">
-                <div>
-                  <h3 class="card-title">Build from source on macOS</h3>
-                  <p class="card-body" style="margin-top: 4px">
-                    Installs <code>/Applications/Hadron.app</code> and the CLI shim.
-                  </p>
-                </div>
-                <button id="copyBuildBtn" class="copy-btn mono" type="button">Copy</button>
-              </div>
-
-              <pre class="code-block mono"><code id="buildSnippet"><span class="code-dim"># Clone &amp; build Hadron.app (Rust &ge; 1.80, Node &ge; 20)</span>
-<span class="code-accent">git clone</span> https://github.com/razeenwasif/Hadron.git
+              <pre><code><span class="c"># Rust ≥ 1.80 · Node ≥ 20 · Xcode CLT</span>
+<span class="a">git clone</span> https://github.com/razeenwasif/Hadron.git
 cd Hadron
-<span class="code-accent">bash</span> scripts/install-macos.sh</code></pre>
-
-              <div class="release-meta mono">
-                <span>Requires Xcode CLT</span>
-                <span>&middot;</span>
-                <span>LTO release build</span>
-              </div>
+<span class="a">bash</span> scripts/install-macos.sh</code></pre>
             </div>
+
+            <ol class="hd-steps">
+              <li>
+                <span class="hd-step-n">1</span>
+                <div>
+                  <strong>Install</strong>
+                  <p>Drop <code class="hd-inline-code">Hadron.app</code> into Applications — from a release or your own build.</p>
+                </div>
+              </li>
+              <li>
+                <span class="hd-step-n">2</span>
+                <div>
+                  <strong>Welcome &amp; setup</strong>
+                  <p>Pick your search, bring things over from another browser, and set your defaults.</p>
+                </div>
+              </li>
+              <li>
+                <span class="hd-step-n">3</span>
+                <div>
+                  <strong>Press ⌘T</strong>
+                  <p>Search every open tab, or type a place to go — you are already browsing.</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- Final band -->
+      <section class="hd-band" data-reveal>
+        <div class="hd-band-inner">
+          <h2>Free to download. <em>Yours</em> to keep.</h2>
+          <p>No telemetry, no lock-in, no account for the things that should be local.</p>
+          <div class="hd-cta-row">
+            <a
+              class="hd-btn hd-btn-primary"
+              href="https://github.com/razeenwasif/Hadron/releases/latest"
+              target="_blank"
+              rel="noopener"
+              data-rel="link"
+            >
+              <span>Download for macOS</span>
+            </a>
+            <a class="hd-btn hd-btn-secondary" href="/pricing">
+              <span>See pricing</span><span class="hd-arrow" aria-hidden="true">&rarr;</span>
+            </a>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer">
-      <div class="container footer-row">
-        <div class="brand">
-          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75" />
-            <circle cx="8.5" cy="10.2" r="2.1" fill="currentColor" />
-            <circle cx="15.5" cy="10.2" r="2.1" fill="#7a89ff" />
-            <circle cx="12" cy="15.8" r="2.1" fill="#4bc3f7" />
-          </svg>
-          <span>Hadron Browser</span>
+    <footer class="hd-footer">
+      <div class="hd-footer-inner">
+        <div class="hd-footer-brand">
+          <img src="./assets/hadron-icon.png" alt="" width="22" height="22" />
+          <span>Hadron · Native browser · MPL-2.0 core</span>
         </div>
-
-        <div class="footer-links mono">
+        <div class="hd-footer-links">
           <a href="https://github.com/razeenwasif/Hadron/releases/latest" target="_blank" rel="noopener">Download</a>
-          <a href="https://github.com/razeenwasif/Hadron/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="/pricing">Pricing</a>
           <a href="https://github.com/razeenwasif/Hadron" target="_blank" rel="noopener">Repository</a>
           <a href="https://github.com/razeenwasif/Hadron/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
           <a href="https://github.com/razeenwasif/Hadron/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
-          <span>MPL-2.0 Core</span>
         </div>
       </div>
     </footer>
+
+    <dialog id="hdLightbox" class="hd-lightbox" aria-labelledby="hdLbTitle">
+      <div class="hd-lb-shell">
+        <div class="hd-lb-head">
+          <div>
+            <span class="hd-mono-tag" id="hdLbTag">1 / 2</span>
+            <strong id="hdLbTitle">Home</strong>
+          </div>
+          <div class="hd-lb-actions">
+            <button type="button" class="hd-ctrl" id="hdLbPrev" aria-label="Previous image">&lsaquo;</button>
+            <button type="button" class="hd-ctrl" id="hdLbNext" aria-label="Next image">&rsaquo;</button>
+            <button type="button" class="hd-ctrl" id="hdLbClose" aria-label="Close preview">&times;</button>
+          </div>
+        </div>
+        <img id="hdLbImg" src="./assets/hadron-home.png" alt="" width="1600" height="1000" />
+        <p id="hdLbCaption" class="hd-lb-caption"></p>
+      </div>
+    </dialog>
 
     <script src="./main.js"></script>
   </body>
