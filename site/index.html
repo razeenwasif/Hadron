@@ -42,7 +42,9 @@
         </a>
         <div class="hd-nav-links">
           <a href="/#features">Features</a>
-          <a href="/#open-core">Open Core</a>
+          <a href="/#security">Security</a>
+          <a href="/#iphone">iPhone</a>
+          <a href="/#architecture">Architecture</a>
           <a href="/pricing">Pricing</a>
           <a href="/#download">Install</a>
         </div>
@@ -65,7 +67,7 @@
         <div class="hd-hero-inner">
           <div class="hd-eyebrow" data-reveal>
             <span class="hd-dot" aria-hidden="true"></span>
-            <span>macOS · Apple Silicon · Rust + Tauri v2</span>
+            <span>macOS · iPhone · Rust + Tauri v2</span>
           </div>
 
           <h1 class="hd-title" data-split style="--d: 0.08s">
@@ -105,7 +107,7 @@
 
           <dl class="hd-meta-strip" data-reveal style="--d: 0.46s">
             <div class="hd-meta-item"><dt>Release</dt><dd data-rel="tag">v0.3.0</dd></div>
-            <div class="hd-meta-item"><dt>Platform</dt><dd>macOS · Apple Silicon</dd></div>
+            <div class="hd-meta-item"><dt>Platform</dt><dd>macOS · iOS · Rust</dd></div>
             <div class="hd-meta-item"><dt>License</dt><dd>MPL-2.0 core</dd></div>
             <div class="hd-meta-item"><dt>Price</dt><dd>Free</dd></div>
           </dl>
@@ -143,21 +145,25 @@
           <div class="hd-marquee" aria-hidden="true">
             <div class="hd-marquee-track">
               <span>Native WKWebView <i>·</i></span>
+              <span>Built-in WireGuard VPN <i>·</i></span>
+              <span>AI Security Sentinel <i>·</i></span>
+              <span>Headless MCP Server <i>·</i></span>
+              <span>iPhone Notch Island <i>·</i></span>
               <span>Tachyon GPU terminal <i>·</i></span>
               <span>Neutron files <i>·</i></span>
-              <span>Local memory <i>·</i></span>
-              <span>Shields <i>·</i></span>
-              <span>Tor containers <i>·</i></span>
-              <span>Encrypted Vault <i>·</i></span>
-              <span>Bring your own AI <i>·</i></span>
+              <span>Electron &amp; Scribe Notes <i>·</i></span>
+              <span>PDF Studio + OCR <i>·</i></span>
+              <span>Tor &amp; Burner containers <i>·</i></span>
               <span>Native WKWebView <i>·</i></span>
+              <span>Built-in WireGuard VPN <i>·</i></span>
+              <span>AI Security Sentinel <i>·</i></span>
+              <span>Headless MCP Server <i>·</i></span>
+              <span>iPhone Notch Island <i>·</i></span>
               <span>Tachyon GPU terminal <i>·</i></span>
               <span>Neutron files <i>·</i></span>
-              <span>Local memory <i>·</i></span>
-              <span>Shields <i>·</i></span>
-              <span>Tor containers <i>·</i></span>
-              <span>Encrypted Vault <i>·</i></span>
-              <span>Bring your own AI <i>·</i></span>
+              <span>Electron &amp; Scribe Notes <i>·</i></span>
+              <span>PDF Studio + OCR <i>·</i></span>
+              <span>Tor &amp; Burner containers <i>·</i></span>
             </div>
           </div>
         </div>
@@ -376,11 +382,217 @@
             <div class="hd-viz" aria-hidden="true" data-live="vault">
               <div class="hd-chips">
                 <span class="is-hot">Fill with Hadron Vault</span>
-                <span>github.com · razeen</span>
+                <span>github.com · alex</span>
                 <span>••••••••••</span>
               </div>
               <div class="hd-chips" style="margin-top: auto">
                 <span>Passkeys</span><span>Masked aliases</span><span>Keychain sealed</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="hd-bento">
+          <article class="hd-card hd-wide" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Built-in VPN</span>
+              <span class="hd-mono-tag">boringtun · smoltcp</span>
+            </div>
+            <h3>Userspace WireGuard &amp; Free WARP built right in.</h3>
+            <p>
+              No root privileges, no NetworkExtension prompts. Connect in one click to anonymous Cloudflare WARP or
+              import any WireGuard <code>.conf</code> (Proton, Mullvad, self-hosted) with in-tunnel DNS and a
+              fail-closed kill switch.
+            </p>
+            <div class="hd-viz" aria-label="Interactive VPN tunnel preview">
+              <div class="hd-vpn-top">
+                <div class="hd-seg-btn" id="hdVpnSwitch" role="tablist" aria-label="VPN profile">
+                  <button type="button" role="tab" data-vpn="warp" class="is-on" aria-selected="true">Cloudflare WARP (Free)</button>
+                  <button type="button" role="tab" data-vpn="wg" aria-selected="false">WireGuard .conf</button>
+                </div>
+                <span class="hd-vpn-state"><i aria-hidden="true"></i>Tunnel active</span>
+              </div>
+              <div class="hd-vpn-grid">
+                <div><span>Profile</span><strong id="hdVpnProfile">Cloudflare WARP · Anonymous</strong></div>
+                <div><span>Endpoint</span><strong id="hdVpnEndpoint">engage.cloudflareclient.com:2408</strong></div>
+                <div><span>In-Tunnel DNS</span><strong id="hdVpnDns">1.1.1.1 (no DNS leak)</strong></div>
+                <div><span>Throughput</span><strong id="hdVpnRx">14.8 MB rx · 1.9 MB tx</strong></div>
+              </div>
+              <div class="hd-chips">
+                <span class="is-hot">Kill Switch 503</span>
+                <span>WebRTC blocked</span>
+                <span>All-tabs or Burner-only</span>
+                <span>Zero root daemon</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-tall" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>MCP Server</span>
+              <span class="hd-mono-tag">hadron --mcp</span>
+            </div>
+            <h3>Connect Claude, Cursor or Antigravity directly to your browser.</h3>
+            <p>
+              Expose 10 stdio JSON-RPC 2.0 tools — active tab, open tabs, indexed PDFs and Neutron files — while
+              strictly redacting Private and Burner tabs.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-mcp-list">
+                <div class="hd-mcp-head">
+                  <span>hadron --mcp</span>
+                  <em>JSON-RPC 2.0</em>
+                </div>
+                <div class="hd-mcp-row"><code>hadron_get_active_page</code><span>URL + visible DOM</span></div>
+                <div class="hd-mcp-row"><code>hadron_list_tabs</code><span>Spaces &amp; tabs</span></div>
+                <div class="hd-mcp-row"><code>hadron_search_pdfs</code><span>Indexed + OCR text</span></div>
+                <div class="hd-mcp-row"><code>hadron_neutron_fuzzy_find</code><span>Fast file lookup</span></div>
+                <div class="hd-mcp-lock">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="7" rx="1.8" stroke="currentColor" stroke-width="1.4" /><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.4" /></svg>
+                  <span>Private &amp; Burner tabs redacted</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-half" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Electron &amp; Scribe</span>
+              <span class="hd-mono-tag">notes + ink</span>
+            </div>
+            <h3>Markdown graph &amp; handwritten notebooks built in.</h3>
+            <p>
+              Write in Electron with bi-directional links, KaTeX math and a force graph, or sketch derivations in
+              Scribe&rsquo;s Course Library — both indexed by local RAG.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-studio-viz">
+                <div class="hd-studio-tree">
+                  <span class="is-hi">Daily / 2026-12-04</span>
+                  <span>00 · Systems</span>
+                  <span>01 · Optimization</span>
+                  <span>↳ [[bratu_solver]]</span>
+                </div>
+                <div class="hd-studio-note">
+                  <b>Bratu Solver · Lab 01</b>
+                  <code>-&nabla;&sup2;u = &lambda;e&#7512; &nbsp;&middot;&nbsp; &lambda;* &approx; 6.808</code>
+                  <div class="hd-scribe-cards">
+                    <span class="c1">Systems</span>
+                    <span class="c2">Vision</span>
+                    <span class="c3">Maths</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-half" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>PDF Studio</span>
+              <span class="hd-mono-tag">256 MB IPC · OCR</span>
+            </div>
+            <h3>Read, annotate, fill forms &amp; OCR scanned papers.</h3>
+            <p>
+              Stream PDFs up to 256 MB directly from Rust with zero CORS traps. Persist highlights per file, reorder
+              pages, flatten AcroForms and auto-OCR scans.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-pdf-viz">
+                <div class="hd-pdf-bar">
+                  <span aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="m11.8 2.2 2 2-7.8 7.8-2.6.6.6-2.6 7.8-7.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
+                  </span>
+                  <span class="is-on" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 11.5h10M4.5 9l4-6h3l-4 6H4.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
+                  </span>
+                  <span aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10M8 3.5v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+                  </span>
+                  <em>p. 4 / 18 · OCR indexed</em>
+                </div>
+                <div class="hd-pdf-sheet">
+                  <p>Theorem 2.1 — Local content worlds isolate injected scripts from host credentials and <mark>preserve deterministic audit</mark> across origins.</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Automation</span>
+              <span class="hd-mono-tag">Watch · Boost · Macro</span>
+            </div>
+            <h3>Semantic watchers, site Boosts &amp; repeatable Macros.</h3>
+            <p>
+              Pin any URL to diff by embedding meaning rather than noisy HTML, inject custom per-site CSS Boosts, or
+              automate multi-step workflows safely.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-trail">
+                <p class="is-on">+ Release v0.3.1 signed DMG <span>watch</span></p>
+                <p>− Banner markup changed <span>ignored</span></p>
+                <p class="is-on">Boost: Distraction-Free <span>youtube.com</span></p>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.08s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Indexer Orb</span>
+              <span class="hd-mono-tag">⌥⇧Space · Voice</span>
+            </div>
+            <h3>Global knowledge HUD anywhere on macOS.</h3>
+            <p>
+              Press <code>⌥⇧Space</code> from any app for instant cited answers over your Obsidian/Electron notes and
+              PDF books — plus optional offline Whisper &amp; Piper voice.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-orb-viz">
+                <div class="hd-orb-q">
+                  <i aria-hidden="true"></i>
+                  <span>What port does Phone Link use?</span>
+                </div>
+                <p class="hd-answer">Tailscale P-256 TLS on port <code>47617</code>, pinned by SHA-256.<sup>[1]</sup></p>
+                <div class="hd-chips">
+                  <span class="is-hot">⌥⇧Space</span>
+                  <span>Whisper · Piper TTS</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.16s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Zero-Bloat Tools</span>
+              <span class="hd-mono-tag">lazy loaded</span>
+            </div>
+            <h3>Mail, Calendar, Feeds, Calculator &amp; Task Manager.</h3>
+            <p>
+              Check unread IMAP envelopes, join Meet events from ICS feeds, convert live ECB currencies or inspect
+              per-tab RAM — zero bytes loaded until opened.
+            </p>
+            <div class="hd-viz" aria-hidden="true">
+              <div class="hd-util-grid">
+                <div class="hd-util-cell">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2" y="3.5" width="12" height="9" rx="1.6" stroke="currentColor" stroke-width="1.3" /><path d="m2.5 4.2 5.5 4 5.5-4" stroke="currentColor" stroke-width="1.3" /></svg>
+                  <span>Mailbox</span>
+                  <em>3 unread</em>
+                </div>
+                <div class="hd-util-cell">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="3" width="11.6" height="10.5" rx="1.8" stroke="currentColor" stroke-width="1.3" /><path d="M5 1.8v2.4M11 1.8v2.4M2.5 6.2h11" stroke="currentColor" stroke-width="1.3" /></svg>
+                  <span>Calendar</span>
+                  <em>Meet · 14:00</em>
+                </div>
+                <div class="hd-util-cell">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.3" /><path d="M5.5 5h5M5.5 8h2M9 8h1.5M5.5 11h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+                  <span>Sci Calc</span>
+                  <em>sin(&pi;/4)</em>
+                </div>
+                <div class="hd-util-cell">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2 10.5h3l1.8-5 2.4 7 1.8-4H14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  <span>Tasks RSS</span>
+                  <em>142 MB RAM</em>
+                </div>
               </div>
             </div>
           </article>
@@ -403,6 +615,443 @@
             <strong data-count="5">5<sup>+BYOK</sup></strong>
             <span>Ollama, Claude, Gemini, OpenAI and Baryon — your keys.</span>
           </div>
+        </div>
+      </section>
+
+      <!-- Security & Sentinel -->
+      <section class="hd-section" id="security">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Security · <b>defense in depth</b></span>
+          <h2 class="hd-h2" data-split>Built to distrust <em>every untrusted page.</em></h2>
+          <p data-reveal>
+            Blocklists miss zero-day phishing, OAuth consent scams and prompt injection. Hadron pairs a deterministic
+            Rust security layer with local Sentinel reasoning — nothing leaves your machine.
+          </p>
+        </div>
+
+        <article class="hd-sec-stage" data-reveal>
+          <div class="hd-sec-left">
+            <div class="hd-sec-top">
+              <span class="hd-badge is-orange">AI Security Sentinel</span>
+              <div class="hd-seg-btn" id="hdSentinelTabs" role="tablist" aria-label="Sentinel security scenario">
+                <button type="button" role="tab" data-sentinel="oauth" class="is-on" aria-selected="true">OAuth Phishing</button>
+                <button type="button" role="tab" data-sentinel="injection" aria-selected="false">Prompt Injection</button>
+                <button type="button" role="tab" data-sentinel="lookalike" aria-selected="false">Lookalike Domain</button>
+              </div>
+            </div>
+
+            <div class="hd-sentinel-ui">
+              <div class="hd-sentinel-banner">
+                <div class="hd-sentinel-meta">
+                  <span class="hd-mono-tag" id="hdSentBadge">OAUTH CONSENT GUARD · CHROME LAYER</span>
+                  <strong id="hdSentTitle">Broad mailbox scope requested on verified OAuth host</strong>
+                </div>
+                <span class="hd-unspoof">Above WebView</span>
+              </div>
+              <p class="hd-sentinel-desc" id="hdSentDetail">
+                Real accounts.google.com screen, suspicious scope mix (mail.modify + drive.readonly). Flagged locally before you approve.
+              </p>
+              <div class="hd-chips" id="hdSentTiers">
+                <span data-tier="read">1 · Read</span>
+                <span data-tier="draft">2 · Draft</span>
+                <span data-tier="commit" class="is-hot">3 · Commit Approval</span>
+                <span data-tier="blocked">4 · Blocked</span>
+              </div>
+              <div class="hd-sentinel-foot">
+                <span id="hdSentLayer">Check: scope_analyzer + local Gemma verdict</span>
+                <code id="hdSentAudit">sealed log: aes256 · tab#14 · confirm=required</code>
+              </div>
+            </div>
+          </div>
+
+          <div class="hd-sec-pillars">
+            <div class="hd-pillar">
+              <strong>Un-spoofable chrome layer</strong>
+              <p>Warnings render above the native WKWebView, where web content physically cannot draw over or mimic them.</p>
+            </div>
+            <div class="hd-pillar">
+              <strong>Data, never instructions</strong>
+              <p>All page DOM and KB snippets pass through <code>UNTRUSTED_CONTENT</code> fencing with a Read &ne; Act firewall.</p>
+            </div>
+            <div class="hd-pillar">
+              <strong>Rendered brand protection</strong>
+              <p>Detects lookalike and compromised sites against your own Vault logins and high-dwell Trail origins.</p>
+            </div>
+            <div class="hd-pillar">
+              <strong>Fail-safe deterministic floor</strong>
+              <p>Homograph, LAN/Tailscale, CNAME and schema gates keep enforcing even if local Ollama is offline.</p>
+            </div>
+          </div>
+        </article>
+
+        <div class="hd-bento" style="margin-top: 16px">
+          <article class="hd-card hd-third" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Isolation</span>
+              <span class="hd-mono-tag">WKContentWorld</span>
+            </div>
+            <h3>Isolated worlds &amp; JIT lockdown.</h3>
+            <p>
+              Page scripts cannot inspect Hadron&rsquo;s DOM capture or bridge internals, while adaptive JIT lockdown
+              tightens attack surfaces on unfamiliar domains.
+            </p>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.06s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Network Guard</span>
+              <span class="hd-mono-tag">netproxy</span>
+            </div>
+            <h3>DoH, CNAME uncloaking &amp; LAN Shield.</h3>
+            <p>
+              DNS-over-HTTPS runs in Rust without TLS MITM, strips CNAME tracker disguises and stops pages probing
+              <code>localhost</code>, LAN or Tailscale hosts.
+            </p>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.12s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Ephemeral</span>
+              <span class="hd-mono-tag">Tor · Burner</span>
+            </div>
+            <h3>Burner tabs &amp; hardened Tor.</h3>
+            <p>
+              One click opens an isolated ephemeral tab with WebRTC disabled (<code>_setPeerConnectionEnabled:false</code>),
+              zero history, zero Trail and zero MCP visibility.
+            </p>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal>
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Visibility</span>
+              <span class="hd-mono-tag">real-time</span>
+            </div>
+            <h3>Tab X-Ray &amp; Tracker Graph.</h3>
+            <p>
+              Watch every third-party connection spawn in a live force graph, inspect cookies and permissions per tab
+              and audit sealed agent actions.
+            </p>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.06s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Cryptography</span>
+              <span class="hd-mono-tag">Argon2id</span>
+            </div>
+            <h3>Axion Vault &amp; 8 password importers.</h3>
+            <p>
+              AES-256-GCM secrets locked in OS Keychain with direct import from Bitwarden, 1Password, Proton Pass,
+              Apple Passwords, LastPass, Dashlane and KeePassXC.
+            </p>
+          </article>
+
+          <article class="hd-card hd-third" data-reveal style="--d: 0.12s">
+            <div class="hd-card-top">
+              <span class="hd-badge"><i></i>Supply Chain</span>
+              <span class="hd-mono-tag">Minisign · SHA</span>
+            </div>
+            <h3>Signed updates &amp; audited builds.</h3>
+            <p>
+              Minisign-signed auto-updates, stripped binary paths, 40-char SHA-pinned CI workflows and automated
+              <code>oss-audit</code> leak checks on every build.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Hadron for iPhone -->
+      <section class="hd-section" id="iphone">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Hadron for iPhone · <b>thumb-first</b></span>
+          <h2 class="hd-h2" data-split>Desktop power on iPhone. <em>Even the notch works.</em></h2>
+          <p data-reveal>
+            Rebuilt for iOS first with native per-tab WKWebViews, an OLED Notch Island and a certificate-pinned
+            Tailscale Phone Link to your Mac.
+          </p>
+        </div>
+
+        <div class="hd-ios-stage" data-reveal>
+          <div class="hd-phone-col">
+            <div class="hd-phone-frame" aria-label="Interactive Hadron iPhone UI preview">
+              <div class="hd-phone-screen">
+                <!-- Screen 1: Notch Island -->
+                <div class="hd-phone-pane is-active" data-phone-pane="island">
+                  <div class="hd-status-row">
+                    <span>9:41</span>
+                    <div class="hd-notch" aria-hidden="true"></div>
+                    <span>5G · 94%</span>
+                  </div>
+
+                  <div class="hd-notch-island is-expanded" id="hdNotchIsland">
+                    <button type="button" class="hd-island-head" id="hdNotchToggle" aria-expanded="true">
+                      <span class="hd-island-title">Notch Island · Calendar &amp; Mail</span>
+                      <span class="hd-island-dots" aria-hidden="true">
+                        <i></i><i></i><i class="is-on"></i><i></i><i></i><i></i>
+                      </span>
+                    </button>
+                    <div class="hd-island-body">
+                      <div class="hd-island-card">
+                        <div>
+                          <small>NEXT MEET · 14:00</small>
+                          <strong>Systems Architecture Sync</strong>
+                        </div>
+                        <span class="hd-join-pill">Join</span>
+                      </div>
+                      <div class="hd-island-row">
+                        <span>Inbox glance · 3 unread</span>
+                        <em>Mac online</em>
+                      </div>
+                      <div class="hd-island-row">
+                        <span>Playing · Tab 2</span>
+                        <em>Paused</em>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="hd-phone-page">
+                    <span class="hd-mono-tag">docs.rs / flux-vpn</span>
+                    <h4>Userspace WireGuard in Rust without kernel entitlements</h4>
+                    <p>Edge-swipe left or right to navigate history. Drag the notch lip up to collapse.</p>
+                  </div>
+
+                  <div class="hd-phone-bar">
+                    <span class="hd-pill-host">&hellip;rust-lang.org</span>
+                    <span class="hd-pill-count">4</span>
+                    <span class="hd-pill-more" aria-hidden="true">&middot;&middot;&middot;</span>
+                  </div>
+                </div>
+
+                <!-- Screen 2: Thumb Search & Tab Grid -->
+                <div class="hd-phone-pane" data-phone-pane="tabs">
+                  <div class="hd-status-row">
+                    <span>9:41</span>
+                    <div class="hd-notch" aria-hidden="true"></div>
+                    <span>5G · 94%</span>
+                  </div>
+
+                  <div class="hd-phone-tabs-grid">
+                    <div class="hd-ptab is-cur">
+                      <span>Hadron Engine</span>
+                      <small>localhost:1420</small>
+                    </div>
+                    <div class="hd-ptab">
+                      <span>crates.io · boringtun</span>
+                      <small>crates.io</small>
+                    </div>
+                    <div class="hd-ptab">
+                      <span>Apple Security</span>
+                      <small>support.apple.com</small>
+                    </div>
+                    <div class="hd-ptab is-burner">
+                      <span>Burner · WebRTC off</span>
+                      <small>ephemeral</small>
+                    </div>
+                  </div>
+
+                  <div class="hd-thumb-search">
+                    <div class="hd-thumb-sug">
+                      <span>Switch to Tab · WebKit WKContentWorld</span>
+                      <em>open</em>
+                    </div>
+                    <div class="hd-thumb-input">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.4" /><path d="m10.7 10.7 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                      <span>Search or jump to tab&hellip;</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Screen 3: Phone Link & iOS Files -->
+                <div class="hd-phone-pane" data-phone-pane="link">
+                  <div class="hd-status-row">
+                    <span>9:41</span>
+                    <div class="hd-notch" aria-hidden="true"></div>
+                    <span>5G · 94%</span>
+                  </div>
+
+                  <div class="hd-link-card">
+                    <span class="hd-mono-tag">P-256 TLS · TAILSCALE 47617</span>
+                    <strong>Paired with Mac Hadron</strong>
+                    <div class="hd-link-chips">
+                      <span class="is-hot">Calendar synced</span>
+                      <span>Mail read-only</span>
+                      <span>Ask Assistant</span>
+                    </div>
+                    <p>Private and Tor tabs are never sent across Phone Link.</p>
+                  </div>
+
+                  <div class="hd-ios-files">
+                    <div class="hd-ios-fhead">
+                      <span>Files · On My iPhone</span>
+                      <em>Done</em>
+                    </div>
+                    <div class="hd-ios-frow"><span>iCloud Drive · Vault Notes</span><small>12 items</small></div>
+                    <div class="hd-ios-frow is-sel"><span>flux-sync.enc</span><small>1.4 MB · E2E</small></div>
+                    <div class="hd-ios-frow"><span>paper-notes.pdf</span><small>4.2 MB · OCR</small></div>
+                  </div>
+                </div>
+
+                <div class="hd-home-bar" aria-hidden="true"></div>
+              </div>
+            </div>
+
+            <div class="hd-seg-btn" id="hdPhoneTabs" role="tablist" aria-label="iPhone UI views">
+              <button type="button" role="tab" data-phone="island" class="is-on" aria-selected="true">Notch Island</button>
+              <button type="button" role="tab" data-phone="tabs" aria-selected="false">Thumb Tabs</button>
+              <button type="button" role="tab" data-phone="link" aria-selected="false">Phone Link &amp; Files</button>
+            </div>
+          </div>
+
+          <div class="hd-ios-grid">
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><rect x="3" y="4" width="14" height="5" rx="2.5" stroke="currentColor" stroke-width="1.5" /><path d="M5.5 13h9M7.5 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+              </div>
+              <div>
+                <h3>OLED Notch Island</h3>
+                <p>True-black shape expanding from the notch with 6 swipeable pages: Quick, Tabs, Calendar, Mail, Playing and AI.</p>
+              </div>
+            </article>
+
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><rect x="5" y="2.5" width="10" height="15" rx="2.5" stroke="currentColor" stroke-width="1.5" /><path d="M7.5 14h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+              </div>
+              <div>
+                <h3>Native WKWebView Tab Stack</h3>
+                <p>Custom Swift <code>FluxWebViewPlugin</code> with edge-swipe back/forward, auto background reload and scroll-shrinking bottom bar.</p>
+              </div>
+            </article>
+
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><path d="M4.5 10a5.5 5.5 0 0 1 9.5-3.8M15.5 10a5.5 5.5 0 0 1-9.5 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="10" cy="10" r="1.8" stroke="currentColor" stroke-width="1.5" /></svg>
+              </div>
+              <div>
+                <h3>Certificate-Pinned Phone Link</h3>
+                <p>Connects iPhone to Mac over Tailscale with a P-256 certificate pinned in Keychain — no extra secrets stored on your phone.</p>
+              </div>
+            </article>
+
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13v2.5h12V13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </div>
+              <div>
+                <h3>Anti-Spoof Pill &amp; Share Extension</h3>
+                <p>Left-truncated hostnames expose domain spoofing (<code>…evil.example</code>). Share links into Hadron directly from Safari or Arc.</p>
+              </div>
+            </article>
+
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><path d="M2.5 6.2c0-.9.7-1.7 1.7-1.7h3.5l1.4 1.5h6.7c.9 0 1.7.7 1.7 1.7v6.6c0 .9-.7 1.7-1.7 1.7H4.2c-.9 0-1.7-.7-1.7-1.7V6.2Z" stroke="currentColor" stroke-width="1.5" /></svg>
+              </div>
+              <div>
+                <h3>Touch Files &amp; iCloud Bookmarks</h3>
+                <p>One-column Neutron explorer built for 56px touch rows, On My iPhone sharing and security-scoped iCloud Drive folders.</p>
+              </div>
+            </article>
+
+            <article class="hd-ios-feat">
+              <div class="hd-ios-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none"><path d="M4 7.5 10 4l6 3.5v5L10 16l-6-3.5v-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M10 10V4m0 6 6-2.5M10 10 4 7.5" stroke="currentColor" stroke-width="1.5" /></svg>
+              </div>
+              <div>
+                <h3>Zero-Knowledge Cross-Device Sync</h3>
+                <p>Resume Mac tabs, workspaces, passwords and notes on your iPhone via encrypted folder sync or Hadron+ Cloud.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Architecture & Comparison -->
+      <section class="hd-section" id="architecture">
+        <div class="hd-section-head">
+          <span class="hd-kicker" data-reveal>Architecture · <b>systems first</b></span>
+          <h2 class="hd-h2" data-split>A 25 MB native core, <em>not a bundled browser.</em></h2>
+          <p data-reveal>
+            Hadron pairs a strict budget-gated SolidJS shell with native OS webviews and ten specialized Rust crates —
+            cleanly separated from optional cloud sync by compile-time trait boundaries.
+          </p>
+        </div>
+
+        <div class="hd-arch-stack" data-reveal>
+          <div class="hd-arch-layer">
+            <div class="hd-arch-head">
+              <strong>1 · Thin Chrome Layer (`apps/shell`)</strong>
+              <span class="hd-mono-tag">47.6 KB gzip JS · 29.1 KB CSS</span>
+            </div>
+            <p>SolidJS UI shell with lazy studios (PDF, Electron Notes, Scribe, Settings) enforcing 5 CI byte budgets.</p>
+          </div>
+
+          <div class="hd-arch-wire" aria-hidden="true">
+            <span>Zero-Copy Typed IPC · &lt;1 ms 1 KB · &lt;12 ms 5 MB DOM · specta bindings</span>
+          </div>
+
+          <div class="hd-arch-layer">
+            <div class="hd-arch-head">
+              <strong>2 · Native OS WebView Pool</strong>
+              <span class="hd-mono-tag">WKWebView · WebView2 · FluxWebViewPlugin</span>
+            </div>
+            <p>OS-maintained web rendering, per-tab automatic hibernation (~0 MB dormant) and isolated script content worlds.</p>
+          </div>
+
+          <div class="hd-arch-wire" aria-hidden="true">
+            <span>10 Modular Rust Crates · AtomicU64 + Sharded DashMap</span>
+          </div>
+
+          <div class="hd-arch-layer is-crates">
+            <div class="hd-arch-head">
+              <strong>3 · Modular Rust Workspace</strong>
+              <span class="hd-mono-tag">Cargo fat LTO · MPL-2.0</span>
+            </div>
+            <div class="hd-crates">
+              <div class="hd-crate"><code>flux-core</code><span>Tauri daemon, IPC, Sentinel, MCP</span></div>
+              <div class="hd-crate"><code>flux-vpn</code><span>Userspace WireGuard &amp; WARP</span></div>
+              <div class="hd-crate"><code>flux-tachyon</code><span>Mux v2 GPU terminal engine</span></div>
+              <div class="hd-crate"><code>flux-neutron</code><span>Explorer, SFTP &amp; Storage Lens</span></div>
+              <div class="hd-crate"><code>flux-vault</code><span>Argon2id + 8 password importers</span></div>
+              <div class="hd-crate"><code>flux-agent</code><span>Schema-guarded page planner</span></div>
+              <div class="hd-crate"><code>flux-embed</code><span>Gemma &amp; mmap vector store</span></div>
+              <div class="hd-crate"><code>flux-filter</code><span>Content &amp; CNAME blocking</span></div>
+              <div class="hd-crate"><code>flux-search</code><span>Bang &amp; pluggable omnibox</span></div>
+              <div class="hd-crate"><code>flux-import</code><span>Chrome, Safari, Firefox import</span></div>
+            </div>
+          </div>
+
+          <div class="hd-arch-split">
+            <div class="hd-arch-box">
+              <span class="hd-badge">On-Device Core</span>
+              <p>OS Keychain secrets, local Ollama models, encrypted <code>flux-sync.enc</code> folder sync and AES-256-GCM Trail.</p>
+            </div>
+            <div class="hd-arch-box is-cloud">
+              <span class="hd-badge is-orange">Optional Hadron+ Boundary</span>
+              <p>Firebase Functions v2, opaque <code>FLUXSYNC1</code> ciphertext blobs and offline-verifiable Ed25519 keys.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="hd-compare hd-arch-cmp" data-reveal style="margin-top: 18px">
+          <table>
+            <thead>
+              <tr>
+                <th>Architecture &amp; Capability</th>
+                <th>Hadron</th>
+                <th>Chrome / Brave</th>
+                <th>Arc / Zen</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Engine &amp; binary footprint</td><td><span class="hd-yes">Native WebView · 25 MB</span></td><td>Bundled Chromium (~300+ MB)</td><td>Bundled Chromium / Gecko</td></tr>
+              <tr><td>Eager startup JS budget</td><td><span class="hd-yes">CI-gated &le; 48 KB gzip</span></td><td>Ungated</td><td>Ungated</td></tr>
+              <tr><td>Terminal &amp; File explorer</td><td><span class="hd-yes">Tachyon GPU + Neutron SFTP</span></td><td class="hd-no">&mdash;</td><td class="hd-no">&mdash;</td></tr>
+              <tr><td>Userspace WireGuard / WARP VPN</td><td><span class="hd-yes">Built-in (no root)</span></td><td>Extension / Paid VPN</td><td>Extension</td></tr>
+              <tr><td>AI Security Sentinel &amp; MCP server</td><td><span class="hd-yes">Local Sentinel + --mcp</span></td><td class="hd-no">&mdash;</td><td class="hd-no">&mdash;</td></tr>
+              <tr><td>iPhone Notch Island &amp; Phone Link</td><td><span class="hd-yes">Native Swift + P-256 TLS</span></td><td class="hd-no">&mdash;</td><td class="hd-no">&mdash;</td></tr>
+              <tr><td>Zero-knowledge sync &amp; license</td><td><span class="hd-yes">BYO Folder + MPL-2.0</span></td><td>Account sync</td><td>Account / MPL-2.0</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -517,7 +1166,7 @@
             <h3>Build from source</h3>
             <div class="hd-code">
               <div class="hd-code-head">
-                <span>Installs <code>/Applications/Hadron.app</code></span>
+                <span>Installs <code>/Applications/Hadron.app</code> · or <code>bash scripts/build-ios.sh</code> for iPhone</span>
                 <button
                   class="hd-copy"
                   type="button"

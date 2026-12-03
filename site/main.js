@@ -75,7 +75,7 @@
 
   // ── Pointer spotlight on cards ───────────────────────────────────────────
   if (!reduced && matchMedia("(hover: hover)").matches) {
-    $$(".hd-card, .hd-stat, .hd-plan").forEach((card) => {
+    $$(".hd-card, .hd-stat, .hd-plan, .hd-ios-feat, .hd-arch-layer, .hd-crate, .hd-sec-stage").forEach((card) => {
       card.addEventListener(
         "pointermove",
         (e) => {
@@ -1010,5 +1010,132 @@ void main(){
       .catch(() => {
         /* keep static fallback */
       });
+  }
+
+  // ── Built-in VPN Switcher ────────────────────────────────────────────────
+  const vpnSwitch = $("#hdVpnSwitch");
+  if (vpnSwitch) {
+    const profiles = {
+      warp: {
+        profile: "Cloudflare WARP · Anonymous",
+        endpoint: "engage.cloudflareclient.com:2408",
+        dns: "1.1.1.1 (no DNS leak)",
+        rx: "14.8 MB rx · 1.9 MB tx",
+      },
+      wg: {
+        profile: "Imported .conf · NL-FREE-1",
+        endpoint: "nl-free-01.protonvpn.net:51820",
+        dns: "10.2.0.1 (in-tunnel)",
+        rx: "28.4 MB rx · 3.6 MB tx",
+      },
+    };
+    const pEl = $("#hdVpnProfile");
+    const eEl = $("#hdVpnEndpoint");
+    const dEl = $("#hdVpnDns");
+    const rEl = $("#hdVpnRx");
+    $$("button", vpnSwitch).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.vpn;
+        const cfg = profiles[key];
+        if (!cfg) return;
+        $$("button", vpnSwitch).forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-on", on);
+          b.setAttribute("aria-selected", String(on));
+        });
+        if (pEl) pEl.textContent = cfg.profile;
+        if (eEl) eEl.textContent = cfg.endpoint;
+        if (dEl) dEl.textContent = cfg.dns;
+        if (rEl) rEl.textContent = cfg.rx;
+      });
+    });
+  }
+
+  // ── AI Security Sentinel Scenario Switcher ───────────────────────────────
+  const sentinelTabs = $("#hdSentinelTabs");
+  if (sentinelTabs) {
+    const scenarios = {
+      oauth: {
+        badge: "OAUTH CONSENT GUARD · CHROME LAYER",
+        title: "Broad mailbox scope requested on verified OAuth host",
+        detail:
+          "Real accounts.google.com screen, suspicious scope mix (mail.modify + drive.readonly). Flagged locally before you approve.",
+        layer: "Check: scope_analyzer + local Gemma verdict",
+        audit: "sealed log: aes256 · tab#14 · confirm=required",
+        tier: "commit",
+      },
+      injection: {
+        badge: "HARDENED AGENCY · UNTRUSTED_CONTENT FENCE",
+        title: "Hidden page directive attempted tool execution",
+        detail:
+          "Page text instructed the agent to read another open bank tab. Blocked by the Read != Act capability gate and per-tab scoping.",
+        layer: "Check: agent_firewall + cross-tab scope lock",
+        audit: "sealed log: aes256 · tab#09 · blocked=exec",
+        tier: "blocked",
+      },
+      lookalike: {
+        badge: "PHISHING GUARD · RENDERED VIEW CHECK",
+        title: "Unknown domain impersonates your Vault login",
+        detail:
+          "Matched visual layout and homograph similarity against a saved Vault origin. Local warning shown cleanly above the webview.",
+        layer: "Check: homograph_floor + rendered_similarity",
+        audit: "sealed log: aes256 · tab#22 · advisory=warn",
+        tier: "read",
+      },
+    };
+    const badgeEl = $("#hdSentBadge");
+    const titleEl = $("#hdSentTitle");
+    const detailEl = $("#hdSentDetail");
+    const layerEl = $("#hdSentLayer");
+    const auditEl = $("#hdSentAudit");
+    const tiersEl = $("#hdSentTiers");
+    $$("button", sentinelTabs).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sc = scenarios[btn.dataset.sentinel];
+        if (!sc) return;
+        $$("button", sentinelTabs).forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-on", on);
+          b.setAttribute("aria-selected", String(on));
+        });
+        if (badgeEl) badgeEl.textContent = sc.badge;
+        if (titleEl) titleEl.textContent = sc.title;
+        if (detailEl) detailEl.textContent = sc.detail;
+        if (layerEl) layerEl.textContent = sc.layer;
+        if (auditEl) auditEl.textContent = sc.audit;
+        if (tiersEl) {
+          $$("span", tiersEl).forEach((chip) => {
+            chip.classList.toggle("is-hot", chip.dataset.tier === sc.tier);
+          });
+        }
+      });
+    });
+  }
+
+  // ── iPhone Showcase & Notch Island Toggle ────────────────────────────────
+  const phoneTabs = $("#hdPhoneTabs");
+  if (phoneTabs) {
+    const panes = $$(".hd-phone-pane");
+    $$("button", phoneTabs).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.phone;
+        if (!target) return;
+        $$("button", phoneTabs).forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-on", on);
+          b.setAttribute("aria-selected", String(on));
+        });
+        panes.forEach((p) => p.classList.toggle("is-active", p.dataset.phonePane === target));
+      });
+    });
+  }
+
+  const notchIsland = $("#hdNotchIsland");
+  const notchToggle = $("#hdNotchToggle");
+  if (notchIsland && notchToggle) {
+    notchToggle.addEventListener("click", () => {
+      const expanded = notchIsland.classList.toggle("is-expanded");
+      notchToggle.setAttribute("aria-expanded", String(expanded));
+    });
   }
 })();
