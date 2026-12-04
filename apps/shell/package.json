@@ -12,10 +12,10 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@paper-design/shaders": "0.0.82",
-    "@picovoice/porcupine-web": "^4.0.0",
-    "@tauri-apps/api": "^2.5.0",
-    "katex": "^0.16.47",
+    "@paper-design/shaders": "0.0.83",
+    "@picovoice/porcupine-web": "^4.0.1",
+    "@tauri-apps/api": "^2.13.0",
+    "katex": "^0.19.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
     "solid-js": "^1.9.5"
@@ -24,7 +24,7 @@
     "@types/katex": "^0.16.8",
     "tsrs": "7.1.0-beta.tsrs5",
     "vite": "^6.4.6",
-    "vite-plugin-solid": "^2.11.0",
+    "vite-plugin-solid": "^2.11.17",
     "vitest": "^4.1.12"
   }
 }

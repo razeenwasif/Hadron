@@ -20,7 +20,7 @@
     "soak": "node scripts/hostile-soak.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.5.0",
-    "prettier": "3.9.5"
+    "@tauri-apps/cli": "^2.13.0",
+    "prettier": "3.10.1"
   }
 }
