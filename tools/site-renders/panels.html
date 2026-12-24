@@ -1,0 +1,204 @@
+<!doctype html>
+<!-- Hadron's interface, rebuilt panel by panel with made-up data. render.cjs photographs each [data-panel] and hands
+     the pictures to stage.js, which stands them up in 3D. i:name in double braces is a Lucide icon, b:name:size a brand mark. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=Inter+Tight:wght@500;600&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@500;600&family=STIX+Two+Text:ital@0;1&display=block" rel="stylesheet" />
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0b0b0d;--c1:#131316;--c2:#1b1b1f;--c3:#27272d;--ink:#f5f5f7;--soft:#c9c9d0;--dim:#8d8d96;--mute:#62626b;--org:#f0905a;--hot:#ffb27d;--blue:#7fa9ff;--vio:#9a9dff;--grn:#7fe0a8;--gold:#ffc861;--red:#ff7f78;--mono:"JetBrains Mono",monospace}
+body{background:#000;color:var(--ink);font:400 14px/1.5 Figtree,sans-serif;-webkit-font-smoothing:antialiased;padding:40px;display:flex;flex-wrap:wrap;align-items:flex-start;gap:40px;width:2600px}
+[data-panel]{position:relative;overflow:hidden;background:var(--bg);flex:none}
+svg,canvas{display:block;flex:none}
+.i{width:18px;height:18px;stroke-width:1.7;color:var(--soft)}
+.row{display:flex;align-items:center;gap:10px}.sp{justify-content:space-between}.col{display:flex;flex-direction:column}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}.mute{color:var(--mute)}.soft{color:var(--soft)}.org{color:var(--org)}.org .i,.i.org{color:var(--org)}
+.s11{font-size:11px}.s12{font-size:12px}.s13{font-size:13px}.b{font-weight:600}
+.h{font:600 20px/1.25 Figtree;letter-spacing:-.015em}
+.cap{font:600 11px var(--mono);letter-spacing:.12em;color:var(--mute)}
+.card{background:var(--c1);border-radius:18px;padding:16px}
+.pill{display:inline-flex;align-items:center;gap:8px;border-radius:99px;padding:7px 14px;background:var(--c2);font-size:13px;font-weight:500;white-space:nowrap}
+.pill.on{background:var(--org);color:#190b03;font-weight:600}
+.chip{display:inline-flex;align-items:center;border-radius:8px;padding:3px 9px;background:var(--c2);font:500 12px var(--mono);white-space:nowrap}
+.chip.o{background:#33200f;color:var(--hot)}
+.dot{width:7px;height:7px;border-radius:9px;background:var(--grn);flex:none}
+.tile{width:34px;height:34px;border-radius:11px;background:var(--c2);display:grid;place-items:center;font-weight:600;font-size:13px;flex:none}
+.bar{height:6px;border-radius:9px;background:var(--c3);overflow:hidden;flex:1}.bar b{display:block;height:100%;border-radius:9px;background:var(--org)}
+.btn{display:grid;place-items:center;border-radius:14px;height:46px;font-weight:600;font-size:14.5px;background:var(--c2)}
+.tog{width:36px;height:21px;border-radius:99px;background:var(--org);position:relative;flex:none}.tog::after{content:"";position:absolute;right:2px;top:2px;width:17px;height:17px;border-radius:9px;background:#fff}
+mark{background:#4a2a12;color:#ffd9bd;border-radius:5px;padding:1px 4px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+sup{font:600 10px var(--mono);color:var(--org);margin-left:2px}
+.math{font-family:"STIX Two Text",serif;font-style:italic;font-size:1.08em}
+.tab{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:15px;color:var(--dim)}.tab.on{background:var(--c2);color:var(--ink)}.tab b{font-weight:500;display:block;font-size:14px;line-height:1.25}.tab i{font-style:normal;font-size:12px;color:var(--mute)}.tab.on .tile{background:#33200f;color:var(--hot)}
+</style>
+</head>
+<body>
+
+<!-- ───────────── home ───────────── -->
+<div data-panel="h-rail" style="width:72px;height:780px;padding:24px 0;display:flex;flex-direction:column;align-items:center;gap:25px">
+  <div class="col" style="gap:9px;margin-bottom:8px"><b style="width:13px;height:13px;border-radius:9px;background:#ff5f57"></b><b style="width:13px;height:13px;border-radius:9px;background:#febc2e"></b><b style="width:13px;height:13px;border-radius:9px;background:#28c840"></b></div>
+  {{i:search}}{{i:waypoints}}{{i:layers}}{{i:archive}}{{i:rss}}{{i:history}}{{i:bookmark}}{{i:list-checks}}{{i:activity}}{{i:chart-no-axes-column}}{{i:gauge}}{{i:layout-grid}}{{i:key-round}}{{i:refresh-cw}}{{i:sliders-horizontal}}
+</div>
+
+<div data-panel="h-tabs" style="width:300px;height:780px;padding:20px;display:flex;flex-direction:column">
+  <div class="cap" style="text-align:center">TABS &middot; PERSONAL</div>
+  <div class="row sp" style="margin:16px 6px 14px">{{i:chevron-left}}{{i:chevron-right}}{{i:rotate-cw}}{{i:house}}{{i:search}}</div>
+  <div class="row sp" style="background:#050506;border-radius:99px;padding:12px 16px"><span class="dim">Search or enter address</span><span class="row b s13" style="gap:5px;color:var(--ink)"><span class="org">{{i:shield}}</span>17</span></div>
+  <div class="row" style="margin:16px 0 14px;gap:8px"><span class="pill on">Personal</span><span class="pill dim">Work</span><span class="pill dim">Study</span></div>
+  <div class="row" style="gap:8px"><span class="tile" style="width:44px;height:44px">N</span><span class="tile" style="width:44px;height:44px">G</span><span class="tile" style="width:44px;height:44px">C</span></div>
+  <div class="row sp" style="margin:16px 0 8px;background:var(--c1);border-radius:99px;padding:11px 16px"><span class="soft">+ New tab</span><span class="mono s11 mute">&#8984;T</span></div>
+  <div id="h-tablist" class="col" style="gap:3px;margin-top:4px;flex:1"></div>
+  <div class="row sp" style="padding:0 6px">{{i:gamepad-2}}{{i:wand-sparkles}}{{i:key-round}}{{i:file-text}}{{i:puzzle}}<span class="org">{{i:download}}</span></div>
+</div>
+
+<div data-panel="h-main" style="width:1060px;height:780px">
+  <canvas class="dither" data-top=".5" width="1060" height="780" style="position:absolute;inset:0;width:1060px;height:780px"></canvas>
+  <div style="position:absolute;left:64px;top:50px">
+    <div class="mono s13 dim" style="letter-spacing:.14em">SATURDAY &middot; 12 DECEMBER</div>
+    <div style="font:700 148px/1 'Space Grotesk';letter-spacing:-.02em;font-variant-numeric:tabular-nums;font-kerning:none;margin:8px 0 10px -8px">09:41<span style="font:500 34px Figtree;letter-spacing:0;color:var(--dim);margin-left:12px">am</span></div>
+    <div style="font:600 27px Figtree;letter-spacing:-.01em">Good morning, Maya</div>
+    <div class="dim" style="font-size:15px;margin-top:3px">Next &middot; 11:00 Observatory tour &middot; Clear 14&deg;</div>
+  </div>
+  <div class="row sp" style="position:absolute;left:64px;top:330px;width:660px;background:#17171a;border-radius:20px;padding:18px 18px 18px 22px"><span class="row dim" style="font-size:16px;gap:14px">{{i:search}}Search the web or enter a URL</span><span class="pill org" style="background:#2a1a0e;color:var(--hot)">DuckDuckGo</span></div>
+  <div class="row" style="position:absolute;left:64px;top:424px;gap:14px" id="h-sites"></div>
+  <div style="position:absolute;left:64px;right:64px;bottom:98px;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;height:176px">
+    <div class="card"><div class="row b"><span class="org">{{i:mail}}</span>Mailbox &middot; 3 unread</div><div id="h-mail" class="col" style="gap:9px;margin-top:14px"></div></div>
+    <div class="card"><div class="row b"><span class="org">{{i:panels-top-left}}</span>Open tabs</div><div class="col" style="gap:9px;margin-top:12px"><span class="row"><span class="tile">R</span>The Rust Programming Language</span><span class="row"><span class="tile">T</span>Tauri &mdash; Rust docs</span></div></div>
+    <div class="card"><div class="row b"><span class="org">{{i:notebook-pen}}</span>Scratchpad</div><div class="soft" style="background:#0a0a0c;border-radius:13px;padding:12px 14px;margin-top:12px;height:96px;line-height:1.55">Pack the red torch<br />Ask about the 40 cm mirror</div></div>
+  </div>
+  <div class="row" style="position:absolute;left:50%;transform:translateX(-50%);bottom:24px;background:#121215;border-radius:20px;padding:16px 26px;gap:32px">{{i:square-terminal}}{{i:code-xml}}<span class="org">{{i:sparkles}}</span>{{i:folder}}{{i:notebook-text}}</div>
+</div>
+
+<div data-panel="h-find" style="width:470px;padding:14px;background:#111114">
+  <div class="row sp" style="padding:12px 12px 16px"><span class="row" style="font-size:19px;gap:13px">{{i:search}}<span>rust<span style="display:inline-block;width:2px;height:21px;background:var(--org);vertical-align:-4px;margin-left:2px"></span></span></span><span class="chip dim">&#8984;T</span></div>
+  <div id="h-hits" class="col" style="gap:3px"></div>
+</div>
+
+<div data-panel="h-shield" style="width:300px;padding:20px 22px;background:#111114">
+  <div class="row sp"><span class="row b"><span class="org">{{i:shield-check}}</span>Shields</span><span class="tog"></span></div>
+  <div style="font:700 62px/1 'Space Grotesk';letter-spacing:-.02em;font-variant-numeric:tabular-nums;font-kerning:none;margin:18px 0 4px">17</div><div class="dim">blocked on this page</div>
+</div>
+
+<!-- ───────────── work ───────────── -->
+<div data-panel="w-files" style="width:900px;height:640px;display:grid;grid-template-columns:200px 1fr;grid-template-rows:64px 1fr;background:#09090b">
+  <div class="row" style="grid-column:1/3;padding:0 18px;gap:12px;background:var(--c1)">{{i:panel-left}}{{i:arrow-left}}{{i:arrow-up}}<span style="flex:1;background:#0a0a0c;border-radius:12px;padding:9px 16px" class="dim">home / projects / <b style="color:var(--ink)">orrery</b></span><span class="chip" style="font-family:Figtree;padding:8px 13px;border-radius:12px;font-size:13px">Find <span class="mute mono" style="margin-left:7px">&#8984;P</span></span><span class="chip" style="font-family:Figtree;padding:8px 13px;border-radius:12px;font-size:13px">Tachyon</span><span class="row s13" style="background:#0a0a0c;border-radius:12px;padding:4px;gap:0"><span style="background:var(--c3);border-radius:9px;padding:5px 12px">List</span><span class="dim" style="padding:5px 12px">Cols</span><span class="dim" style="padding:5px 12px">Grid</span></span></div>
+  <div style="padding:22px 16px;background:#0d0d10"><div class="cap">LOCATIONS</div><div class="col" style="margin:10px 0 24px;gap:2px"><span style="padding:9px 12px">Home</span><span style="padding:9px 12px;background:var(--c2);border-radius:12px">projects</span><span style="padding:9px 12px">Downloads</span></div><div class="cap">SERVERS</div><div class="col" style="margin:10px 0 24px"><span style="padding:9px 12px" class="row"><span class="dot"></span>dome-pi</span></div><div class="cap">DRIVES</div><div style="padding:10px 12px"><div style="margin-bottom:9px">Macintosh HD</div><div class="bar"><b style="width:58%"></b></div></div></div>
+  <div style="padding:14px 18px"><div class="row s12 dim" style="padding:0 12px 10px"><span class="org" style="flex:1">Name &uarr;</span><span style="width:110px">Modified</span><span style="width:80px;text-align:right">Size</span></div><div id="w-list"></div></div>
+</div>
+
+<div data-panel="w-term" style="width:680px;padding:0 0 20px;background:#060607">
+  <div class="row sp" style="padding:16px 20px;background:var(--c1)"><span class="row"><span class="org">{{i:square-terminal}}</span><b>Tachyon</b><span class="chip dim">orrery</span></span><span class="row" style="gap:16px">{{i:columns-2}}{{i:plus}}</span></div>
+  <div class="mono" id="w-out" style="font-size:14px;line-height:25px;padding:18px 22px 0;white-space:pre"></div>
+</div>
+
+<div data-panel="w-lens" style="width:420px;padding:22px;background:#111114">
+  <div class="row sp"><span class="b" style="font-size:16px">Storage Lens</span><span class="mono s12 dim">orrery &middot; 3.5 GB</span></div>
+  <div id="w-tree" style="position:relative;height:250px;margin:16px 0 14px"></div>
+  <div class="row sp"><span class="soft s13">3.4 GB can be rebuilt</span><span class="pill on">Move to Trash</span></div>
+</div>
+
+<!-- ───────────── research ───────────── -->
+<div data-panel="r-page" style="width:760px;height:650px;padding:26px 44px 0;background:#0f0f12">
+  <div class="row sp" style="margin:0 -18px 34px"><span class="row dim s13">{{i:arrow-left}}{{i:arrow-right}}{{i:rotate-cw}}</span><span class="pill dim" style="background:#17171a;padding:8px 60px">fieldguide.example/moons/tidal-locking</span><span class="row">{{i:book-open}}{{i:share}}</span></div>
+  <div class="cap org" style="color:var(--org)">MOONS</div>
+  <div style="font:600 40px/1.12 'Inter Tight';letter-spacing:-.035em;margin:10px 0 20px">Why the Moon keeps<br />one face to us</div>
+  <div style="font-size:17.5px;line-height:1.68;color:#b9b9c2">
+    <p style="margin-bottom:17px">The Moon does spin. <mark>It turns once on its axis in the time it takes to go once around the Earth, about 27.3 days.</mark><sup>1</sup> Because the two match, the same side always points our way.</p>
+    <p style="margin-bottom:17px">That is no accident. Earth&rsquo;s gravity pulls harder on the near side than the far side and stretches the Moon slightly. <mark>While the young Moon span faster, that bulge was dragged off line, and the pull on it slowed the spin until it matched the orbit.</mark><sup>2</sup></p>
+    <p>Most large moons in the solar system are locked the same way. Pluto and Charon have locked each other, so each hangs still in the other&rsquo;s sky.</p>
+  </div>
+</div>
+
+<div data-panel="r-agent" style="width:470px;padding:22px">
+  <div class="row sp"><span class="row b" style="font-size:16px"><span class="org">{{i:sparkles}}</span>Agent</span><span class="chip o">Gemma &middot; on this Mac</span></div>
+  <div style="background:var(--c2);border-radius:18px;padding:12px 16px;margin:20px 0 18px 50px;font-size:15px">So does the Moon spin or not?</div>
+  <div style="font-size:16px;line-height:1.6" class="soft">It does: once every 27.3 days, the same time it takes to orbit us.<sup>1</sup> Earth&rsquo;s pull on the Moon&rsquo;s bulge slowed it down until the two matched.<sup>2</sup></div>
+  <div class="col" style="gap:7px;margin:18px 0 18px"><div class="card row s13" style="padding:11px 14px"><sup style="font-size:12px;margin:0">1</sup><span>&ldquo;It turns once on its axis&hellip;&rdquo;</span><span class="dim" style="margin-left:auto">On page</span></div><div class="card row s13" style="padding:11px 14px"><sup style="font-size:12px;margin:0">2</sup><span>&ldquo;While the young Moon span&hellip;&rdquo;</span><span class="dim" style="margin-left:auto">On page</span></div></div>
+  <div class="row" style="gap:8px"><span class="pill">{{i:file-text}}This page</span><span class="pill dim">All tabs</span><span class="pill dim">Notes</span></div>
+</div>
+
+<div data-panel="r-scribe" style="width:470px;height:420px;background:#101013">
+  <div class="row sp" style="padding:18px 22px"><span class="row b"><span class="org">{{i:pen-tool}}</span>Scribe</span><span class="mono s11 dim">Moons &middot; page 4</span></div>
+  <svg id="r-ink" width="470" height="350" style="position:absolute;left:0;bottom:0"></svg>
+</div>
+
+<div data-panel="r-graph" style="width:440px;height:360px;background:#0d0d10"><div class="row sp" style="padding:18px 22px"><span class="b">Notes</span><span class="mono s11 dim">[[tidal locking]]</span></div><svg id="r-net" width="440" height="296" style="position:absolute;left:0;bottom:0"></svg></div>
+
+<!-- ───────────── connect ───────────── -->
+<div data-panel="c-mcp" style="width:560px;padding:24px;background:#0c0c0e">
+  <div class="row sp"><span class="mono" style="font-size:16px"><span class="org">$</span> hadron --mcp</span><span class="row s13 dim"><span class="dot"></span>stdio</span></div>
+  <div id="c-tools" class="col mono" style="gap:6px;margin-top:20px;font-size:13.5px"></div>
+  <div class="row s13" style="margin-top:14px;background:#2a1a0e;color:var(--hot);border-radius:14px;padding:12px 15px"><span class="org">{{i:eye-off}}</span>Private and Burner tabs are left out</div>
+</div>
+<div data-panel="c-ask" style="width:520px;padding:24px;background:#111114">
+  <div class="row" style="color:#e58a68">{{b:claude:22}}<b style="color:var(--ink);font-size:16px">Claude</b></div>
+  <div style="background:var(--c2);border-radius:18px;padding:12px 16px;margin:18px 0 16px 40px;font-size:15px">Which of my open tabs explains the borrow error I&rsquo;m on?</div>
+  <div class="mono s12 dim col" style="gap:7px;margin-bottom:16px"><span class="row"><span class="dot"></span>hadron_list_tabs <span class="mute">6 tabs</span></span><span class="row"><span class="dot"></span>hadron_get_active_page <span class="mute">docs.rs</span></span></div>
+  <div class="soft" style="font-size:15.5px;line-height:1.6">Tab 2, <b style="color:var(--ink)">The Rust Programming Language</b>, chapter 4.2. You hold a mutable borrow while a shared one is still in use.</div>
+</div>
+
+<!-- ───────────── guard ───────────── -->
+<div data-panel="g-page" style="width:820px;height:700px;padding:26px 0 0;background:#0f0f12">
+  <div class="row sp" style="padding:0 26px"><span class="row">{{i:arrow-left}}{{i:rotate-cw}}</span><span class="pill dim" style="background:#17171a;padding:8px 50px">{{i:lock}}accounts.mailhost.example</span><span class="row">{{i:shield}}</span></div>
+  <div class="col" style="align-items:center;margin-top:250px"><div style="font:600 30px/1.2 'Inter Tight';letter-spacing:-.03em">Tidy Inbox wants access</div><div class="dim" style="margin:8px 0 26px;font-size:16px">to your Mailhost account, maya@mailhost.example</div>
+  <div class="card col soft" style="width:440px;gap:14px;font-size:15px;padding:20px 22px"><span class="row">{{i:mail}}Read, write and delete your mail</span><span class="row">{{i:folder}}See all your files</span><span class="row">{{i:user}}See your name and address</span></div>
+  <div class="row" style="width:440px;margin-top:16px"><span class="btn dim" style="flex:1">Cancel</span><span class="btn" style="flex:1;background:#2c3f7a;color:#cfdcff">Allow</span></div></div>
+</div>
+<div data-panel="g-sent" style="width:720px;padding:24px 26px;background:#21140b">
+  <div class="row" style="align-items:flex-start;gap:18px"><span style="width:50px;height:50px;border-radius:17px;background:var(--org);display:grid;place-items:center;flex:none"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1d0c02" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg></span>
+  <div style="flex:1"><div style="font:600 21px/1.3 Figtree;letter-spacing:-.015em"><b>Tidy Inbox</b> is asking for access to your Mailhost account</div>
+  <div class="col" style="gap:7px;margin:14px 0 14px;font-size:15.5px;color:#ffc9a3"><span>&#9650;&ensp;Read, send and permanently delete all your email</span><span>&#9650;&ensp;Open every file in your drive</span><span style="color:#b9a89c">&bull;&ensp;&thinsp;See your name and address</span></div>
+  <div class="row sp"><span class="s13" style="color:#c5a48d">Only continue if you trust this app with these permissions.</span><span class="pill" style="background:#fff;color:#000;font-weight:600;padding:9px 18px">Got it</span></div></div></div>
+</div>
+<div data-panel="g-shield" style="width:360px;padding:22px;background:#0f0f12">
+  <div class="row sp"><span class="row b" style="font-size:16px"><span class="org">{{i:shield-check}}</span>Shields</span><span class="tog"></span></div>
+  <div class="row" style="align-items:baseline;margin:18px 0 14px"><span style="font:700 68px/1 'Space Grotesk';letter-spacing:-.02em;font-variant-numeric:tabular-nums;font-kerning:none">17</span><span class="dim">blocked on page</span></div>
+  <div id="g-hosts" class="col mono s12" style="gap:6px"></div>
+</div>
+<div data-panel="g-vpn" style="width:380px;padding:22px;background:#0f0f12">
+  <div class="row sp"><span class="row b" style="font-size:16px"><span class="org">{{i:waypoints}}</span>VPN</span><span class="row s13" style="color:var(--grn)"><span class="dot"></span>Tunnel active</span></div>
+  <div class="card" style="margin-top:16px;padding:18px"><div style="font:600 21px Figtree">Cloudflare WARP</div><div class="dim s13">Anonymous &middot; free</div><svg id="g-wave" width="300" height="62" style="margin-top:12px"></svg></div>
+  <div class="col" style="gap:13px;margin-top:16px"><span class="row sp"><span class="soft">Kill switch</span><span class="tog"></span></span><span class="row sp"><span class="soft">DNS in the tunnel</span><span class="tog"></span></span></div>
+</div>
+
+<!-- ───────────── iphone ───────────── -->
+<div data-panel="p-notch" style="width:390px;height:844px;background:#0b0b0d;padding:18px">
+  <div style="position:absolute;left:10px;right:10px;top:10px;height:350px;border-radius:46px;background:#000;padding:16px 22px 20px;display:flex;flex-direction:column">
+    <div class="row sp b" style="font-size:16px;height:32px"><span>9:41</span><span class="row" style="gap:7px">{{i:signal}}{{i:wifi}}{{i:battery-full}}</span></div>
+    <div class="cap org" style="color:var(--org);margin-top:20px">NEXT &middot; 11:00</div>
+    <div style="font:600 27px/1.15 'Inter Tight';letter-spacing:-.03em;margin:6px 0 16px">Observatory tour</div>
+    <div class="row"><span class="btn" style="background:var(--org);color:#190b03;padding:0 26px">Join</span><span class="btn soft" style="flex:1">Directions</span></div>
+    <div class="card row sp" style="margin-top:14px;border-radius:20px"><span class="row">{{i:mail}}<b>3 unread</b></span><span class="dim s13">Ines, Theo, Library</span></div>
+    <div class="row" style="justify-content:center;gap:7px;margin-top:auto"><span class="dot" style="background:var(--c3)"></span><span class="dot" style="background:var(--c3)"></span><span class="dot" style="background:var(--org);width:20px"></span><span class="dot" style="background:var(--c3)"></span><span class="dot" style="background:var(--c3)"></span><span class="dot" style="background:var(--c3)"></span></div>
+  </div>
+  <div style="position:absolute;left:28px;right:28px;top:398px"><div class="cap">MOONS</div><div style="font:600 31px/1.14 'Inter Tight';letter-spacing:-.035em;margin:8px 0 14px">Why the Moon keeps one face to us</div><div class="soft" style="font-size:17px;line-height:1.6">The Moon does spin. It turns once on its axis in the time it takes to go once around the Earth, about 27.3 days. Because the two match, the same side always points our way.</div></div>
+  <div class="row sp" style="position:absolute;left:18px;right:18px;bottom:26px;background:#1b1b1f;border-radius:99px;padding:15px 24px">{{i:chevron-left}}<span class="b" style="font-size:15px">fieldguide.example</span><span style="width:24px;height:24px;border-radius:8px;background:var(--c3);display:grid;place-items:center;font-weight:700;font-size:12px">4</span></div>
+</div>
+<div data-panel="p-tabs" style="width:390px;height:844px;background:#060607;padding:18px">
+  <div class="row sp b" style="padding:0 14px;height:36px;font-size:16px"><span>9:41</span><span class="row" style="gap:7px">{{i:signal}}{{i:wifi}}{{i:battery-full}}</span></div>
+  <div style="position:absolute;top:14px;left:50%;transform:translateX(-50%);width:120px;height:35px;border-radius:99px;background:#000"></div>
+  <div class="row sp" style="margin:26px 6px 18px"><span style="font:600 32px 'Inter Tight';letter-spacing:-.035em">Tabs</span><span class="row" style="gap:7px"><span class="pill on">Personal</span><span class="pill dim">Work</span></span></div>
+  <div id="p-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px"></div>
+  <div style="position:absolute;left:18px;right:18px;bottom:26px" class="col"><div class="card row sp" style="border-radius:22px;margin-bottom:10px"><span class="row"><span class="dot"></span><b>Maya&rsquo;s Mac</b></span><span class="dim s13">Phone Link on</span></div><div class="row" style="background:#1b1b1f;border-radius:99px;padding:16px 22px;font-size:16px">{{i:search}}<span class="dim">Search or jump to a tab</span></div></div>
+</div>
+
+<!-- ───────────── made for the phone pictures ───────────── -->
+<div data-panel="m-home" style="width:600px;height:760px">
+  <canvas class="dither" data-top=".42" width="600" height="760" style="position:absolute;inset:0;width:600px;height:760px"></canvas>
+  <div style="position:absolute;left:40px;top:48px"><div class="mono s13 dim" style="letter-spacing:.14em">SATURDAY &middot; 12 DECEMBER</div><div style="font:700 150px/1 'Space Grotesk';letter-spacing:-.02em;font-variant-numeric:tabular-nums;font-kerning:none;margin:8px 0 10px -8px">09:41</div><div style="font:600 30px Figtree;letter-spacing:-.01em">Good morning, Maya</div></div>
+  <div class="row sp" style="position:absolute;left:40px;right:40px;top:324px;background:#17171a;border-radius:20px;padding:19px 18px 19px 22px"><span class="row dim" style="font-size:17px;gap:14px">{{i:search}}Search or enter a URL</span><span class="pill" style="background:#2a1a0e;color:var(--hot)">DuckDuckGo</span></div>
+</div>
+
+<!-- ───────────── the stack ───────────── -->
+<div data-panel="k-1" class="stack" style="width:1200px;height:760px"></div>
+<div data-panel="k-2" class="stack" style="width:1200px;height:760px"></div>
+<div data-panel="k-3" class="stack" style="width:1200px;height:760px"></div>
+<style>
+.stack{padding:46px 52px;display:flex;flex-direction:column}.stack .t{display:flex;justify-content:space-between;align-items:baseline}.stack .t b{font:600 54px 'Inter Tight';letter-spacing:-.025em}.stack .t i{font:500 26px var(--mono);font-style:normal;color:var(--k)}
+.stack .g{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-bottom:auto}.stack .g div{background:var(--c2);border-radius:28px;padding:32px;height:480px;display:flex;flex-direction:column;justify-content:space-between}.stack .g svg{width:76px;height:76px;stroke-width:1.4;color:var(--k)}.stack .g b{font:600 40px/1.1 'Inter Tight';letter-spacing:-.03em}
+</style>
+
+<script src="panels.js"></script>
+</body>
+</html>
