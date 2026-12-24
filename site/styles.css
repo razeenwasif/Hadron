@@ -292,7 +292,7 @@ main {
 .hd-hero {
   position: relative;
   isolation: isolate;
-  padding: 140px 20px 0;
+  padding: 92px 20px 0;
   overflow: hidden;
 }
 
@@ -312,6 +312,15 @@ main {
 
 .hd-aurora.is-ready {
   opacity: 1;
+}
+
+/* the logo passes behind the words on its way down */
+.hd-eyebrow,
+.hd-title,
+.hd-subtitle,
+.hd-cta-row {
+  position: relative;
+  z-index: 2;
 }
 
 .hd-hero-inner {
@@ -353,7 +362,7 @@ main {
 }
 
 .hd-title {
-  margin-top: 26px;
+  margin-top: 20px;
   max-width: 13ch;
   font-size: clamp(46px, 9.4vw, 128px);
   font-weight: 600;
@@ -382,8 +391,8 @@ main {
 }
 
 .hd-subtitle {
-  margin-top: 30px;
-  max-width: 58ch;
+  margin-top: 24px;
+  max-width: 68ch;
   font-size: clamp(16px, 1.7vw, 20px);
   line-height: 1.55;
   color: var(--dim);
@@ -487,6 +496,7 @@ main {
 
 /* ── Renders ───────────────────────────────────────────────────── */
 .hd-render {
+  position: relative;
   display: block;
   width: 100%;
   cursor: zoom-in;
@@ -494,6 +504,97 @@ main {
 
 .hd-render img {
   width: 100%;
+}
+
+/* the live scene (live/mount.js) lies over its still */
+.hd-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+}
+
+.hd-render.is-live .hd-stage {
+  opacity: 1;
+}
+
+.hd-render.is-live img {
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+}
+
+/* the dots of Hadron's home screen (live/dither.js), and the shield they make (live/shield.js) */
+.hd-dither {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  translate: -50% 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hd-dither canvas,
+.hd-shield {
+  position: absolute;
+  top: 0;
+  left: 0;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.hd-shield {
+  z-index: -1;
+}
+
+/* the logo in liquid metal (live/atom.js). The canvas is wider than the logo, so a pair can fly out of it. */
+.hd-atom-slot {
+  position: relative;
+  width: clamp(120px, min(14vw, 21svh), 200px);
+  aspect-ratio: 1;
+  margin: 0 0 6px;
+}
+
+.has-atom .hd-atom-slot:not(.is-flat) img {
+  opacity: 0;
+}
+
+.hd-atom,
+.hd-atom-grip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
+.hd-atom-grip {
+  z-index: 3;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hd-atom-grip.is-near {
+  cursor: grab;
+}
+
+.hd-atom-grip.is-held {
+  cursor: grabbing;
+}
+
+.hd-atom-layer {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
 }
 
 .hd-render:focus-visible {
@@ -546,8 +647,13 @@ main {
 }
 
 /* ── Scenes ────────────────────────────────────────────────────── */
-.hd-scene {
+.hd-scene,
+#architecture {
   position: relative;
+  isolation: isolate;
+}
+
+.hd-scene {
   padding: 120px 20px 0;
   overflow: clip;
 }
@@ -677,24 +783,6 @@ dd kbd,
 
 .hd-duo + .hd-compare {
   margin-top: 64px;
-}
-
-/* the pictures settle into place as they scroll in */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .hd-scene > .hd-render img,
-    .hd-duo > .hd-render img {
-      animation: hd-settle linear both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 48%;
-    }
-  }
-}
-
-@keyframes hd-settle {
-  from {
-    transform: perspective(1400px) translateY(70px) rotateX(9deg) scale(0.93);
-  }
 }
 
 /* ── Bento ─────────────────────────────────────────────────────── */
@@ -2038,7 +2126,7 @@ dd kbd,
   }
 
   .hd-hero {
-    padding-top: 132px;
+    padding-top: 96px;
   }
 
   .hd-section {

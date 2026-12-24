@@ -3,29 +3,32 @@ const $ = id => document.getElementById(id), html = (id, s) => { $(id).innerHTML
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const text = (x, y, t, o = '') => `<text x="${x}" y="${y}" fill="#8d8d96" font-family="JetBrains Mono" font-size="12" ${o}>${t}</text>`;
 
-/* home: the dots that rise from the bottom of Hadron's start page, ordered dither over a soft hill */
-const B = [[0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26], [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22], [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25], [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21]];
+/* home: the dots that rise from the foot of Hadron's start page, drawn the way the app draws them (HomeDither.tsx) */
+const B = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+const STOPS = [[240, 156, 103], [232, 130, 85], [229, 107, 111]];
 for (const c of document.querySelectorAll('canvas.dither')) {
-  const w = c.width, h = c.height, k = 3, top = +c.dataset.top; c.width = w * k; c.height = h * k;
-  const g = c.getContext('2d'); g.scale(k, k);
-  for (let j = 0, y = 4; y < h; y += 6, j++) for (let i = 0, x = 4; x < w; x += 6, i++) {
-    const u = x / w - 0.52, edge = top + u * u * 0.9 + 0.035 * Math.sin(u * 9), v = (y / h - edge) / (1 - top);
-    if (v <= 0 || Math.pow(v, 1.15) * 0.92 < (B[j % 8][i % 8] + 0.5) / 64) continue;
-    const hot = Math.max(0, 1 - Math.hypot(u * 1.7, (y / h - 1.02) * 1.5));
-    g.fillStyle = `rgba(${200 + 55 * hot | 0},${92 + 70 * hot | 0},${44 + 60 * hot | 0},${0.3 + 0.62 * hot})`; g.beginPath(); g.arc(x, y, 1.35 + hot * 0.5, 0, 7); g.fill();
+  const w = c.width, h = c.height, k = 3, W = w / 2, H = h / 2; c.width = w * k; c.height = h * k;
+  const g = c.getContext('2d'); g.scale(2 * k, 2 * k);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const d = Math.hypot((x - W / 2) / (W * 0.78), (y - H * 1.08) / (H * 0.6)); if (d >= 1) continue;
+    if (Math.pow(1 - d, 1.7) * 0.48 * 64 <= B[(y & 7) * 8 + (x & 7)]) continue;
+    const u = Math.min(1.999, x / W * 2), i = u | 0, f = u - i;
+    g.fillStyle = `rgb(${STOPS[i].map((v, n) => Math.round((v + (STOPS[i + 1][n] - v) * f) * 0.5))})`; g.fillRect(x, y, 1, 1);
   }
   // as a picture, because a canvas far down the page is never painted for the photograph
   const img = new Image(); img.src = c.toDataURL(); img.style.cssText = c.style.cssText; c.replaceWith(img);
 }
+for (const e of document.querySelectorAll('.h-day')) e.innerHTML = Array.from({ length: 24 }, (_, i) => `<b class="${i === 11 ? 'on' : ''}"></b>`).join('');
 const tab = (t, n, s, on) => `<div class="tab${on ? ' on' : ''}"><span class="tile">${t}</span><span><b>${n}</b><i>${s}</i></span></div>`;
 html('h-tablist', [tab('S', 'New Tab', 'Hadron', 1), tab('R', 'The Rust Book', 'rust-lang.org'), tab('T', 'Tauri &mdash; Rust docs', 'docs.rs'), tab('M', 'Tidal locking', 'fieldguide.example'), tab('&gt;_', 'orrery', 'Terminal'), tab('/', 'projects', 'Files')]);
-html('h-sites', ['G', 'Y', 'W', 'R', 'M', '+'].map(t => `<span class="tile" style="width:46px;height:46px;border-radius:99px;background:#17171a;font-size:15px">${t}</span>`));
 html('h-mail', [['Ines', 'Slides for Tuesday', '12m'], ['Theo', 'The mirror arrived', '48m'], ['Library', 'Your hold is ready', '2h']].map(([a, b, c]) => `<div class="row s13"><b style="width:54px">${a}</b><span class="soft" style="flex:1;white-space:nowrap">${b}</span><span class="mono s11 mute">${c}</span><span class="dot" style="background:var(--org)"></span></div>`));
-html('h-hits', [['R', 'The Rust Book', 'rust-lang.org', 'Switch to tab'], ['T', 'Tauri &mdash; Rust docs', 'docs.rs', 'Switch to tab'], ['&#8599;', 'rust-lang.org', 'Go to site', '&#8629;'], ['?', 'Search for &ldquo;rust&rdquo;', 'DuckDuckGo', '']].map(([t, n, s, k], i) => `<div class="tab${i ? '' : ' on'}" style="color:var(--ink)"><span class="tile">${t}</span><span><b>${n}</b><i>${s}</i></span><span class="s12 ${i ? 'mute' : 'org'}" style="margin-left:auto">${k}</span></div>`));
+const hit = (i, n, s, k, on) => `<div class="row" style="padding:9px 12px;border-radius:13px;${on ? 'background:var(--c2)' : ''}"><span class="tile" style="width:30px;height:30px;background:${on ? '#0e0e11' : 'var(--c1)'}">${i}</span><span style="font-size:15px">${n}</span><span class="dim s13">${s}</span><span class="s12 dim" style="margin-left:auto">${k}</span></div>`;
+const hot = s => `<span style="background:#4a2a12;color:#ffd9bd;border-radius:5px;padding:0 3px">${s}</span>`, cap = t => `<div class="cap" style="margin:8px 12px 7px">${t}</div>`;
+html('h-hits', [cap('TABS'), hit('R', `The ${hot('Rust')} Book`, 'rust-lang.org', '&#8629; switch to tab', 1), hit('T', `Tauri &mdash; ${hot('Rust')} docs`, 'docs.rs', ''), cap('SEARCH'), hit('?', `Search the web for ${hot('rust')}`, 'default engine', ''), cap('NOTES'), hit('#', `Lifetimes in ${hot('Rust')}`, 'edited Tuesday', '')]);
 
 /* work */
-const FI = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" style="color:#7fa9ff"><path d="M4 20a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2z"/></svg>', FF = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" style="color:#8d8d96"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"/></svg>';
-html('w-list', [['crates', 'Today', '', 1, 'M'], ['assets', '9 Dec', '', 1], ['docs', '4 Dec', '', 1], ['target', 'Today', '2.1 GB', 1], ['Cargo.toml', 'Today', '1.2 KB', 0, 'M'], ['README.md', '8 Dec', '4.0 KB'], ['orbits.rs', 'Today', '9.6 KB', 0, 'M'], ['kepler.rs', 'Today', '3.1 KB', 0, 'A'], ['planets.json', '2 Dec', '18 KB'], ['poster.pdf', '28 Nov', '2.4 MB'], ['mirror.stl', '21 Nov', '640 KB']].map(([n, d, s, dir, g], i) => `<div class="row" style="padding:9px 12px;border-radius:12px;${i === 7 ? 'background:#1f1510' : ''}">${dir ? FI : FF}<b style="font-weight:500;font-size:15px">${n}</b>${g ? `<span class="chip" style="padding:0 7px;font-size:11px;color:${g === 'A' ? 'var(--grn)' : 'var(--gold)'}">${g}</span>` : ''}<span style="flex:1"></span><span class="dim s13" style="width:110px">${d}</span><span class="mono s12 dim" style="width:80px;text-align:right">${s || '&mdash;'}</span></div>`));
+const FI = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" style="color:#f0b04a"><path d="M4 20a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2z"/></svg>', FF = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" style="color:#8d8d96"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"/></svg>';
+html('w-list', [['crates', 'Today', '', 1, 'M'], ['assets', '9 Dec', '', 1], ['docs', '4 Dec', '', 1], ['target', 'Today', '2.1 GB', 1], ['Cargo.toml', 'Today', '1.2 KB', 0, 'M'], ['README.md', '8 Dec', '4.0 KB'], ['orbits.rs', 'Today', '9.6 KB', 0, 'M'], ['kepler.rs', 'Today', '3.1 KB', 0, 'A'], ['planets.json', '2 Dec', '18 KB'], ['poster.pdf', '28 Nov', '2.4 MB'], ['mirror.stl', '21 Nov', '640 KB']].map(([n, d, s, dir, g], i) => `<div class="row" style="padding:8px 12px;border-radius:12px;${i === 7 ? 'background:#1f1510' : ''}">${dir ? FI : FF}<b style="font-weight:500;font-size:15px">${n}</b>${g ? `<span class="chip" style="padding:0 7px;font-size:11px;color:${g === 'A' ? 'var(--grn)' : 'var(--gold)'}">${g}</span>` : ''}<span style="flex:1"></span><span class="dim s13" style="width:86px">${d}</span><span class="mono s12 dim" style="width:70px;text-align:right">${s || '&mdash;'}</span></div>`));
 const o = '<span style="color:var(--org)">', gr = '<span style="color:var(--grn)">', di = '<span class="mute">', e = '</span>', P = `${o}orrery${e} ${di}main${e} &#10095; `;
 html('w-out', [`${P}hadron url`, 'https://docs.rs/tauri/latest/tauri/', '', `${P}cargo test`, `${di}running 4 tests${e}`, ...['orbit_closes_after_one_year', 'moon_keeps_one_face', 'kepler_holds_for_every_planet', 'eclipse_lands_on_the_right_day'].map(t => `test ${t.padEnd(34, ' ')}${gr}ok${e}`), '', `test result: ${gr}ok${e}. 4 passed; 0 failed`, `${P}<span style="display:inline-block;width:9px;height:18px;background:var(--org);vertical-align:-4px"></span>`].join('\n'));
 html('w-tree', [['target', '2.1 GB', 0, 0, 58, 100, '#f0905a', '#1a0b03'], ['node_modules', '1.3 GB', 60, 0, 40, 64, '#8a4a25', '#ffe6d6'], ['assets', '61 MB', 60, 67, 23, 33, '#2a2a31', '#f5f5f7'], ['', '', 85, 67, 15, 15, '#232329', '#fff'], ['', '', 85, 85, 15, 15, '#1c1c21', '#fff']].map(([n, s, x, y, w, h, bg, c]) => `<div style="position:absolute;left:${x}%;top:${y}%;width:${w}%;height:${h}%;background:${bg};color:${c};border-radius:14px;padding:13px 15px;overflow:hidden"><div class="b">${n}</div><div class="mono s12" style="opacity:.8">${s}</div></div>`));
@@ -48,7 +51,7 @@ html('c-tools', [['hadron_get_active_page', 'address and text', 1], ['hadron_lis
 document.body.insertAdjacentHTML('beforeend', Object.entries(window.BRANDS).map(([id, b]) => `<div data-panel="t-${id}" style="width:200px;height:200px;background:#17171a;display:grid;place-items:center;color:${b.color}">${b.svg}</div>`).join(''));
 
 /* guard */
-html('g-hosts', [['pixel.adgrid.example', 'ad'], ['beacon.trackly.example', 'tracker'], ['stats.fieldguide.example', 'disguised'], ['sync.bidhouse.example', 'ad']].map(([h, k]) => `<div class="row sp" style="background:var(--c1);border-radius:11px;padding:9px 13px"><span class="soft">${h}</span><span style="color:${k === 'disguised' ? 'var(--hot)' : 'var(--mute)'}">${k}</span></div>`));
+html('g-hosts', [['pixel.adgrid.example', 'ad'], ['beacon.trackly.example', 'tracker'], ['stats.mailhost.example', 'disguised']].map(([h, k]) => `<div class="row sp" style="background:var(--c1);border-radius:11px;padding:9px 13px"><span class="soft">${h}</span><span style="color:${k === 'disguised' ? 'var(--hot)' : 'var(--mute)'}">${k}</span></div>`));
 { const p = Array.from({ length: 50 }, (_, i) => [i * 6.1, 58 - (0.25 + 0.75 * rnd()) * 46 * Math.exp(-(((i - 31) / 17) ** 2)) - 3]); $('g-wave').innerHTML = p.map(([x, y]) => `<rect x="${x}" y="${y}" width="3.4" height="${60 - y}" rx="1.7" fill="#f0905a" opacity="${0.35 + (60 - y) / 75}"/>`).join(''); }
 
 /* iphone */

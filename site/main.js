@@ -174,7 +174,7 @@
     const fs = compile(
       gl.FRAGMENT_SHADER,
       `precision highp float;
-uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;uniform float uLimb;uniform float uRad;uniform float uCell;
+uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;uniform float uLimb;uniform float uRad;uniform float uCell;uniform vec4 uRing[3];uniform vec3 uHand;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
   return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y);}
@@ -216,6 +216,12 @@ void main(){
     float sky=smoothstep(uCell*10.,uCell*40.,alt)*mix(.35,1.,smoothstep(.12,.42,abs(fr.x/uRes.x-.5)));
     if(s>.9968){v=max(v,tw*(.3+.5*fract(s*977.))*sky);tint=mix(tint,cHi,.5);}
   }
+  // the dots swell under the pointer, and a click sends a ring through them (see live/dither.js)
+    vec2 hm=(cc-uHand.xy)/(uCell*17.);float add=uHand.z*.2*exp(-dot(hm,hm))*step(r,1.);
+  for(int i=0;i<3;i++){if(uRing[i].z>2.4)continue;
+    float rr=(length(cc-uRing[i].xy)/uCell-uRing[i].z*100.)/(3.+uRing[i].z*7.);
+    add+=uRing[i].w*.7*exp(-rr*rr)*exp(-uRing[i].z*1.9);}
+  v+=add*(r<1.?1.:.6);tint=mix(tint,cMid,clamp(add*2.,0.,1.)*.7);
   vec2 pd=(fr-C)/uRad;float pr=length(pd);
   if(pr>=1.){
     vec2 pn=pd/pr;
@@ -255,6 +261,16 @@ void main(){
     const uLimb = gl.getUniformLocation(prog, "uLimb");
     const uRad = gl.getUniformLocation(prog, "uRad");
     const uCell = gl.getUniformLocation(prog, "uCell");
+    const uRing = gl.getUniformLocation(prog, "uRing");
+    const uHand = gl.getUniformLocation(prog, "uHand");
+    const rings = [0, 1, 2].map(() => [0, 0, 9, 0]);
+    let ringAt = 0,
+      hand = 0,
+      handOn = false;
+    window.addEventListener("hd-ripple", ({ detail }) => {
+      const b = canvas.getBoundingClientRect();
+      rings[ringAt++ % 3] = [(detail.x - b.left) * dpr, (detail.y - b.top) * dpr, 0, detail.strength];
+    });
 
     let tx = 0.5,
       ty = 0.5,
@@ -321,6 +337,10 @@ void main(){
       gl.uniform1f(uLimb, limb * dpr);
       gl.uniform1f(uRad, rad * dpr);
       gl.uniform1f(uCell, Math.round(cell * dpr));
+      hand += ((handOn ? 1 : 0) - hand) * Math.min(1, dt * 4);
+      for (const ring of rings) ring[2] += dt;
+      gl.uniform4fv(uRing, rings.flat());
+      gl.uniform3f(uHand, cx * canvas.width, cy * canvas.height, hand);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       canvas.classList.add("is-ready");
       raf = reduced ? 0 : requestAnimationFrame(frame);
@@ -333,6 +353,7 @@ void main(){
       (e) => {
         const r = canvas.getBoundingClientRect();
         if (!r.width || !r.height) return;
+        handOn = !reduced && e.pointerType !== "touch" && e.clientY < r.bottom;
         tx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
         ty = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
       },
@@ -356,6 +377,11 @@ void main(){
     window.addEventListener("load", resize);
   };
   initAurora($("#hdAurora"));
+
+  // ── The live scenes, logo and dots ───────────────────────────────────────
+  if (!reduced && !navigator.connection?.saveData && $("[data-stage]")) {
+    import("./live/index.js").then((live) => live.mountLive()).catch((e) => console.warn("The page stays still.", e));
+  }
 
   // ── Lightbox ─────────────────────────────────────────────────────────────
   // Every picture on the page opens full size, and the arrows walk through them in page order.

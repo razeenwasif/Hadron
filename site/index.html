@@ -16,7 +16,7 @@
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://hadron-browser.web.app/" />
-    <meta property="og:image" content="https://hadron-browser.web.app/assets/renders/og.jpg" />
+    <meta property="og:image" content="https://hadron-browser.web.app/assets/stills/og.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/png" href="./assets/hadron-icon.png" />
     <link rel="apple-touch-icon" href="./assets/hadron-icon.png" />
@@ -64,6 +64,9 @@
       <section class="hd-hero" id="top">
         <canvas id="hdAurora" class="hd-aurora" aria-hidden="true"></canvas>
         <div class="hd-hero-inner">
+          <div class="hd-atom-slot" aria-hidden="true" data-reveal>
+            <img src="./assets/stills/atom.webp" alt="" width="560" height="560" />
+          </div>
           <div class="hd-eyebrow" data-reveal>
             <span class="hd-dot" aria-hidden="true"></span>
             <span><span data-rel="tag">v0.3.0</span> · macOS and iPhone · Free, MPL-2.0</span>
@@ -104,16 +107,16 @@
           </div>
 
           <div class="hd-hero-shot" data-reveal style="--d: 0.2s">
-          <button class="hd-render" type="button" data-lightbox="home" aria-label="See Hadron’s home screen full size">
+          <button class="hd-render" type="button" data-lightbox="home" data-stage="home" aria-label="See Hadron’s home screen full size">
             <picture>
-              <source media="(max-width: 720px)" srcset="./assets/renders/home-tall.webp" width="1200" height="1440" />
+              <source media="(max-width: 720px)" srcset="./assets/stills/home-tall.webp" width="1200" height="1440" />
               <img
-                src="./assets/renders/home.webp"
-                srcset="./assets/renders/home-1280.webp 1280w, ./assets/renders/home.webp 2560w"
+                src="./assets/stills/home.webp"
+                srcset="./assets/stills/home-1280.webp 1280w, ./assets/stills/home.webp 2560w"
                 sizes="(max-width: 1500px) 112vw, 1680px"
                 width="2560"
                 height="1440"
-                alt="Hadron’s home screen with its tab list, a clock and widgets, tab search open and Shields showing 17 blocked"
+                alt="Hadron’s home screen: the sidebar with its tabs, a clock, cards for today, focus and mail, and a search that finds tabs and notes"
                 fetchpriority="high"
               />
             </picture>
@@ -132,17 +135,18 @@
 
       <!-- Terminal and files -->
       <section class="hd-scene" id="features">
+        <div class="hd-dither" data-dither="0.16 0.6 0.62 0.46" aria-hidden="true"></div>
           <div class="hd-scene-head">
             <span class="hd-kicker" data-reveal>Tachyon &amp; <b>Neutron</b></span>
             <h2 class="hd-h2" data-split>Your shell and your files, <em>beside the page.</em></h2>
             <p data-reveal>Read the docs, run the tests and open the project without leaving the window. The terminal even knows which page you are on.</p>
           </div>
-          <button class="hd-render" type="button" data-lightbox="work" aria-label="See the terminal and file explorer full size">
+          <button class="hd-render" type="button" data-lightbox="work" data-stage="work" aria-label="See the terminal and file explorer full size">
             <picture>
-              <source media="(max-width: 720px)" srcset="./assets/renders/work-tall.webp" width="1200" height="1440" />
+              <source media="(max-width: 720px)" srcset="./assets/stills/work-tall.webp" width="1200" height="1440" />
               <img
-                src="./assets/renders/work.webp"
-                srcset="./assets/renders/work-1280.webp 1280w, ./assets/renders/work.webp 2560w"
+                src="./assets/stills/work.webp"
+                srcset="./assets/stills/work-1280.webp 1280w, ./assets/stills/work.webp 2560w"
                 sizes="(max-width: 1500px) 112vw, 1680px"
                 width="2560"
                 height="1440"
@@ -160,17 +164,18 @@
 
       <!-- Research -->
       <section class="hd-scene is-split">
+        <div class="hd-dither" data-dither="0.86 0.56 0.6 0.46" aria-hidden="true"></div>
           <div class="hd-scene-head">
             <span class="hd-kicker" data-reveal>Research <b>on your Mac</b></span>
             <h2 class="hd-h2" data-split>Ask the page. <em>See where it says so.</em></h2>
             <p data-reveal>The agent runs on a local model or on your own key, and every answer lights up the lines it came from.</p>
           </div>
-          <button class="hd-render" type="button" data-lightbox="research" aria-label="See the research tools full size">
+          <button class="hd-render" type="button" data-lightbox="research" data-stage="research" aria-label="See the research tools full size">
             <picture>
-              <source media="(max-width: 720px)" srcset="./assets/renders/research-tall.webp" width="1200" height="1440" />
+              <source media="(max-width: 720px)" srcset="./assets/stills/research-tall.webp" width="1200" height="1440" />
               <img
-                src="./assets/renders/research.webp"
-                srcset="./assets/renders/research-1280.webp 1280w, ./assets/renders/research.webp 2560w"
+                src="./assets/stills/research.webp"
+                srcset="./assets/stills/research-1280.webp 1280w, ./assets/stills/research.webp 2560w"
                 sizes="(max-width: 1500px) 112vw, 1680px"
                 width="2560"
                 height="1440"
@@ -188,17 +193,18 @@
 
       <!-- MCP -->
       <section class="hd-scene" id="mcp">
+        <div class="hd-dither" data-dither="0.5 0.6 0.58 0.42" aria-hidden="true"></div>
           <div class="hd-scene-head">
             <span class="hd-kicker" data-reveal>MCP server</span>
             <h2 class="hd-h2" data-split>Let your other tools <em>see the tab.</em></h2>
             <p data-reveal><code class="hd-inline-code">hadron --mcp</code> gives Claude, Cursor or any MCP client ten tools for your open tabs, history, PDFs and files.</p>
           </div>
-          <button class="hd-render" type="button" data-lightbox="connect" aria-label="See the MCP server full size">
+          <button class="hd-render" type="button" data-lightbox="connect" data-stage="connect" aria-label="See the MCP server full size">
             <picture>
-              <source media="(max-width: 720px)" srcset="./assets/renders/connect-tall.webp" width="1200" height="1440" />
+              <source media="(max-width: 720px)" srcset="./assets/stills/connect-tall.webp" width="1200" height="1440" />
               <img
-                src="./assets/renders/connect.webp"
-                srcset="./assets/renders/connect-1280.webp 1280w, ./assets/renders/connect.webp 2560w"
+                src="./assets/stills/connect.webp"
+                srcset="./assets/stills/connect-1280.webp 1280w, ./assets/stills/connect.webp 2560w"
                 sizes="(max-width: 1500px) 112vw, 1680px"
                 width="2560"
                 height="1300"
@@ -215,17 +221,18 @@
 
       <!-- Security & Sentinel -->
       <section class="hd-scene" id="security">
+        <div class="hd-dither" data-dither="0.5 0.74 0.7 0.36" aria-hidden="true"></div>
           <div class="hd-scene-head">
             <span class="hd-kicker" data-reveal>Security</span>
             <h2 class="hd-h2" data-split>Built to distrust <em>every page.</em></h2>
             <p data-reveal>Real sign-in page, bad request: blocklists miss that. Sentinel reads what an app is asking for and tells you in plain words, before you click Allow.</p>
           </div>
-          <button class="hd-render" type="button" data-lightbox="guard" aria-label="See Sentinel and Shields full size">
+          <button class="hd-render" type="button" data-lightbox="guard" data-stage="guard" aria-label="See Sentinel and Shields full size">
             <picture>
-              <source media="(max-width: 720px)" srcset="./assets/renders/guard-tall.webp" width="1200" height="1440" />
+              <source media="(max-width: 720px)" srcset="./assets/stills/guard-tall.webp" width="1200" height="1440" />
               <img
-                src="./assets/renders/guard.webp"
-                srcset="./assets/renders/guard-1280.webp 1280w, ./assets/renders/guard.webp 2560w"
+                src="./assets/stills/guard.webp"
+                srcset="./assets/stills/guard-1280.webp 1280w, ./assets/stills/guard.webp 2560w"
                 sizes="(max-width: 1500px) 112vw, 1680px"
                 width="2560"
                 height="1440"
@@ -246,11 +253,11 @@
 
       <!-- iPhone -->
       <section class="hd-section hd-duo" id="iphone">
-        <button class="hd-render" type="button" data-lightbox="iphone" aria-label="See Hadron for iPhone full size">
+        <button class="hd-render" type="button" data-lightbox="iphone" data-stage="iphone" aria-label="See Hadron for iPhone full size">
             <picture>
               <img
-                src="./assets/renders/iphone.webp"
-                srcset="./assets/renders/iphone-1280.webp 1280w, ./assets/renders/iphone.webp 1800w"
+                src="./assets/stills/iphone.webp"
+                srcset="./assets/stills/iphone-1280.webp 1280w, ./assets/stills/iphone.webp 1800w"
                 sizes="(max-width: 1020px) 100vw, 680px"
                 width="1800"
                 height="1800"
@@ -275,12 +282,13 @@
 
       <!-- Architecture & comparison -->
       <section class="hd-section" id="architecture">
+        <div class="hd-dither" data-dither="0.74 0.36 0.6 0.4" aria-hidden="true"></div>
         <div class="hd-duo is-flipped">
-          <button class="hd-render" type="button" data-lightbox="stack" aria-label="See Hadron’s three layers full size">
+          <button class="hd-render" type="button" data-lightbox="stack" data-stage="stack" aria-label="See Hadron’s three layers full size">
             <picture>
               <img
-                src="./assets/renders/stack.webp"
-                srcset="./assets/renders/stack-1280.webp 1280w, ./assets/renders/stack.webp 2000w"
+                src="./assets/stills/stack.webp"
+                srcset="./assets/stills/stack-1280.webp 1280w, ./assets/stills/stack.webp 2000w"
                 sizes="(max-width: 1020px) 100vw, 680px"
                 width="2000"
                 height="1800"
@@ -495,7 +503,7 @@ cd Hadron
             <button type="button" class="hd-ctrl" id="hdLbClose" aria-label="Close preview">&times;</button>
           </div>
         </div>
-        <img id="hdLbImg" src="./assets/renders/home-1280.webp" alt="" width="2560" height="1440" />
+        <img id="hdLbImg" src="./assets/stills/home-1280.webp" alt="" width="2560" height="1440" />
         <p id="hdLbCaption" class="hd-lb-caption"></p>
       </div>
     </dialog>
