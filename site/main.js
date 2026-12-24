@@ -75,7 +75,7 @@
 
   // ── Pointer spotlight on cards ───────────────────────────────────────────
   if (!reduced && matchMedia("(hover: hover)").matches) {
-    $$(".hd-card, .hd-stat, .hd-plan").forEach((card) => {
+    $$(".hd-card, .hd-plan").forEach((card) => {
       card.addEventListener(
         "pointermove",
         (e) => {
@@ -168,53 +168,70 @@
       return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
     };
     const vs = compile(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}");
+    // A ringless gas giant rising under the headline, drawn as warm ordered-dither dots like Hadron's own
+    // home screen: lit from above and behind (the light leans toward the cursor), bands drifting, a thin
+    // atmosphere and a few dither stars. Everything is in canvas pixels, y measured from the top.
     const fs = compile(
       gl.FRAGMENT_SHADER,
       `precision highp float;
-uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;
+uniform vec2 uRes;uniform vec2 uMouse;uniform float uTime;uniform float uLimb;uniform float uRad;uniform float uCell;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
   return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y);}
-float fbm(vec2 p){float v=0.,a=.52;mat2 r=mat2(.84,.54,-.54,.84);
-  for(int i=0;i<4;i++){v+=a*n(p);p=r*p*2.04+vec2(1.7,9.2);a*=.5;}return v;}
-float ign(vec2 f){return fract(52.9829189*fract(dot(f,vec2(.06711056,.00583715))));}
+float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<3;i++){v+=a*n(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
+float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
+float b4(vec2 a){return b2(.5*a)*.25+b2(a);}
+float b8(vec2 a){return b4(.5*a)*.25+b2(a);}
 void main(){
-  vec2 uv=gl_FragCoord.xy/max(uRes,vec2(1.));
-  float asp=uRes.x/max(uRes.y,1.);
-  vec2 p=vec2((uv.x-.5)*asp,uv.y);
-  vec2 m=(uMouse-.5)*vec2(.22,.10);
-  float t=uTime*.13;
-  vec2 w=vec2(p.x*.92,uv.y*2.3)-m*.55+vec2(t*.26,-t*.16);
-  vec2 q=vec2(fbm(w),fbm(w+vec2(4.3,1.9)+t*.15));
-  float silk=fbm(w+1.8*q+vec2(-t*.14,t*.1));
-  float rib=fbm(w*1.35-1.2*q+vec2(2.7,-t*.22));
-  float arch=-.05*p.x*p.x+m.y*.035;
-  float bm=smoothstep(.62,0.,uv.y-arch);
-  float band=pow(clamp(1.-(uv.y-arch)/.58,0.,1.),1.85);
-  float cur=bm*(.48+.62*silk)*band;
-  vec2 oA=vec2(-.36*asp+m.x*.7+sin(t*.7)*.09,.04+rib*.05);
-  vec2 oB=vec2(.34*asp-m.x*.6+cos(t*.6)*.10,.05+silk*.05);
-  vec2 oC=vec2(m.x*.4,.11+sin(t*.48)*.025);
-  float gA=exp(-dot(p-oA,p-oA)*(2.4-silk*.5))*bm;
-  float gB=exp(-dot(p-oB,p-oB)*(2.5-rib*.45))*bm;
-  float gC=exp(-dot(p-oC,p-oC)*2.25)*bm;
-  vec3 cA=vec3(.70,.22,.05),cB=vec3(.86,.38,.10),cC=vec3(1.,.62,.30);
-  vec3 plume=cA*(cur*.85+gA*.58)+cB*(gB*.62+band*pow(rib,1.3)*.54)+cC*(gC*.34+smoothstep(.45,.92,silk*cur)*.48);
-  float limbY=.075+.022*cos(p.x*1.1)+(silk-.5)*.01;
-  float limb=exp(-abs(uv.y-limbY)*210.)*smoothstep(1.25,.15,abs(p.x))*bm;
-  plume+=mix(cB,cC,.55)*limb*.22;
-  vec2 sc=floor(uv*vec2(84.,52.)+vec2(uTime*.03,0.));
-  vec2 sl=fract(uv*vec2(84.,52.)+vec2(uTime*.03,0.))-.5;
-  float ss=h(sc);
-  float sm=step(.989,ss)*smoothstep(.42,.9,uv.y);
-  float tw=.5+.5*sin(uTime*(.8+ss*1.8)+ss*40.);
-  plume+=mix(vec3(1.,.9,.8),cC,.45)*smoothstep(.24,.03,length(sl))*sm*tw*.12;
-  vec3 col=plume*.9;
-  float sv=smoothstep(1.5,.34,length((uv-vec2(.5,.14))*vec2(asp*.72,1.05)));
-  col*=mix(.25,1.,sv);
-  col*=smoothstep(0.,.08,uv.y);
-  col=col/(1.+col*.32);
-  col+=(ign(gl_FragCoord.xy)-.5)/255.;
+  vec2 fr=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
+  vec2 cell=floor(fr/uCell);
+  vec2 cc=(cell+.5)*uCell;
+  vec2 m=uMouse-.5;
+  vec2 C=vec2(uRes.x*.5+m.x*uRes.x*.03,uLimb+uRad);
+  vec3 L=normalize(vec3(m.x*1.3+.12,.92,-.34));
+  vec3 cLo=vec3(.62,.2,.05),cMid=vec3(.96,.45,.18),cHi=vec3(1.,.8,.6);
+  float v=0.,soft=0.;vec3 tint=cMid;
+  vec2 d=(cc-C)/uRad;float r=length(d);
+  if(r<1.){
+    vec3 N=vec3(d.x,-d.y,sqrt(1.-r*r));
+    float lit=max(dot(N,L),0.);
+    float ct=cos(1.05),st=sin(1.05);
+    vec3 P=vec3(N.x,N.y*ct-N.z*st,N.y*st+N.z*ct);
+    float lat=P.y,lon=atan(P.x,P.z)+uTime*.012;
+    float sw=fbm(vec2(lon*4.,lat*7.)+vec2(uTime*.03,0.));
+    float bands=.5+.5*sin(lat*34.+sw*3.4);
+    float storm=fbm(vec2(lon*9.-uTime*.05,lat*26.));
+    float alb=.22+.62*smoothstep(.25,.85,bands)+.35*(storm-.45);
+    v=lit*alb*1.3+pow(1.-N.z,6.)*lit*.55;
+    tint=mix(cLo,mix(cMid,cHi,smoothstep(.5,.95,bands)),smoothstep(.0,.5,v));
+  }else{
+    float alt=(r-1.)*uRad;
+    vec2 dn=d/r;
+    float f=max(dot(vec3(dn.x,-dn.y,0.),L)+.2,0.);
+    float atm=exp(-alt/(uCell*4.5))*f;
+    v=atm*.9;
+    tint=mix(cMid,cHi,clamp(atm*1.2,0.,1.));
+    float s=h(cell+17.);
+    float tw=.55+.45*sin(uTime*(.5+s*1.6)+s*60.);
+    float sky=smoothstep(uCell*10.,uCell*40.,alt)*mix(.35,1.,smoothstep(.12,.42,abs(fr.x/uRes.x-.5)));
+    if(s>.9968){v=max(v,tw*(.3+.5*fract(s*977.))*sky);tint=mix(tint,cHi,.5);}
+  }
+  vec2 pd=(fr-C)/uRad;float pr=length(pd);
+  if(pr>=1.){
+    vec2 pn=pd/pr;
+    float pf=max(dot(vec3(pn.x,-pn.y,0.),L)+.2,0.);
+    float pa=(pr-1.)*uRad;
+    soft=exp(-pa/(uRad*.05))*pf*.22+exp(-pa/1.6)*pf*.55;
+  }else{
+    vec3 Np=vec3(pd.x,-pd.y,sqrt(1.-pr*pr));
+    soft=max(dot(Np,L),0.)*.06;
+  }
+  float on=step(b8(cell)+.02,v);
+  vec2 lp=(fr-cc)/uCell;
+  float dotm=smoothstep(.4,.28,length(lp));
+  vec3 col=tint*on*dotm*(.55+.45*clamp(v,0.,1.));
+  col+=vec3(.95,.42,.15)*soft;
+  col=col/(1.+col*.25);
   gl_FragColor=vec4(clamp(col,0.,1.),1.);
 }`,
     );
@@ -235,6 +252,9 @@ void main(){
     const uRes = gl.getUniformLocation(prog, "uRes");
     const uMouse = gl.getUniformLocation(prog, "uMouse");
     const uTime = gl.getUniformLocation(prog, "uTime");
+    const uLimb = gl.getUniformLocation(prog, "uLimb");
+    const uRad = gl.getUniformLocation(prog, "uRad");
+    const uCell = gl.getUniformLocation(prog, "uCell");
 
     let tx = 0.5,
       ty = 0.5,
@@ -245,8 +265,36 @@ void main(){
       raf = 0,
       visible = true;
 
+    // Where the planet's rim sits: in the gap between the buttons and the picture, but always inside
+    // the first screen. The canvas only reaches a little past the rim; the picture covers the rest.
+    const hero = canvas.parentElement;
+    const above = $(".hd-cta-row", hero);
+    const show = $(".hd-hero-shot", hero);
+    const topIn = (el) => {
+      let y = 0;
+      for (let e = el; e && e !== hero; e = e.offsetParent) y += e.offsetTop;
+      return y;
+    };
+    let dpr = 1,
+      lastW = -1,
+      vh = 0,
+      limb = 0,
+      rad = 0,
+      cell = 5;
     const resize = () => {
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const vw = hero.clientWidth;
+      // phones change innerHeight as the URL bar hides; only re-read it when the width changes
+      if (vw !== lastW) {
+        lastW = vw;
+        vh = window.innerHeight;
+      }
+      const mb = above ? topIn(above) + above.offsetHeight : vh * 0.8;
+      const sb = show ? topIn(show) : mb + 120;
+      limb = Math.min(mb + (sb - mb) * 0.55, vh - 64);
+      canvas.style.height = `${Math.round(limb + Math.max(460, vh * 0.55))}px`;
+      rad = Math.max(vw * 1.15, 980);
+      cell = vw < 600 ? 4 : 5;
       const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -254,6 +302,7 @@ void main(){
         canvas.height = h;
       }
       gl.viewport(0, 0, canvas.width, canvas.height);
+      if (!raf) raf = requestAnimationFrame(frame);
     };
 
     const frame = (now) => {
@@ -268,7 +317,10 @@ void main(){
       cy += (ty - cy) * Math.min(1, dt * 4);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform2f(uMouse, cx, 1 - cy);
-      gl.uniform1f(uTime, time);
+      gl.uniform1f(uTime, time + 40);
+      gl.uniform1f(uLimb, limb * dpr);
+      gl.uniform1f(uRad, rad * dpr);
+      gl.uniform1f(uCell, Math.round(cell * dpr));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       canvas.classList.add("is-ready");
       raf = reduced ? 0 : requestAnimationFrame(frame);
@@ -299,82 +351,15 @@ void main(){
       e.preventDefault();
       visible = false;
     });
-    raf = requestAnimationFrame(frame);
+    if (!raf) raf = requestAnimationFrame(frame);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+    window.addEventListener("load", resize);
   };
   initAurora($("#hdAurora"));
 
-  // ── Showcase tabs + lightbox ─────────────────────────────────────────────
-  const shots = [
-    {
-      title: "Home & Rails",
-      src: "./assets/hadron-home.webp",
-      full: "./assets/hadron-home.png",
-      alt: "Hadron Home with a live clock, search, Mailbox, Open tabs and Scratchpad widgets beside the vertical tab rail",
-      caption: "Stratus Graphite home · vertical rails · live widgets · warm dither",
-    },
-    {
-      title: "Neutron Files",
-      src: "./assets/hadron-files.webp",
-      full: "./assets/hadron-files.png",
-      alt: "Hadron Neutron file explorer in pitch-black styling with list view and inspector",
-      caption: "Neutron explorer · List, Grid & Miller columns · Git status · Storage Lens · Inspector",
-    },
-  ];
-  const tabsEl = $("#hdTabs");
-  const shotImg = $("#hdShotImg");
-  const shotCaption = $("#hdShotCaption");
-  let shotIdx = 0;
-
-  const setShot = (i, { swap = true } = {}) => {
-    shotIdx = (i + shots.length) % shots.length;
-    const s = shots[shotIdx];
-    $$(".hd-tab", tabsEl || document).forEach((t, n) => {
-      t.classList.toggle("is-active", n === shotIdx);
-      t.setAttribute("aria-selected", String(n === shotIdx));
-    });
-    if (shotImg) {
-      const apply = () => {
-        shotImg.src = s.src;
-        shotImg.alt = s.alt;
-        shotImg.classList.remove("is-swapping");
-      };
-      if (swap && !reduced) {
-        shotImg.classList.add("is-swapping");
-        setTimeout(apply, 220);
-      } else {
-        apply();
-      }
-    }
-    if (shotCaption) shotCaption.textContent = s.caption;
-  };
-
-  if (tabsEl) {
-    tabsEl.innerHTML = shots
-      .map(
-        (s, n) =>
-          `<button class="hd-tab${n === 0 ? " is-active" : ""}" type="button" role="tab" aria-selected="${n === 0}">${s.title}</button>`,
-      )
-      .join("");
-    $$(".hd-tab", tabsEl).forEach((t, n) => t.addEventListener("click", () => setShot(n)));
-    $("#hdPrev")?.addEventListener("click", () => setShot(shotIdx - 1));
-    $("#hdNext")?.addEventListener("click", () => setShot(shotIdx + 1));
-  }
-
-  // Subtle parallax tilt on the showcase frame
-  const showcase = $(".hd-showcase");
-  if (showcase && !reduced) {
-    const onScroll = () => {
-      const r = showcase.getBoundingClientRect();
-      const vh = window.innerHeight;
-      const p = Math.min(1, Math.max(0, (vh - r.top) / (vh + r.height)));
-      const scale = 0.965 + Math.min(1, p * 1.6) * 0.035;
-      showcase.style.transform = `scale(${scale.toFixed(4)})`;
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-  }
-
-  // Lightbox
+  // ── Lightbox ─────────────────────────────────────────────────────────────
+  // Every picture on the page opens full size, and the arrows walk through them in page order.
+  const shots = $$("[data-lightbox]").map((btn) => ({ key: btn.dataset.lightbox, title: btn.getAttribute("aria-label").replace(/^See (.*) full size$/, "$1"), img: $("img", btn) }));
   const lb = $("#hdLightbox");
   if (lb && typeof lb.showModal === "function") {
     const lbImg = $("#hdLbImg");
@@ -384,11 +369,12 @@ void main(){
     let lbIdx = 0;
     const paint = () => {
       const s = shots[lbIdx];
-      lbImg.src = s.full;
-      lbImg.alt = s.alt;
-      lbTitle.textContent = s.title;
+      // phones have their own, taller picture
+      lbImg.src = matchMedia("(max-width: 720px)").matches ? s.img.currentSrc || s.img.src : s.img.getAttribute("src");
+      lbImg.alt = s.img.alt;
+      lbTitle.textContent = s.title.charAt(0).toUpperCase() + s.title.slice(1);
       lbTag.textContent = `${lbIdx + 1} / ${shots.length}`;
-      lbCap.textContent = s.caption;
+      lbCap.textContent = s.img.alt;
     };
     const open = (i) => {
       lbIdx = (i + shots.length) % shots.length;
@@ -396,10 +382,7 @@ void main(){
       if (!lb.open) lb.showModal();
     };
     $$("[data-lightbox]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        const key = btn.getAttribute("data-lightbox");
-        open(key === "current" ? shotIdx : Math.max(0, shots.findIndex((s) => s.title.toLowerCase().includes(key))));
-      }),
+      btn.addEventListener("click", () => open(shots.findIndex((s) => s.key === btn.dataset.lightbox))),
     );
     $("#hdLbPrev")?.addEventListener("click", () => open(lbIdx - 1));
     $("#hdLbNext")?.addEventListener("click", () => open(lbIdx + 1));
@@ -569,4 +552,5 @@ void main(){
         /* keep static fallback */
       });
   }
+
 })();

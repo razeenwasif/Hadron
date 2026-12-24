@@ -32,9 +32,9 @@
 
 ## Visual Tour
 
-| Home & Vertical Browser Workspace | Built-in Neutron File Explorer |
+| Home & Vertical Browser Workspace | Neutron Files & Tachyon Terminal |
 | :---: | :---: |
-| <img src="site/assets/hadron-home.png" alt="Hadron Start Page" width="100%" /> | <img src="site/assets/hadron-files.png" alt="Neutron File Explorer inside Hadron" width="100%" /> |
+| <img src="docs/media/home-render.webp" alt="Hadron Start Page" width="100%" /> | <img src="docs/media/work-render.webp" alt="Neutron, its Storage Lens and the Tachyon terminal" width="100%" /> |
 | **Start Dashboard (Liquid Glass / Silk)** | **Baryon & Local Agent Sidebar** |
 | <img src="docs/media/start.jpg" alt="Hadron glassmorphic start page" width="100%" /> | <img src="docs/media/agent.jpg" alt="Hadron local AI agent sidebar" width="100%" /> |
 
